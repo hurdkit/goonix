@@ -24,7 +24,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, ato
 import Data.Time.Clock.POSIX (POSIXTime)
 import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try)
 import Control.Concurrent.MVar (MVar)
-import Control.Monad ((>=>), filterM, foldM, forM, forM_, replicateM_, unless, void, when)
+import Control.Monad ((>=>), filterM, foldM, forM, forM_, replicateM_, unless, when)
 import Data.Bits ((.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
@@ -46,7 +46,7 @@ import Goonix.Store.Settings
 import Goonix.Store.Config (ServerConfig, configGuixProgram, configBuildUsers, configSharedScheduler, configStore, configDatabase, configStateDirectory)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
-import Goonix.Store.Substitute (substitutableInfos, substitutePath, packSettings)
+import Goonix.Store.Substitute (SubstitutableInfo, substitutableInfos, substitutePath, packSettings)
 import Goonix.Store.Writing
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
@@ -135,13 +135,33 @@ buildThingsWithCancel config rootFd store settings trace things mode cancel = do
 downloadJobId :: ByteString -> ByteString
 downloadJobId path = path <> "\0download"
 
+-- | The job of a second substitution goal for an output, once the inputs of
+-- its derivation are realised (C++ retrySubstitution).
+retryDownloadJobId :: ByteString -> ByteString
+retryDownloadJobId path = path <> "\0retry\0download"
+
+-- | How a substitution goal ended, as C++ Goal::ExitCode of a
+-- SubstitutionGoal: ecSuccess, ecNoSubstituters, ecIncompleteClosure and
+-- ecFailed.
+data Substitution = SubstitutionSucceeded | NoSubstituters | IncompleteClosure | SubstitutionFailed
+  deriving (Eq, Show)
+
+-- | Where the goal of an input-addressed derivation is in C++'s sequence
+-- haveDerivation, outputsSubstituted, inputsRealised: it waits for the
+-- substitution goals of its invalid outputs, then for its inputs (True: and
+-- tries the outputs' substitution once more after them, as after an
+-- incomplete closure), then for the second substitution goals.
+data OutputGoals = OutputsUntried | OutputsWaited | InputsWaited Bool | OutputsRetried
+  deriving (Eq, Show)
+
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 
 type HookPool = (IORef (Maybe Hook), ByteString)
 
 buildThingsInternal config rootFd store settings trace hook things mode cancel = do
   let userPool = config >>= configBuildUsers
-  attemptedDownloads <- newIORef Set.empty
+  -- How each substitution goal of this request ended, by path.
+  substitutions <- newIORef Map.empty
   -- C++ gives only the top-level goals the caller's build mode; the inputs of a
   -- derivation are built in normal mode unless the caller is repairing
   -- (DerivationGoal::haveDerivation).  A valid input in normal mode is done at
@@ -168,41 +188,62 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                   actualPath (C.words (setting "substitute-urls" "" settings)) (traceOutput trace)
                 Nothing -> pure ()
               pure Done }
-        DownloadJob -> pure JobSpec
-          { jobId = path, jobWanted = wanted, jobKind = DownloadJob
-          , jobRun = \_ _ -> do
-              let actualPath = B.take (B.length path - B.length "\0download") path
-              -- SubstitutionGoal::init: a path that is valid already is done,
-              -- and no substituter is asked about it.  The sources of every
-              -- derivation a request walks come through here.
-              alreadyValid <- isValidPath store actualPath
-              -- SubstitutionGoal::tryNext adds a goal for every missing
-              -- reference before it starts the substituter.  The scheduler
-              -- must model that dependency, rather than repeatedly retrying a
-              -- download whose closure is not present.
-              infos <- case config of
-                Just serverConfig | not alreadyValid -> substitutableInfos serverConfig settings (traceOutput trace) [actualPath]
-                _ -> pure []
-              case infos of
-                ((_, _, references, _, _):_) -> do
-                  present <- mapM (isValidPath store) references
-                  let missing = [reference | (reference, ok) <- zip references present, not ok, reference /= actualPath]
-                  if not (null missing)
-                    then pure (Need [(downloadJobId reference, Set.empty, DownloadJob) | reference <- missing])
-                    else do
-                      case config of
-                        Just serverConfig -> void (trySubstitute serverConfig rootFd store settings trace actualPath)
-                        Nothing -> pure ()
-                      atomicModifyIORef' attemptedDownloads (\seen -> (Set.insert actualPath seen, ()))
-                      pure Done
-                [] -> do
-                  atomicModifyIORef' attemptedDownloads (\seen -> (Set.insert actualPath seen, ()))
-                  pure Done }
+        DownloadJob -> do
+          -- The substitute found and the references it waits for.
+          waited <- newIORef Nothing
+          pure JobSpec
+            { jobId = path, jobWanted = wanted, jobKind = DownloadJob
+            , jobRun = \_ _ -> do
+              let actualPath = B.takeWhile (/= 0) path
+                  finish result = do
+                    atomicModifyIORef' substitutions (\seen -> (Map.insert actualPath result seen, ()))
+                    pure Done
+                  substitute info = case config of
+                    Just serverConfig -> do
+                      substituted <- substituteWith serverConfig store settings trace actualPath info
+                      finish (if substituted then SubstitutionSucceeded else SubstitutionFailed)
+                    Nothing -> finish NoSubstituters
+              references <- readIORef waited
+              case references of
+                -- SubstitutionGoal::referencesValid: the path is given up when
+                -- a reference could not be realised, with ecIncompleteClosure
+                -- when that reference had no substitute or an incomplete
+                -- closure itself, ecFailed otherwise.
+                Just (info, missing) -> do
+                  absent <- filterM (fmap not . isValidPath store) missing
+                  seen <- readIORef substitutions
+                  if null absent then substitute info
+                    else finish (if any (\reference -> Map.lookup reference seen `elem` [Just NoSubstituters, Just IncompleteClosure]) absent
+                      then IncompleteClosure else SubstitutionFailed)
+                Nothing -> do
+                  -- SubstitutionGoal::init: a path that is valid already is
+                  -- done, and no substituter is asked about it.  The sources of
+                  -- every derivation a request walks come through here.
+                  alreadyValid <- isValidPath store actualPath
+                  -- LocalStore::querySubstitutablePathInfos asks nothing when
+                  -- substitutes are off.
+                  infos <- case config of
+                    Just serverConfig | not alreadyValid && settingBool "build-use-substitutes" False settings ->
+                      substitutableInfos serverConfig settings (traceOutput trace) [actualPath]
+                    _ -> pure []
+                  case infos of
+                    _ | alreadyValid -> finish SubstitutionSucceeded
+                    info@(_, _, references', _, _):_ -> do
+                      mapM_ (appendTempRoot rootFd) (actualPath:references')
+                      -- SubstitutionGoal::tryNext: a goal for every reference
+                      -- but the path itself, before the substituter runs.
+                      missing <- filterM (fmap not . isValidPath store)
+                        [reference | reference <- references', reference /= actualPath]
+                      if null missing then substitute info else do
+                        writeIORef waited (Just (info, missing))
+                        pure (Need [(downloadJobId reference, Set.empty, DownloadJob) | reference <- missing])
+                    [] -> finish NoSubstituters }
         BuildJob -> do
           phase <- newIORef False
           graphRequested <- newIORef False
           inputsRealised <- newIORef False
           substitutionSettled <- newIORef False
+          outputGoals <- newIORef OutputsUntried
           pure JobSpec
             { jobId = path, jobWanted = wanted, jobKind = BuildJob
             , jobRun = \requested pendingInput -> do
@@ -285,10 +326,36 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             writeIORef inputsRealised True
                             pure (Need [(input, Set.empty, BuildJob)
                               | (input, selected) <- Map.toList (inputDrvs drv)])
-                      else buildPhase requested
+                      else do
+                        goals <- readIORef outputGoals
+                        invalid <- filterM (fmap not . isValidPath store) (map outputPath (Map.elems
+                          (if Set.null requested then outputs drv else Map.restrictKeys (outputs drv) requested)))
+                        case goals of
+                          -- C++ outputsSubstituted: done when the substitution
+                          -- goals produced every output.  Otherwise the inputs
+                          -- are realised first and, if a goal ended with an
+                          -- incomplete closure, the outputs' substitution is
+                          -- tried once more after them (retrySubstitution).
+                          OutputsWaited
+                            | null invalid -> pure Done
+                            | otherwise -> do
+                                seen <- readIORef substitutions
+                                writeIORef outputGoals (InputsWaited
+                                  (any (\output -> Map.lookup output seen == Just IncompleteClosure) invalid))
+                                Need <$> inputGoals store drv
+                          -- C++ inputsRealised with retrySubstitution:
+                          -- haveDerivation once more.  A second failure
+                          -- builds, as AlreadyRetried does in later Nix; this
+                          -- C++ daemon goes round again for ever.
+                          InputsWaited True -> do
+                            writeIORef outputGoals OutputsRetried
+                            pure (if null invalid then Done
+                              else Need [(retryDownloadJobId output, Set.empty, DownloadJob) | output <- invalid])
+                          OutputsRetried | null invalid -> pure Done
+                          _ -> buildPhase requested
                   else do
                     writeIORef phase True
-                    buildDerivation attemptedDownloads (discover inputMode) graphRequested substitutionSettled (topGoal path) config rootFd store settings trace hook jobMode requested path }
+                    buildDerivation outputGoals (discover inputMode) graphRequested substitutionSettled (topGoal path) config rootFd store settings trace hook jobMode requested path }
           where
             buildPhaseWith requested original prepared resolvedPath = do
                     -- HS-12: one goal per derivation across the clients of this
@@ -374,8 +441,8 @@ buildThings :: Fd -> Store -> Settings -> [ByteString] -> BuildMode -> IO ()
 buildThings rootFd store settings things mode =
   buildThingsWithTrace rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) (\_ -> pure ()) holdingNothing) things mode
 
-buildDerivation :: IORef (Set.Set ByteString) -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> IORef Bool -> IORef Bool -> Bool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO (Outcome [Dependency])
-buildDerivation attemptedDownloads discover graphRequested substitutionSettled topGoal config rootFd store settings trace hook mode wanted drvPath = do
+buildDerivation :: IORef OutputGoals -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> IORef Bool -> IORef Bool -> Bool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO (Outcome [Dependency])
+buildDerivation outputGoals discover graphRequested substitutionSettled topGoal config rootFd store settings trace hook mode wanted drvPath = do
   appendTempRoot rootFd drvPath
   valid <- isValidPath store drvPath
   unless valid $ case config of
@@ -509,31 +576,26 @@ buildDerivation attemptedDownloads discover graphRequested substitutionSettled t
       when failed $ do
         traceFailed trace drvPath "cached"
         throwIO (storeError ("build of `" ++ C.unpack drvPath ++ "' failed previously (cached)"))
-      deferred <- if settingBool "build-separate-download-slots" False settings && hook == Nothing && mode /= Check
-        then do
-          attempted <- readIORef attemptedDownloads
-          pure [path | path <- requestedPaths, Set.notMember path attempted]
-        else pure []
-      case (deferred, config) of
-        (_:_, Just _) -> pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- deferred])
+      case config of
+        -- C++ haveDerivation: with substitutes on, a substitution goal for
+        -- every invalid output, which realises the output's missing
+        -- references before it substitutes the output (the DownloadJob).  The
+        -- job comes back in outputsSubstituted once they have ended.  With
+        -- build-separate-download-slots, those goals have a job limit of
+        -- their own; the sequence is the same.
+        Just _ | mode == Normal && settingBool "build-use-substitutes" False settings -> do
+          invalid <- filterM (fmap not . isValidPath store) requestedPaths
+          writeIORef outputGoals OutputsWaited
+          pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- invalid])
         _ -> do
-          substituted <- case config of
-            Just serverConfig | mode /= Check && settingBool "build-use-substitutes" False settings ->
-              and <$> mapM (trySubstitute serverConfig rootFd store settings trace) requestedPaths
-            _ -> pure False
-          candidateValid <- if goonixAddressed (Map.lookup "goonixAddressing" (environment drv)) && mode == Normal
-            then and <$> forM (Map.toList (outputs drv)) (\(name, out) -> do
-              chosen <- chosenOutputForCurrentGraph (traceOutput trace) store drvPath name
-              if not (B.null chosen) && chosen == outputPath out
-                then isValidPath store chosen
-                else pure True)
-            else pure True
-          if mode /= Repair && mode /= Check && substituted && candidateValid
-            then pure Done
-            else do
-              sources <- sourceDependencies store drv
-              pure (Need ([(input, selected, BuildJob) | (input, selected) <- Map.toList (inputDrvs drv)]
-                ++ [(downloadJobId source, Set.empty, DownloadJob) | source <- sources]))
+          -- Otherwise the derivation is built after its inputs; a repair
+          -- first substitutes an invalid output in place, a check
+          -- substitutes nothing.
+          case config of
+            Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
+              mapM_ (trySubstitute serverConfig rootFd store settings trace) requestedPaths
+            _ -> pure ()
+          Need <$> inputGoals store drv
 
 -- | C++ prepareResolvedBuild, allRealised: in normal mode a prepared resolved
 -- derivation whose every output is valid needs no build.  A check or a repair
@@ -895,22 +957,30 @@ trySubstitute config rootFd store settings trace path = do
     infos <- substitutableInfos config settings (traceOutput trace) [path]
     case infos of
       [] -> pure False
-      ((_, deriver, references, _, _):_) -> do
+      info@(_, _, references, _, _):_ -> do
         mapM_ (appendTempRoot rootFd) (path:references)
-        present <- mapM (isValidPath store) references
+        -- C++ SubstitutionGoal::tryNext ignores a self-reference.
+        present <- mapM (isValidPath store) [reference | reference <- references, reference /= path]
         -- C++ SubstitutionGoal::referencesValid (nix/libstore/build.cc:3878-3894)
         -- does NOT raise when a reference is not realised: it finishes with
         -- ecIncompleteClosure or ecNoSubstituters, and the CALLER then builds.
         -- Throwing a store-protocol-error here aborted the whole client request
         -- (tests/guix-ca-files.sh) instead of letting the build proceed.
+        -- The engine's substitution goals (DownloadJob) realise the missing
+        -- references first; this function, for the derivation file, a repair
+        -- and ensurePath, does not.
         if not (and present)
           then do
             traceOutput trace ("@ substituter-failed " <> path <> " incomplete-closure\n")
             pure False
-          else traceHolding trace (HeldLock (path <> ".lock")) $
-            withPathLock path $ substituteNow deriver references
-        where
-        substituteNow deriver references = do
+          else substituteWith config store settings trace path info
+
+-- | C++ SubstitutionGoal::tryToRun and finished: substitute PATH, whose
+-- substitute is INFO and whose references other than itself are valid and
+-- temporary roots.
+substituteWith :: ServerConfig -> Store -> Settings -> BuildTrace -> ByteString -> SubstitutableInfo -> IO Bool
+substituteWith config store settings trace path (_, deriver, references, _, _) =
+  traceHolding trace (HeldLock (path <> ".lock")) $ withPathLock path $ do
           validNow <- isValidPath store path
           if validNow then pure True else do
             deleteTree path
@@ -1729,6 +1799,14 @@ prepareReferenceGraphs store work drv =
               parsed <- either (throwIO . storeError) pure (parseDerivation bytes)
               expanded <- mapM (referenceClosure store . outputPath) (Map.elems (outputs parsed))
               pure (Set.toAscList (Set.fromList (result ++ concat expanded)))
+
+-- | C++ outputsSubstituted, for a derivation that is to be built: a goal for
+-- every input derivation and a substitution goal for every source.
+inputGoals :: Store -> Derivation -> IO [Dependency]
+inputGoals store drv = do
+  sources <- sourceDependencies store drv
+  pure ([(input, selected, BuildJob) | (input, selected) <- Map.toList (inputDrvs drv)]
+    ++ [(downloadJobId source, Set.empty, DownloadJob) | source <- sources])
 
 -- | C++ outputsSubstituted schedules every direct input source, including a
 -- source which is itself a symlink to another store item.  A valid path may

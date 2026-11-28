@@ -262,6 +262,17 @@ holds the nonblocking `STATE/userpool/UID` lock through the shared file-lock
 table, so another daemon process cannot use the same build user. Unrelated
 malformed passwd/group lines are ignored; selected identities are validated.
 
+## Substitution after an incomplete closure is retried once
+
+When a substitute of a derivation's output refers to a path that could not
+be realised, the derivation's inputs are realised and the substitution of
+its outputs is then tried once more, as in C++ (`retrySubstitution`,
+inventory 4.2).  When that second attempt fails too, this daemon builds the
+derivation.  The C++ daemon never clears `retrySubstitution`: it realises
+the inputs again, which are valid by then, and tries the substitution
+again, without end.  Later Nix builds, as this daemon does
+(`RetrySubstitution::AlreadyRetried`).
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,

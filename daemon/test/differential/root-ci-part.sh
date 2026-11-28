@@ -76,6 +76,13 @@ env -i LC_ALL=C.UTF-8 PATH=/nonexistent \
   "$root/guile" --no-auto-compile "$client" \
   "$work" "$gitrev" "$payload_hash" "$git_hash"
 rc=$?
+# A derivation's outputs are substituted with their references first, by the
+# daemon above and its real substituter.  Skipped with a custom
+# ROOT_CI_CLIENT, as the substituter regressions below are.
+if test -z "${ROOT_CI_CLIENT:-}"; then
+  bash "$root/daemon/test/differential/root-ci-substitute-closure.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
+fi
 # Substituter regressions (reviewer point 2): drain the flooded log pipe
 # (52fe97d8ec7) and keep serving while a helper is silent (b79edc950f1), against
 # the same installed daemon as namespace root with build users and the chroot.
