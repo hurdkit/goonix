@@ -21,6 +21,7 @@
                  (guix utils)
                  (guix build-system trivial)
                  (gnu packages bash)
+                 (gnu packages base)
                  (gnu packages busybox)
                  (gnu packages commencement)
                  (gnu packages compression)
@@ -125,6 +126,16 @@ esac~%"
                                             #:graft? #f))
                        file)))
 
+    (define guile-environment
+      ;; Not the Guile paths of the process that runs 'guix shell': a
+      ;; Nix-built guix exports its own, and with them the compiled files of
+      ;; its Guile, which another Guile cannot load (it aborts) and which
+      ;; the bootstrap Guile of the tests must not see.  The search paths
+      ;; of the profile come first; /var/empty stands in for an empty
+      ;; value, which Guile would take for the current directory.
+      '(("GUILE_LOAD_PATH" . "/var/empty")
+        ("GUILE_LOAD_COMPILED_PATH" . "/var/empty")))
+
     (define goonix-version-check
       ;; What the laptop runs as guix-daemon: the Haskell daemon, with the
       ;; helpers it starts, and a 'guix' that runs.
@@ -175,14 +186,18 @@ esac~%"
             (packages (list age openssh socat git busybox/static))
             (environment
              `(("GOONIX_SLEEP_SOURCE"
-                . ,(output-file busybox/static "/bin/busybox"))))))
+                . ,(output-file busybox/static "/bin/busybox"))
+               ,@guile-environment))))
        ;; cabal in daemon/: the daemon, the wire proxy, the probes and the
        ;; property suites.
        (daemon
         . ,(shell
+            ;; The UTF-8 locales, for GHC and Guile reading UTF-8 sources.
             (packages (list ghc cabal/profile ghc-network
                             libgcrypt sqlite zlib bzip2 libarchive
-                            guile-3.0 gcc-toolchain pkg-config)))))
+                            guile-3.0-latest gcc-toolchain pkg-config
+                            (libc-utf8-locales-for-target)))
+            (environment guile-environment))))
       (checks
        (haskell-daemon . ,goonix-version-check)
        (guix-daemon-hs . ,guix-daemon-hs))))))
