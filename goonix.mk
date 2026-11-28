@@ -21,6 +21,7 @@ MODULES +=					\
   guix/download-cache/git.scm			\
   guix/daemon-sessions.scm			\
   guix/goonix-protocol.scm			\
+  guix/goonix-package.scm			\
   guix/ca/scan.scm				\
   guix/scripts/ca.scm				\
   guix/flakes.scm				\
