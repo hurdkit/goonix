@@ -1,0 +1,144 @@
+;; goonix: the goonix flake of goonix itself, beside the Nix flake.
+;;
+;;   guix shell                     the development shell (shells default)
+;;   guix shell .#default -- CMD    one command in it
+;;   guix shell .#daemon            the Cabal project of daemon/
+;;   guix build .#default           goonix with the Haskell daemon
+;;
+;; The packages build this tree: its tracked files, as they are in the work
+;; tree.  Their recipe is in guix/goonix-package.scm, which other users can
+;; call with a tree of their own.
+(flake
+ (format 1)
+ (description "goonix: GNU Guix with a content-addressed store, flakes and a Haskell daemon")
+ (inputs)
+ (outputs
+  (lambda (in)
+    (use-modules (guix packages)
+                 (guix gexp)
+                 (guix store)
+                 (guix derivations)
+                 (guix utils)
+                 (gnu packages busybox)
+                 (gnu packages commencement)
+                 (gnu packages compression)
+                 (gnu packages backup)
+                 (gnu packages gnupg)
+                 (gnu packages golang-crypto)
+                 (gnu packages guile)
+                 (gnu packages haskell)
+                 (gnu packages haskell-apps)
+                 (gnu packages haskell-xyz)
+                 (gnu packages networking)
+                 (gnu packages pkg-config)
+                 (gnu packages sqlite)
+                 (gnu packages ssh)
+                 (gnu packages version-control))
+
+    ;; The recipe, from this tree rather than from the Guix that evaluates
+    ;; the flake: that Guix may be another commit of goonix, or have none.
+    (define recipe
+      (begin
+        (load (self-file in "guix/goonix-package.scm"))
+        (resolve-interface '(guix goonix-package))))
+
+    (define goonix-package (module-ref recipe 'goonix-package))
+    (define goonix-daemon-package (module-ref recipe 'goonix-daemon-package))
+
+    (define tree (string-trim-right (self-file in "") #\/))
+    (define commit (self-revision in))
+
+    (define goonix (goonix-package tree #:commit commit))
+    (define goonix-cxx-daemon
+      (goonix-package tree #:commit commit #:haskell-daemon? #f))
+    (define guix-daemon-hs (goonix-daemon-package tree #:commit commit))
+
+    ;; The two-store tests (tests/guix-ca-two-store.sh) put a static BusyBox
+    ;; into their test store as 'sleep': a builder there sees nothing else.
+    (define busybox/static
+      (package
+        (inherit busybox)
+        (name "busybox-static")
+        (arguments
+         (substitute-keyword-arguments (package-arguments busybox)
+           ((#:tests? _ #t) #f)
+           ((#:phases phases)
+            #~(modify-phases #$phases
+                (add-after 'configure 'link-statically
+                  (lambda _
+                    (substitute* ".config"
+                      (("# CONFIG_STATIC is not set")
+                       "CONFIG_STATIC=y"))))))))))
+
+    (define (output-file package file)
+      ;; The file name FILE of the output of PACKAGE, for a variable of the
+      ;; shell: its value is a string, and the profile holds PACKAGE.
+      ;; Without grafts: computing them would build PACKAGE here, and a
+      ;; static program refers to nothing they could replace.
+      (with-store store
+        (string-append (derivation->output-path
+                        (package-derivation store package (system in)
+                                            #:graft? #f))
+                       file)))
+
+    (define goonix-version-check
+      ;; What the laptop runs as guix-daemon: the Haskell daemon, with the
+      ;; helpers it starts, and a 'guix' that runs.
+      (computed-file
+       "goonix-haskell-daemon-check"
+       (with-imported-modules '((guix build utils))
+         #~(begin
+             (use-modules (guix build utils) (ice-9 popen) (ice-9 rdelim))
+             (define (first-line program . arguments)
+               (let* ((port (apply open-pipe* OPEN_READ program arguments))
+                      (line (read-line port)))
+                 (unless (zero? (status:exit-val (close-pipe port)))
+                   (error "failed" program arguments))
+                 line))
+             (let ((daemon (first-line #$(file-append goonix "/bin/guix-daemon")
+                                       "--version"))
+                   (guix (first-line #$(file-append goonix "/bin/guix")
+                                     "--version")))
+               (unless (string=? daemon "guix-daemon (GNU Guix) 0.1.0.0")
+                 (error "guix-daemon is not the Haskell daemon" daemon))
+               (unless (string-suffix? #$(package-version goonix) guix)
+                 (error "guix reports another version" guix))
+               (for-each (lambda (file)
+                           (unless (file-exists? file)
+                             (error "missing" file)))
+                         (list #$(file-append goonix "/bin/guix-sandbox")
+                               #$(file-append goonix
+                                              "/libexec/goonix-ca-scan")))
+               (call-with-output-file #$output
+                 (lambda (port)
+                   (format port "~a~%~a~%" daemon guix))))))))
+
+    `((packages
+       (default . ,goonix)
+       (goonix . ,goonix)
+       (goonix-cxx-daemon . ,goonix-cxx-daemon)
+       (guix-daemon-hs . ,guix-daemon-hs))
+      (shells
+       ;; Everything to build the tree and run its tests:
+       ;;   ./bootstrap
+       ;;   ./configure --localstatedir=/var --sysconfdir=/etc
+       ;;   make && make check
+       (default
+        . ,(shell
+            (inputs-from (list goonix))
+            ;; age and openssh for the build; socat and git are fixtures
+            ;; of the root-ci gate (builtin:download, builtin:git-download).
+            (packages (list age openssh socat git busybox/static))
+            (environment
+             `(("GOONIX_SLEEP_SOURCE"
+                . ,(output-file busybox/static "/bin/busybox"))))))
+       ;; cabal in daemon/: the daemon, the wire proxy, the probes and the
+       ;; property suites.
+       (daemon
+        . ,(shell
+            (packages (list ghc cabal-install ghc-network
+                            libgcrypt sqlite zlib bzip2 libarchive
+                            guile-3.0 gcc-toolchain pkg-config)))))
+      (checks
+       (haskell-daemon . ,goonix-version-check)
+       (guix-daemon-hs . ,guix-daemon-hs))))))
