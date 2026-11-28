@@ -108,6 +108,21 @@ to the system daemon.
 files git knows about: `git add` a new file before building, or it is
 missing from the build.
 
+The tree is also a goonix flake (`flake.scm`, `guix.lock`), with the same
+shells and packages for goonix itself:
+
+```sh
+guix shell .#default -- ./bootstrap      # or `guix shell` for a shell
+guix shell .#daemon                      # Cabal in daemon/
+guix build .#default                     # goonix with the Haskell daemon
+guix build .#goonix-cxx-daemon           # with the C++ daemon
+```
+
+Its packages build the tracked files of the tree, as they are in the work
+tree, with the recipe of `guix/goonix-package.scm`. Another Guix
+configuration can call that module with a commit of its own:
+`(goonix-package ORIGIN #:commit COMMIT)`.
+
 ## Merging from upstream
 
 `main` follows upstream; our work is on `goonix`, which merges `main`:
