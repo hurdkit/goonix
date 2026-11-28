@@ -273,6 +273,22 @@ the inputs again, which are valid by then, and tries the substitution
 again, without end.  Later Nix builds, as this daemon does
 (`RetrySubstitution::AlreadyRetried`).
 
+## Outputs that are valid already, outside a chroot
+
+A build without a chroot of a derivation some of whose outputs are valid
+already redirects those outputs by hash rewriting (inventory 4.2,
+`startBuilder`): the builder's environment and arguments name redirected
+paths instead, the builder writes those, the outputs it built are rewritten
+back before they are registered, and the redirected paths are deleted.  A
+check without a chroot redirects every output the same way.  The
+C++ daemon records the redirections (`addHashRewrite`, `rewritesToTmp`) but
+never applies them to the builder's environment or arguments, so its builder
+is given the real path of the valid output, cannot write it, and the build
+fails; the valid output is left intact.  This daemon builds such a
+derivation and leaves the valid output intact too.  With a chroot both
+daemons build every output inside it and keep only those that were not
+valid.
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,

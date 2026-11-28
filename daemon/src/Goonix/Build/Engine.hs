@@ -1035,9 +1035,24 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       -- valid final output and mis-handle a self-referencing result.
       caCheck = mode == Check && isCaResolved && isCaContent
       outPaths = map outputPath (Map.elems (outputs drv))
-      redirected = if mode == Check && not caCheck then map (redirectOutput store drvPath) outPaths else outPaths
+      sandboxed = settingBool "build-use-sandbox" True settings && not isBuiltin
+  -- C++ DerivationGoal::tryToBuild and startBuilder: a normal build leaves
+  -- the outputs that are valid already alone and builds the others.  In the
+  -- sandbox the builder writes every output inside it, and only the others
+  -- come out.  Without it, the valid outputs are redirected by hash
+  -- rewriting, the builder writes them elsewhere, and the others are
+  -- rewritten back before they are registered: C++ addHashRewrite records
+  -- these redirections but never applies them to the builder's environment
+  -- (DIFFERENCES.md).  Repairs, checks and content-addressed derivations keep
+  -- their own ways.
+  valid <- if mode == Normal && not (goonixAddressed (Map.lookup "goonixAddressing" (environment drv)))
+    then filterM (isValidPath store) outPaths else pure []
+  let rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
+      redirected = if mode == Check && not caCheck then map (redirectOutput store drvPath) outPaths
+        else [path | path <- outPaths, path `notElem` valid] ++ map snd rewrites
       replacements = zip outPaths redirected
-      actualDrv = if mode == Check && not caCheck then replaceDerivationPaths replacements drv else drv
+      actualDrv = if mode == Check && not caCheck then replaceDerivationPaths replacements drv
+        else replaceDerivationPaths rewrites drv
   mapM_ (appendTempRoot rootFd) outPaths
   inputRoots <- derivationInputs store drvPath drv
   mapM_ (appendTempRoot rootFd) (Set.toList inputRoots)
@@ -1065,7 +1080,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         else proc (C.unpack (builder drv)) (map C.unpack materialisedArgs)
   (childPid, wait, sandboxRoot, sandboxOutputs) <-
     try (mask $ \restore -> do
-    spawned <- if settingBool "build-use-sandbox" True settings && not (isBuiltin)
+    spawned <- if sandboxed
       then spawnSandboxedBuilder buildUser settings store work drvPath actualDrv command env writeFd
       else do
         -- As in builtins.cc, the downloader inherits the daemon's environment,
@@ -1120,7 +1135,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       -- registerOutputs, build.cc:3196, inside the traced try/catch).  Throwing
       -- outside the try lost the trace and the client saw only @ build-started.
       registration <- try $ do
-        forM_ sandboxRoot $ \root -> forM_ sandboxOutputs $ \path -> do
+        forM_ sandboxRoot $ \root -> forM_ [path | path <- sandboxOutputs, path `notElem` valid] $ \path -> do
           let produced = root <> path
           exists <- Files.fileExist produced
           unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
@@ -1136,7 +1151,15 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           then checkBuiltOutputs store drvPath replacements (keepFailed settings)
           else if isCaResolved
             then registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv
-            else registerBuiltOutputs store drvPath drv
+            else do
+              -- C++ registerOutputs, rewritesFromTmp: the redirected paths
+              -- of the valid outputs back to theirs in what was built.
+              unless (null rewrites) $ forM_ outPaths $ \path -> when (path `notElem` valid) $ do
+                exists <- Files.fileExist path
+                when exists $ rewriteNarPaths path [(temporary, original) | (original, temporary) <- rewrites]
+              registerBuiltOutputs store drvPath drv valid
+              -- C++ buildDone: delete unused redirected outputs.
+              mapM_ (deleteTree . snd) rewrites
       case registration of
         Left (exception :: SomeException) -> do
           -- The try block deletes the sandbox root after a successful copy; a
@@ -1580,10 +1603,12 @@ builderEnvironment store settings work drv = do
     else pure []
   pure (Map.toList (Map.fromList (base ++ custom ++ leaked ++ buildEnv)))
 
-registerBuiltOutputs :: Store -> ByteString -> Derivation -> IO ()
-registerBuiltOutputs store drvPath drv = do
+-- | Register the outputs of a build but KEPT, the outputs that were valid
+-- before it, which C++ registerOutputs leaves alone (missingPaths).
+registerBuiltOutputs :: Store -> ByteString -> Derivation -> [RawFilePath] -> IO ()
+registerBuiltOutputs store drvPath drv kept = do
   candidates <- outputReferenceCandidates store drvPath drv
-  scanned <- forM (Map.elems (outputs drv)) $ \output -> do
+  scanned <- forM [output | output <- Map.elems (outputs drv), outputPath output `notElem` kept] $ \output -> do
     let path = outputPath output
     exists <- Files.fileExist path
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))

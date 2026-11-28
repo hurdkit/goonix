@@ -180,6 +180,8 @@ EXTRA_DIST += \
   daemon/test/differential/reference-specifier.scm \
   daemon/test/differential/substitute-closure.sh \
   daemon/test/differential/substitute-closure.scm \
+  daemon/test/differential/keep-valid-outputs.sh \
+  daemon/test/differential/keep-valid-outputs.scm \
   daemon/test/differential/wait-stack.sh daemon/test/differential/wait-stack.hs \
   daemon/test/differential/offload-idle.sh daemon/test/differential/offload-idle.hs \
   daemon/test/differential/offload-eof.sh daemon/test/differential/offload-eof.hs \
@@ -207,6 +209,7 @@ EXTRA_DIST += \
   daemon/test/differential/root-ci-client.scm daemon/test/differential/root-ci-http.sh \
   daemon/test/differential/root-ci-killuser.scm daemon/test/differential/root-ci-substitute.sh \
   daemon/test/differential/root-ci-substitute-closure.sh \
+  daemon/test/differential/root-ci-keep-valid-outputs.sh \
   daemon/test/differential/ca-counted-gate.sh \
   daemon/test/differential/ca-counted-gate-part.sh \
   daemon/test/differential/ca-deep-scan-installed.sh \
