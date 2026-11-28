@@ -1675,7 +1675,7 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
     forM_ (Map.lookup attribute (environment drv)) $ \specification -> do
       let allowed = attribute `elem` ["allowedReferences", "allowedRequisites"]
           recursive = attribute `elem` ["allowedRequisites", "disallowedRequisites"]
-      specified <- foldM expand Set.empty (C.words specification)
+      specified <- parseReferenceSpecifiers store drv final specification
       used <- if recursive
         then Set.fromList . concat <$> mapM (referenceClosure store) [r | r <- references, r /= path, r /= token]
         else pure (Set.fromList references)
@@ -1683,15 +1683,9 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
         when (Set.member reference specified /= allowed) $
           throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
   where
-    expand specified item
-      | isStorePathLoose storeDir item = pure (Set.insert item specified)
-      | otherwise = case Map.lookup item (outputs drv) of
-          Nothing -> throwIO (storeError ("derivation contains an invalid reference specifier `" ++ C.unpack item ++ "'"))
-          Just out
-            | outputPath out == token -> pure (Set.insert path specified)
-            | otherwise -> pure (Set.insert (Map.findWithDefault (outputPath out) (outputPath out) finalOutputs) specified)
-    storeDir = storeDirectory store
-    isStorePathLoose dir p = B.length p > B.length dir + 1 && B.take (B.length dir + 1) p == dir <> "/"
+    final output
+      | output == token = path
+      | otherwise = Map.findWithDefault output output finalOutputs
 
 verifyFixedOutput :: DerivationOutput -> RawFilePath -> IO ()
 verifyFixedOutput output path = do
@@ -1756,26 +1750,38 @@ referenceClosure store root = go Set.empty [root]
           references <- queryReferences store path
           go (Set.insert path seen) (rest ++ references)
 
+-- | C++ checkRefs in registerOutputs (nix/libstore/build.cc).  The requisites
+-- are the closures of the references other than the output itself, which is
+-- not registered yet.
 enforceReferencePolicy :: Store -> Derivation -> RawFilePath -> [RawFilePath] -> IO ()
 enforceReferencePolicy store drv path references = do
   forM_ ["allowedReferences", "allowedRequisites", "disallowedReferences", "disallowedRequisites"] $ \attribute ->
     forM_ (Map.lookup attribute (environment drv)) $ \specification -> do
       let allowed = attribute `elem` ["allowedReferences", "allowedRequisites"]
           recursive = attribute `elem` ["allowedRequisites", "disallowedRequisites"]
-      specified <- foldM expand Set.empty (C.words specification)
+      specified <- parseReferenceSpecifiers store drv id specification
       used <- if recursive
-        then Set.fromList . concat <$> mapM (referenceClosure store) references
+        then Set.fromList . concat <$> mapM (referenceClosure store) [r | r <- references, r /= path]
         else pure (Set.fromList references)
       forM_ (Set.toList used) $ \reference ->
         when (Set.member reference specified /= allowed) $
           throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
+
+-- | C++ parseReferenceSpecifiers (nix/libstore/build.cc), and its copy in
+-- checkGoonixReferences (nix/libstore/build-ca.cc): each token of the
+-- attribute (split at tokenizeString's separators) is a store path by its
+-- syntax (isStorePath: in the store directory, no slash after the item's
+-- name), valid or not, or else the name of an output, which stands for what
+-- FINAL gives for that output's path; anything else fails the build.
+parseReferenceSpecifiers :: Store -> Derivation -> (ByteString -> ByteString) -> ByteString -> IO (Set.Set ByteString)
+parseReferenceSpecifiers store drv final specification =
+  foldM expand Set.empty (filter (not . B.null) (C.splitWith separator specification))
   where
+    separator c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
     expand specified token
-      | token `elem` Map.keys (outputs drv) = pure (Set.insert (outputPath (outputs drv Map.! token)) specified)
-      | otherwise = do
-          valid <- isValidPath store token
-          if valid then pure (Set.insert token specified)
-            else throwIO (storeError "invalid reference specifier")
+      | either (const False) (const True) (storePath store token) = pure (Set.insert token specified)
+      | Just out <- Map.lookup token (outputs drv) = pure (Set.insert (final (outputPath out)) specified)
+      | otherwise = throwIO (storeError ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'"))
 
 
 makeBuildDirectory :: Store -> IO RawFilePath

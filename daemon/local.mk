@@ -176,6 +176,8 @@ EXTRA_DIST += \
   daemon/test/differential/unrelated-reference.scm \
   daemon/test/differential/store-read-only-mount.sh \
   daemon/test/differential/store-read-only-mount.scm \
+  daemon/test/differential/reference-specifier.sh \
+  daemon/test/differential/reference-specifier.scm \
   daemon/test/differential/wait-stack.sh daemon/test/differential/wait-stack.hs \
   daemon/test/differential/offload-idle.sh daemon/test/differential/offload-idle.hs \
   daemon/test/differential/offload-eof.sh daemon/test/differential/offload-eof.hs \
