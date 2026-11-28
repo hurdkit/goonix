@@ -19,6 +19,8 @@
                  (guix store)
                  (guix derivations)
                  (guix utils)
+                 (guix build-system trivial)
+                 (gnu packages bash)
                  (gnu packages busybox)
                  (gnu packages commencement)
                  (gnu packages compression)
@@ -39,7 +41,7 @@
     ;; the flake: that Guix may be another commit of goonix, or have none.
     (define recipe
       (begin
-        (load (self-file in "guix/goonix-package.scm"))
+        (primitive-load (self-file in "guix/goonix-package.scm"))
         (resolve-interface '(guix goonix-package))))
 
     (define goonix-package (module-ref recipe 'goonix-package))
@@ -69,6 +71,48 @@
                     (substitute* ".config"
                       (("# CONFIG_STATIC is not set")
                        "CONFIG_STATIC=y"))))))))))
+
+    ;; cabal refuses to run while GHC_PACKAGE_PATH is set, and a profile
+    ;; with ghc sets it.  This cabal hands the same package databases to
+    ;; the real one as --package-db options; ghc gets them from cabal.
+    (define cabal/profile
+      (package
+        (inherit cabal-install)
+        (name "cabal-install-profile")
+        (source #f)
+        (build-system trivial-build-system)
+        (arguments
+         (list
+          #:modules '((guix build utils))
+          #:builder
+          #~(begin
+              (use-modules (guix build utils))
+              (let ((cabal (string-append #$output "/bin/cabal")))
+                (mkdir-p (dirname cabal))
+                (call-with-output-file cabal
+                  (lambda (port)
+                    (format port "#!~a/bin/sh
+databases=
+if [ -n \"${GHC_PACKAGE_PATH+set}\" ]; then
+    IFS=:
+    for database in $GHC_PACKAGE_PATH; do
+        [ -n \"$database\" ] && databases=\"$databases --package-db=$database\"
+    done
+    unset IFS GHC_PACKAGE_PATH
+fi
+case \"${1-}\" in
+    build|test|run|repl|bench|exec|configure|haddock|list-bin|freeze|v2-*)
+        command=$1; shift
+        exec ~a/bin/cabal \"$command\" $databases \"$@\" ;;
+    *)
+        exec ~a/bin/cabal \"$@\" ;;
+esac~%"
+                            #$bash-minimal #$cabal-install #$cabal-install)))
+                (chmod cabal #o555)))))
+        (native-inputs '())
+        (inputs (list bash-minimal cabal-install))
+        (propagated-inputs '())
+        (synopsis "cabal for a profile that sets GHC_PACKAGE_PATH")))
 
     (define (output-file package file)
       ;; The file name FILE of the output of PACKAGE, for a variable of the
@@ -136,7 +180,7 @@
        ;; property suites.
        (daemon
         . ,(shell
-            (packages (list ghc cabal-install ghc-network
+            (packages (list ghc cabal/profile ghc-network
                             libgcrypt sqlite zlib bzip2 libarchive
                             guile-3.0 gcc-toolchain pkg-config)))))
       (checks
