@@ -8,7 +8,9 @@
 #     reply; the daemon must drain it and answer (52fe97d8ec7).
 #   - substitute-silent: the helper stays silent before its reply while a second
 #     client runs allocating queries; the daemon must keep serving (b79edc950f1,
-#     IO-manager wait, small -A so the GC runs).
+#     IO-manager wait, small -A so the GC runs).  The -A options go only to a
+#     daemon with the GHC runtime, which takes them; the C++ daemon refuses
+#     them as options of its own, and the check holds for it without them.
 # Both must PASS.  Called from root-ci.sh inside the unshare namespace; the
 # caller has already bind-mounted /gnu/store, /var/guix, /var/log/guix, /etc.
 #
@@ -81,7 +83,13 @@ else
 fi
 
 # --- 2. silent: keep serving while the helper is silent (small -A forces GC) ---
-if start_daemon "$silent_helper" +RTS -A"${RTS_A:-1m}" -N -RTS; then
+# A daemon with the GHC runtime answers +RTS --info and exits.
+rts=()
+if env -i PATH=/nonexistent "$daemon" +RTS --info -RTS >/dev/null 2>&1; then
+  rts=(+RTS -A"${RTS_A:-1m}" -N -RTS)
+fi
+echo "root-ci substitute-silent: runtime options: ${rts[*]:-none}"
+if start_daemon "$silent_helper" "${rts[@]}"; then
   if run_client "$here/substitute-silent.scm" "$sub/silent.log" && grep -q 'substitute-silent-wait: PASS' "$sub/silent.log"; then
     echo "root-ci substitute-silent: PASS"
   else
