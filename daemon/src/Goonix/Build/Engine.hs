@@ -609,14 +609,19 @@ resolvedBuildRealised store mode prepared
 prepareLocalCaBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
 prepareLocalCaBuild report rootFd store mode originalPath resolved = do
   prepared <- prepareResolvedBuild report rootFd store mode originalPath resolved
-  if mode /= Normal
+  -- C++ goonixPrepareLocalBuild: a normal build of a content-addressed
+  -- derivation builds each floating output that is not valid at its token;
+  -- a valid selected output keeps its path, and the build leaves it alone.
+  -- A resolved-addressed derivation builds at its own paths.
+  if mode /= Normal || addressingOf (Map.lookup "goonixAddressing" (environment prepared)) /= Right Content
     then pure prepared
     else do
-      let tokenised = prepared
-            { outputs = Map.mapWithKey (\output out ->
-                if not (B.null (outputHash out)) then out else out
-                  { outputPath = tokenPath (storeDirectory store) output
-                    (storePathToName (storeDirectory store) (outputPath out)) }) (outputs prepared) }
+      outputs' <- forM (Map.toList (outputs prepared)) $ \(output, out) -> do
+        valid <- isValidPath store (outputPath out)
+        pure (output, if not (B.null (outputHash out)) || valid then out else out
+          { outputPath = tokenPath (storeDirectory store) output
+            (storePathToName (storeDirectory store) (outputPath out)) })
+      let tokenised = prepared { outputs = Map.fromList outputs' }
       pure tokenised
         { environment = foldl (\env (output, out) -> Map.insert output (outputPath out) env)
             (environment tokenised) (Map.toList (outputs tokenised)) }
@@ -1044,10 +1049,11 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- rewriting, the builder writes them elsewhere, and the others are
   -- rewritten back before they are registered: C++ addHashRewrite records
   -- these redirections but never applies them to the builder's environment
-  -- (DIFFERENCES.md).  Repairs, checks and content-addressed derivations keep
-  -- their own ways.
-  valid <- if mode == Normal && not (goonixAddressed (Map.lookup "goonixAddressing" (environment drv)))
-    then filterM (isValidPath store) outPaths else pure []
+  -- (DIFFERENCES.md).  The same holds for a content-addressed derivation,
+  -- whose outputs to build are tokens or paths of its own, and whose valid
+  -- selected outputs are kept (C++ finaliseGoonixOutputs works on the
+  -- missing paths only).  Repairs and checks keep their own ways.
+  valid <- if mode == Normal then filterM (isValidPath store) outPaths else pure []
   let rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
       redirected = if mode == Check && not caCheck then map (redirectOutput store drvPath) outPaths
         else [path | path <- outPaths, path `notElem` valid] ++ map snd rewrites
@@ -1150,15 +1156,15 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv
           else if mode == Check
           then checkBuiltOutputs store drvPath replacements (keepFailed settings)
-          else if isCaResolved
-            then registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv
-            else do
+          else do
               -- C++ registerOutputs, rewritesFromTmp: the redirected paths
               -- of the valid outputs back to theirs in what was built.
               unless (null rewrites) $ forM_ outPaths $ \path -> when (path `notElem` valid) $ do
                 exists <- Files.fileExist path
                 when exists $ rewriteNarPaths path [(temporary, original) | (original, temporary) <- rewrites]
-              registerBuiltOutputs store drvPath drv valid
+              if isCaResolved
+                then registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv valid
+                else registerBuiltOutputs store drvPath drv valid
               -- C++ buildDone: delete unused redirected outputs.
               mapM_ (deleteTree . snd) rewrites
       case registration of
@@ -1706,17 +1712,20 @@ siblingOrder entries = reverse . snd <$> foldM (visit Set.empty) (Set.empty, [])
 -- finalised from their token trees to content-addressed paths in sibling
 -- dependency order; resolved/fixed outputs keep their paths.  Every realised
 -- output becomes a signed permanent fact and the original derivation's choice.
-registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> ByteString -> ByteString -> Derivation -> IO ()
-registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv = do
+-- | KEPT are the outputs that were valid before the build, which neither the
+-- finalisation nor the registration touches (C++ finaliseGoonixOutputs and
+-- registerOutputs work on the missing paths only).
+registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> ByteString -> ByteString -> Derivation -> [RawFilePath] -> IO ()
+registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv kept = do
   let storeDir = storeDirectory store
       addressing = addressingOf (Map.lookup "goonixAddressing" (environment drv))
       isContent = addressing == Right Content
       contentOutputs = [(output, out) | (output, out) <- Map.toList (outputs drv)
-                       , B.null (outputHash out)]
+                       , B.null (outputHash out), outputPath out `notElem` kept]
   -- allPaths: the input closure plus every output path (C++ goonixInputPaths).
   allPaths <- goonixReferenceCandidates store drv
   when (isContent && not (null contentOutputs)) $ do
-    order <- contentOutputOrder drv allPaths ""
+    order <- filter ((`notElem` kept) . snd) <$> contentOutputOrder drv allPaths ""
     (finals, finaliseds) <- foldM (finaliseOne allPaths) (Map.empty, Map.empty) order
     -- Register the finalised content outputs, then record facts and choices,
     -- each after the siblings it refers to (contentOutputOrder).
@@ -1727,7 +1736,8 @@ registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv 
       recordGoonixOutput store originalPath drvPath output (finalPath finalised) "local"
   -- Resolved-addressed and fixed outputs are ordinary registrations, but they
   -- too become facts and choices of the original derivation.
-  ordinary <- fmap concat $ forM (Map.toList (outputs drv)) $ \(output, out) -> do
+  ordinary <- fmap concat $ forM [(output, out) | (output, out) <- Map.toList (outputs drv)
+                                  , outputPath out `notElem` kept] $ \(output, out) -> do
     let path = outputPath out
     alreadyFinalised <- case addressing of
       Right Content | B.null (outputHash out) -> pure True

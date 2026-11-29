@@ -85,6 +85,9 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   # A build keeps the outputs of its derivation that are valid already.
   bash "$root/daemon/test/differential/root-ci-keep-valid-outputs.sh" \
     "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
+  # The same for content-addressed derivations, of either addressing.
+  bash "$root/daemon/test/differential/root-ci-keep-valid-ca.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
 fi
 # Substituter regressions (reviewer point 2): drain the flooded log pipe
 # (52fe97d8ec7) and keep serving while a helper is silent (b79edc950f1), against
