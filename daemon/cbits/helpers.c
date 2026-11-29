@@ -32,6 +32,50 @@ static void kvm_mapping_diagnostic(const char *message, int error)
 
 #include <sys/types.h>
 
+/* The signal dispositions and the signal mask that a builder of the C++
+   daemon inherits.  That daemon changes few of them: each connection's
+   process catches SIGINT, SIGTERM and SIGHUP (setTerminationSignalHandler in
+   nix/nix-daemon/nix-daemon.cc), and SIGPOLL while it works for its client;
+   it resets SIGCHLD; the builder's spawn restores SIGPIPE; a caught signal
+   is reset at exec.  Every other signal that the daemon was started with
+   ignored stays ignored in the builder (a shell without job control ignores
+   SIGINT and SIGQUIT in what it starts in the background), and the builder
+   has the daemon's signal mask.  The Haskell runtime catches some of these
+   signals, SIGQUIT and SIGTSTP among them, and its threads have masks of
+   their own, so the dispositions and the mask are recorded before it starts,
+   from a constructor, and put back in the child that executes the builder or
+   its sandbox helper. */
+static sigset_t builder_ignored;
+static sigset_t builder_mask;
+
+static int reset_for_builders(int sig)
+{
+  return sig == SIGPIPE || sig == SIGINT || sig == SIGTERM || sig == SIGHUP ||
+    sig == SIGPOLL || sig == SIGCHLD;
+}
+
+__attribute__((constructor)) static void record_builder_signals(void)
+{
+  sigemptyset(&builder_ignored);
+  for (int sig = 1; sig < NSIG; sig++) {
+    struct sigaction action;
+    if (!reset_for_builders(sig) && sigaction(sig, NULL, &action) == 0 &&
+        action.sa_handler == SIG_IGN)
+      sigaddset(&builder_ignored, sig);
+  }
+  sigprocmask(SIG_BLOCK, NULL, &builder_mask);
+}
+
+/* In the child, between fork and exec: only async-signal-safe calls. */
+static void builder_signals(void)
+{
+  for (int sig = 1; sig < NSIG; sig++) {
+    if (sigismember(&builder_ignored, sig) == 1) signal(sig, SIG_IGN);
+    else if (reset_for_builders(sig)) signal(sig, SIG_DFL);
+  }
+  sigprocmask(SIG_SETMASK, &builder_mask, NULL);
+}
+
 /* Equivalent to the C++ daemon's killUser: the short-lived child changes to
    the leased uid so kill(-1, SIGKILL) affects only that uid's processes.  On
    Linux kill(-1, sig) does NOT signal the calling process (man 2 kill NOTES;
@@ -166,6 +210,7 @@ int goonix_spawn_sandbox(const char *program, const char *plan,
     if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
       _exit(127);
     if (log_fd > STDERR_FILENO) close(log_fd);
+    builder_signals();
     execl(program, program, plan, (char *)NULL);
     _exit(127);
   }
@@ -361,6 +406,7 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
       if (setgid(gid) < 0 || getgid() != gid || getegid() != gid) _exit(126);
       if (setuid(uid) < 0 || getuid() != uid || geteuid() != uid) _exit(126);
     }
+    builder_signals();
     execve(program, argv, envp);
     _exit(127);
   }

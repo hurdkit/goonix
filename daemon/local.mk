@@ -189,6 +189,10 @@ EXTRA_DIST += \
   daemon/test/differential/offload-flood-helper.sh \
   daemon/test/differential/sandbox-plan-stable.hs \
   daemon/test/differential/sandbox-plan-stable.sh \
+  daemon/test/differential/sandbox-environment.sh \
+  daemon/test/differential/sandbox-environment.scm \
+  daemon/test/differential/sandbox-environment-builder.scm \
+  daemon/test/differential/root-ci-sandbox-environment.sh \
   daemon/test/differential/export-memory.sh daemon/test/differential/export-memory.scm \
   daemon/test/differential/nar-memory.sh daemon/test/differential/nar-memory.scm \
   daemon/test/differential/substitute-log-flood.sh daemon/test/differential/substitute-log-flood.scm \

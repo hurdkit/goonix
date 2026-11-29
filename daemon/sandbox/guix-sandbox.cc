@@ -43,6 +43,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/personality.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/syscall.h>
@@ -104,8 +105,21 @@ constexpr uint64_t namespaceFlags = sandboxFlag | mountNamespaceFlag |
 constexpr uint64_t sandboxFlags = namespaceFlags | chrootFlag | procFlag |
     devptsFlag | lockMountsFlag;
 constexpr uint64_t hostIdentitiesFlag = 33554432;
+/* The rest of C++'s chroot spawn context (nix/libstore/build.cc,
+   startBuilder): mountDevshm; setPersona with persona PER_LINUX, or
+   PER_LINUX32, plus UNAME26 and ADDR_NO_RANDOMIZE; oomSacrifice;
+   dropAmbientCapabilities. */
+constexpr uint64_t devshmFlag = 67108864;
+constexpr uint64_t personalityFlag = 134217728;
+constexpr uint64_t linux32Flag = 268435456;
+constexpr uint64_t uname26Flag = 536870912;
+constexpr uint64_t allowAslrFlag = 1073741824;
+constexpr uint64_t oomSacrificeFlag = 2147483648;
+constexpr uint64_t dropAmbientFlag = 4294967296;
 constexpr uint64_t knownExtendedFlags = sandboxFlags | slirpNetworkFlag |
-    isolateHostLoopbackFlag | ipv6NetworkFlag | hostIdentitiesFlag;
+    isolateHostLoopbackFlag | ipv6NetworkFlag | hostIdentitiesFlag |
+    devshmFlag | personalityFlag | linux32Flag | uname26Flag | allowAslrFlag |
+    oomSacrificeFlag | dropAmbientFlag;
 
 class Error : public std::runtime_error {
 public:
@@ -157,7 +171,7 @@ struct Plan {
     std::vector<struct sock_filter> slirpSeccomp;
     size_t phase = 0;
 
-    bool has(uint32_t flag) const { return (flags & flag) != 0; }
+    bool has(uint64_t flag) const { return (flags & flag) != 0; }
 };
 
 /* The plan is bounded before allocation and every string is checked for NUL,
@@ -812,16 +826,19 @@ void mountIntoSandbox(const Plan & plan, const Bytes & source,
     if (mount(source.c_str(), destination.c_str(), nullptr, MS_BIND | MS_REC, nullptr) == -1)
         sysError("bind mounting " + source + " to " + destination);
     if (readOnly) {
+        /* C++ bindMount: MS_BIND | MS_REMOUNT | MS_RDONLY and the flags
+           that statvfs reports for the target (statfsToMountFlags), which
+           a remount must keep. */
         struct statvfs filesystem;
         if (statvfs(destination.c_str(), &filesystem) == -1)
             sysError("examining bind mount " + destination);
-        unsigned long flags = MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID;
-#ifdef ST_NODEV
+        unsigned long flags = MS_BIND | MS_REMOUNT | MS_RDONLY;
+        if (filesystem.f_flag & ST_NOSUID) flags |= MS_NOSUID;
         if (filesystem.f_flag & ST_NODEV) flags |= MS_NODEV;
-#endif
-#ifdef ST_NOEXEC
         if (filesystem.f_flag & ST_NOEXEC) flags |= MS_NOEXEC;
-#endif
+        if (filesystem.f_flag & ST_NOATIME) flags |= MS_NOATIME;
+        if (filesystem.f_flag & ST_NODIRATIME) flags |= MS_NODIRATIME;
+        if (filesystem.f_flag & ST_RELATIME) flags |= MS_RELATIME;
         if (mount(source.c_str(), destination.c_str(), nullptr, flags, nullptr) == -1)
             sysError("remounting read-only " + destination);
     }
@@ -849,23 +866,40 @@ void enterSandbox(Plan & plan)
         sysError("setting sandbox hostname");
     if (mount(plan.root.c_str(), plan.root.c_str(), nullptr, MS_BIND, nullptr) == -1)
         sysError("making sandbox root a mount point");
-    mkdirParents(plan.root + plan.storeDirectory);
-    if (chmod((plan.root + plan.storeDirectory).c_str(), 01777) == -1)
+    /* C++ startBuilder: the store in the chroot is 01775, and with a build
+       user root:<build gid>, so that the builder can write its outputs but
+       not take over the directory. */
+    const Bytes store = plan.root + plan.storeDirectory;
+    mkdirParents(store);
+    if (chmod(store.c_str(), 01775) == -1)
         sysError("making sandbox store writable");
+    if (plan.has(hostIdentitiesFlag) && chown(store.c_str(), 0, plan.gid) == -1)
+        sysError("giving the sandbox store to the build group");
     for (const auto & [source, target, readOnly] : plan.mounts)
         mountIntoSandbox(plan, source, target, readOnly);
+    /* mountProc, mountDevshm and mountDevpts of nix/libutil/spawn.cc, in
+       that order, with their sources, types and options. */
     if (plan.has(procFlag)) {
         mkdirParents(plan.root + "/proc");
-        if (mount("proc", (plan.root + "/proc").c_str(), "proc", 0, nullptr) == -1)
+        if (mount("none", (plan.root + "/proc").c_str(), "proc", 0, nullptr) == -1)
             sysError("mounting /proc");
     }
-    if (plan.has(devptsFlag)) {
+    if (plan.has(devshmFlag)) {
+        mkdirParents(plan.root + "/dev/shm");
+        if (mount("none", (plan.root + "/dev/shm").c_str(), "tmpfs", 0, nullptr) == -1)
+            sysError("mounting /dev/shm");
+    }
+    struct stat ptmx;
+    if (plan.has(devptsFlag) && lstat((plan.root + "/dev/ptmx").c_str(), &ptmx) == -1) {
         mkdirParents(plan.root + "/dev/pts");
-        if (mount("devpts", (plan.root + "/dev/pts").c_str(), "devpts", 0,
-                  "newinstance,mode=0620,ptmxmode=0666") == -1)
+        if (mount("none", (plan.root + "/dev/pts").c_str(), "devpts", 0,
+                  "newinstance,mode=0620") == -1)
             sysError("mounting /dev/pts");
         if (symlink("/dev/pts/ptmx", (plan.root + "/dev/ptmx").c_str()) == -1)
             sysError("linking /dev/ptmx");
+        /* "With some Linux versions, it is created with permissions 0." */
+        if (chmod((plan.root + "/dev/pts/ptmx").c_str(), 0666) == -1)
+            sysError("setting permissions on /dev/pts/ptmx");
     }
     if (chdir(plan.root.c_str()) == -1 || mkdir("real-root", 0700) == -1 ||
         syscall(SYS_pivot_root, ".", "real-root") == -1 ||
@@ -1124,6 +1158,68 @@ void setIdsAction(Plan & plan)
     }
 }
 
+/* dropAmbientCapabilitiesAction of nix/libutil/spawn.cc: ambient
+   capabilities granted to the daemon, such as CAP_CHOWN, do not reach the
+   builder.  Its result is not checked there either. */
+void dropAmbientCapabilitiesAction(Plan & plan)
+{
+    if (plan.has(dropAmbientFlag))
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+}
+
+/* setPersonalityAction, with the persona that C++ startBuilder chooses:
+   PER_LINUX, or PER_LINUX32 for i686-linux on x86_64 and armhf-linux on
+   aarch64; UNAME26 with --impersonate-linux-2.6; ADDR_NO_RANDOMIZE, for
+   determinism, when it can be set.  startBuilder probes that in the daemon
+   process; this process is the builder's, which seccomp restricts the
+   same way. */
+void setPersonalityAction(Plan & plan)
+{
+    if (!plan.has(personalityFlag)) return;
+    unsigned long persona = plan.has(linux32Flag) ? PER_LINUX32 : PER_LINUX;
+    if (plan.has(uname26Flag)) persona |= 0x0020000; /* UNAME26 */
+    const int current = personality(0xffffffff);
+    if (current == -1) sysError("unable to get current personality");
+    if (personality(current | ADDR_NO_RANDOMIZE) == -1) {
+        if (errno == EINVAL)
+            sysError("unexpectedly unable to add ADDR_NO_RANDOMIZE to personality");
+        if (!plan.has(allowAslrFlag))
+            sysError("ADDR_NO_RANDOMIZE appears blocked and `--allow-aslr' was not passed, "
+                     "refusing to weaken reproducibility by default");
+        writeFull(STDERR_FILENO, Bytes("the ADDR_NO_RANDOMIZE personality flag appears "
+                                       "to be blocked, not using it\n"));
+    } else {
+        if (personality(current) == -1)
+            sysError("unable to restore personality after testing for availability of ADDR_NO_RANDOMIZE");
+        persona |= ADDR_NO_RANDOMIZE;
+    }
+    if (personality(persona) == -1) sysError("cannot set personality");
+}
+
+/* oomSacrificeAction: the kernel kills the builder first when memory runs
+   out.  Errors are ignored, as there. */
+void oomSacrificeAction(Plan & plan)
+{
+    if (!plan.has(oomSacrificeFlag)) return;
+    try { writeFile("/proc/self/oom_score_adj", "1000"); } catch (const std::exception &) { }
+}
+
+/* lockMountsAction with lockMountsMapAll, as C++ uses it for a build in a
+   user namespace: a new user and mount namespace, every id mapped to itself
+   and setgroups denied, so that the mounts of the chroot are locked
+   together and cannot be taken apart from inside it. */
+void lockMountsAction(Plan & plan)
+{
+    if (!plan.extended || !plan.has(lockMountsFlag)) return;
+    Plan identity = plan;
+    identity.mapAllIds = true;
+    identity.allowSetgroups = false;
+    unshareAndInitUserns(identity, "lock mounts");
+    if (unshare(CLONE_NEWNS) == -1) sysError("unshare(CLONE_NEWNS) to lock mounts");
+    if (umount("/proc") != -1 || errno != EINVAL)
+        throw Error("the mounts of the sandbox are not locked");
+}
+
 void setNoNewPrivsAction(Plan & plan)
 {
     /* Upstream passes zero here; PR_SET_NO_NEW_PRIVS requires arg2 == 1. */
@@ -1220,6 +1316,14 @@ void enterPidNamespace(Plan & plan)
            leave the builder running as PID 1 in the new PID namespace. */
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) == -1 || getppid() == 1)
             sysError("setting builder parent-death signal");
+        /* The builder alone in its mount namespace, as C++ clones it into
+           one; the process above stays in the one it made.  Shared with it,
+           a descriptor opened before the chroot, such as stdin, went on
+           naming its file by its path from the old root
+           (/proc/self/fd/0 -> /dev/null); alone, it names it as in the C++
+           builder (-> /null). */
+        if (unshare(CLONE_NEWNS) == -1)
+            sysError("entering the builder's mount namespace");
         return;
     }
     /* Forward cancellation to the builder's process group as well. */
@@ -1243,12 +1347,18 @@ const std::vector<Phase> phases = {
     { "setupNamespaces", setupNamespaces },
     { "setupSlirp", setupSlirp },
     { "enterPidNamespace", enterPidNamespace },
-    { "enterSandbox", enterSandbox },
+    /* The order of getCloneSpawnPhases: stdin is opened, and ambient
+       capabilities dropped, before the mounts and the chroot. */
     { "usernsSetIDs", usernsSetIdsAction },
     { "setsid", setsidAction },
     { "earlyIOSetup", earlyIoSetupAction },
+    { "dropAmbientCapabilities", dropAmbientCapabilitiesAction },
+    { "enterSandbox", enterSandbox },
     { "chdir", chdirAction },
     { "closeMostFDs", closeMostFdsAction },
+    { "setPersonality", setPersonalityAction },
+    { "oomSacrifice", oomSacrificeAction },
+    { "lockMounts", lockMountsAction },
     { "setIDs", setIdsAction },
     { "setNoNewPrivs", setNoNewPrivsAction },
     { "addSeccompFilter", addSeccompFilterAction },

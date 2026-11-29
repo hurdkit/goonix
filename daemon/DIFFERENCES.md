@@ -310,3 +310,18 @@ refusal happens, not in whether it happens:
 Both refuse the write, so no builder file is ever materialised through a
 trailing-slash name. The Haskell message is the name-validation one and no stray
 directory is created. Not treated as a defect.
+
+## The build chroot is made in the state directory
+
+The C++ daemon makes the chroot of a build beside the derivation in the
+store (`STORE/DRV.chroot/top`) and moves the outputs that the builder wrote
+there into the store.  This daemon makes it in its state directory
+(`STATE/build/goonix-sandbox-...`) and copies them (inventory 4.4).  Moving
+it would change how outputs are installed; it is left as it is.  The
+builder sees the same chroot in both: the same entries, modes and owners,
+mounts, files of `/etc`, identity, personality, umask, signals and
+descriptors.  It can tell the two apart only by the root of the chroot's
+mount in `/proc/self/mountinfo` (the fourth field), the path of the
+directory on the host, which it cannot reach.
+`daemon/test/differential/sandbox-environment.sh` compares what a builder
+sees under both daemons and leaves that field out.

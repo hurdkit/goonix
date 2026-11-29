@@ -95,4 +95,9 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   bash "$root/daemon/test/differential/root-ci-substitute.sh" \
     "$daemon" "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
 fi
+# The build chroot: what a builder sees there, and what it does with /dev.
+if test -z "${ROOT_CI_CLIENT:-}"; then
+  bash "$root/daemon/test/differential/root-ci-sandbox-environment.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
+fi
 exit $rc   # the EXIT trap stops the daemon, socat and git-daemon

@@ -30,6 +30,13 @@ module Goonix.Build.Sandbox
   , sandboxFlagSlirpNetwork
   , sandboxFlagIsolateHostLoopback
   , sandboxFlagIpv6Network
+  , sandboxFlagDevshm
+  , sandboxFlagPersonality
+  , sandboxFlagLinux32
+  , sandboxFlagUname26
+  , sandboxFlagAllowAslr
+  , sandboxFlagOomSacrifice
+  , sandboxFlagDropAmbient
   ) where
 
 import Data.ByteString (ByteString)
@@ -102,6 +109,21 @@ sandboxFlagIpv6Network = 16777216
 -- Root + leased user: private non-user namespaces and real setgroups/setgid/
 -- setuid.  Unprivileged builds leave this clear and retain their UID/GID map.
 sandboxFlagHostIdentities = 33554432
+
+-- The rest of the C++ chroot spawn context (nix/libstore/build.cc,
+-- startBuilder): a tmpfs on /dev/shm (mountDevshm); the personality, with
+-- PER_LINUX32, UNAME26 and whether a blocked ADDR_NO_RANDOMIZE is allowed
+-- (--allow-aslr); OOM sacrifice; dropping ambient capabilities.
+sandboxFlagDevshm, sandboxFlagPersonality, sandboxFlagLinux32,
+  sandboxFlagUname26, sandboxFlagAllowAslr, sandboxFlagOomSacrifice,
+  sandboxFlagDropAmbient :: Word64
+sandboxFlagDevshm = 67108864
+sandboxFlagPersonality = 134217728
+sandboxFlagLinux32 = 268435456
+sandboxFlagUname26 = 536870912
+sandboxFlagAllowAslr = 1073741824
+sandboxFlagOomSacrifice = 2147483648
+sandboxFlagDropAmbient = 4294967296
 
 encodeSandboxPlan :: SandboxPlan -> ByteString
 encodeSandboxPlan plan = B.concat

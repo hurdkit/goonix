@@ -60,6 +60,7 @@ import System.Posix.Process (getProcessID, ProcessStatus (Exited, Terminated, St
 import System.Posix.Signals (sigKILL, signalProcessGroup)
 import System.Posix.IO.ByteString (createPipe, fdToHandle, closeFd, openFd, fdRead, fdWrite, OpenMode (ReadOnly, WriteOnly), defaultFileFlags, OpenFileFlags (trunc, creat))
 import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
+import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError)
@@ -1286,8 +1287,12 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
       identityFlag = if hostIdentities then sandboxFlagHostIdentities else 0
       userNamespaceFlag = if hostIdentities then 0 else sandboxFlagUserNamespace
       lockMountsFlag = if hostIdentities then 0 else sandboxFlagLockMounts
+  -- C++ startBuilder: with a build user the chroot's root is root:<build gid>.
+  when hostIdentities $ Files.setOwnerAndGroup root 0 (fromIntegral gid)
   network <- fixedOutputNetwork settings drv
   kvmExists <- Files.fileExist "/dev/kvm"
+  hostPtmx <- Files.fileExist "/dev/pts/ptmx"
+  host <- Unistd.getSystemID
   hostKvm <- if kvmExists
     then Just . fileGroup <$> Files.getSymbolicLinkStatus "/dev/kvm"
     else pure Nothing
@@ -1298,7 +1303,6 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
             (if isolate then sandboxFlagIsolateHostLoopback else 0),
             C.pack program, slirpSeccompFilter nativeArchitecture)
   inputs <- derivationInputs store drvPath drv
-  let writableInputs = Set.fromList [work, storeDirectory store]
   closure <- Set.unions . map Set.fromList <$> mapM (referenceClosure store) (Set.toList inputs)
   let sandboxWork = "/tmp/guix-build-" <> storePathToName (storeDirectory store) drvPath <> "-0"
       program = case cmdspec command of
@@ -1313,20 +1317,52 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
       -- inside path exactly as the environment (C++ tmpDirInSandbox).
       arguments' = map replaceWork arguments
       environment' = map (\(name, value) -> (name, replaceWork value)) (Map.toList (Map.fromList environment))
-      mountInputs = [BindMount path path (not (Set.member path writableInputs)) | path <- Set.toList closure]
-      mountOutputs = []
-      mountWork = [BindMount work sandboxWork False]
+      -- C++ startBuilder's filesInChroot: a map from the path in the chroot
+      -- to the path on the host, filled in this order, a later entry
+      -- replacing an earlier one: build-chroot-dirs and
+      -- build-extra-chroot-dirs, each INSIDE or INSIDE=OUTSIDE; the build
+      -- directory; the input closure, read-only; without the outputs; then,
+      -- unless /dev itself is one of them, the devices of a nearly empty
+      -- /dev.  Whatever comes from the store is read-only.  The mounts are
+      -- made in the order of their paths in the chroot.
       configured = filter (not . B.null) (C.words (setting "build-chroot-dirs" "" settings <> " " <> setting "build-extra-chroot-dirs" "" settings))
-      extraMounts = map (\path -> let (source, target) = B.break (== 61) path
-                                   in BindMount source (if B.null target then source else B.drop 1 target) False) configured
-      devices = [BindMount path path False | path <- ["/dev/null", "/dev/full", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"] ++ (if kvmExists then ["/dev/kvm"] else [])]
+      chrootDirs = [ (inside, if B.null outside then path else B.drop 1 outside)
+                   | path <- configured, let (inside, outside) = B.break (== 61) path ]
+      requested = foldl (\entries (inside, outside, readOnly) -> Map.insert inside (outside, readOnly) entries) Map.empty
+        ([(inside, outside, False) | (inside, outside) <- chrootDirs]
+          ++ [(sandboxWork, work, False)]
+          ++ [(path, path, True) | path <- Set.toList closure])
+      withoutOutputs = foldr Map.delete requested (map outputPath (Map.elems (outputs drv)))
+      hostDev = Map.member "/dev" withoutOutputs
+      devices = if hostDev then [] else
+        ["/dev/full"] ++ ["/dev/kvm" | kvmExists] ++ ["/dev/null", "/dev/random", "/dev/tty", "/dev/urandom", "/dev/zero"]
+      inChroot = foldl (\entries path -> Map.insert path (path, False) entries) withoutOutputs devices
+      mounts = [ BindMount source target (readOnly || storeDirectory store `B.isPrefixOf` source)
+               | (target, (source, readOnly)) <- Map.toAscList inChroot ]
+      -- Mount a devpts unless the host has no multiple-instance devpts or
+      -- the administrator gave /dev/pts (C++ maybeMountDevpts).
+      devptsFlag = if hostPtmx && not (Map.member "/dev/pts" inChroot) then sandboxFlagDevpts else 0
+      -- C++ startBuilder's persona: PER_LINUX32 for i686-linux on x86_64 and
+      -- armhf-linux on aarch64, UNAME26 with --impersonate-linux-2.6.
+      thisSystem = setting "system" "x86_64-linux" settings
+      hostIs wanted arch = thisSystem == wanted
+        || (Unistd.systemName host == "Linux" && Unistd.machine host == arch)
+      linux32 = (platform drv == "i686-linux" && hostIs "x86_64-linux" "x86_64")
+        || (platform drv == "armhf-linux" && hostIs "aarch64-linux" "aarch64")
+      uname26 = settingBool "build-impersonate-linux-26" False settings
+        && platform drv `elem` ["i686-linux", "x86_64-linux"]
+      personalityFlags = sandboxFlagPersonality
+        .|. (if linux32 then sandboxFlagLinux32 else 0)
+        .|. (if uname26 then sandboxFlagUname26 else 0)
+        .|. (if settingBool "build-allow-aslr" False settings then sandboxFlagAllowAslr else 0)
       plan = SandboxPlan
         { planFlags = identityFlag .|. userNamespaceFlag .|. sandboxFlagMountNamespace .|.
           sandboxFlagNetworkNamespace .|. sandboxFlagPidNamespace .|. sandboxFlagIpcNamespace .|.
-          sandboxFlagUtsNamespace .|. sandboxFlagChroot .|. sandboxFlagProc .|. sandboxFlagDevpts .|.
-          lockMountsFlag .|. sandboxFlagSetSid .|. sandboxFlagCloseFds .|.
+          sandboxFlagUtsNamespace .|. sandboxFlagChroot .|. sandboxFlagProc .|. devptsFlag .|.
+          sandboxFlagDevshm .|. lockMountsFlag .|. sandboxFlagSetSid .|. sandboxFlagCloseFds .|.
           sandboxFlagChdir .|. sandboxFlagStdinFile .|. sandboxFlagClearGroups .|.
-          sandboxFlagNoNewPrivs .|. maybe 0 (const sandboxFlagSetIds) buildUser .|. networkFlags
+          personalityFlags .|. sandboxFlagOomSacrifice .|. sandboxFlagDropAmbient .|.
+          maybe 0 (const sandboxFlagSetIds) buildUser .|. networkFlags
         , planProgram = program, planArguments = arguments', planEnvironment = environment'
         , planWorkingDirectory = sandboxWork, planStdinFile = "/dev/null"
         , planUid = insideUid, planGid = insideGid, planStdinFd = maxBound, planLogFd = maxBound
@@ -1334,7 +1370,7 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
         , planUidMapInside = insideUid, planUidMapOutside = uid
         , planGidMapInside = insideGid, planGidMapOutside = gid
         , planRoot = root, planStoreDirectory = storeDirectory store, planHostname = "localhost", planDomainname = "(none)"
-        , planMounts = mountInputs ++ mountOutputs ++ mountWork ++ extraMounts ++ devices
+        , planMounts = mounts
         , planSeccomp = []
         , planSlirpProgram = slirpProgram, planSlirpSeccomp = slirpFilter
         }
@@ -1344,13 +1380,26 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
     (C.pack ("nixbld:x:" ++ show insideUid ++ ":" ++ show insideGid ++ ":Nix build user:/:/noshell\n") <> "nobody:x:65534:65534:Nobody:/:/noshell\n")
   B.writeFile (C.unpack (root <> "/etc/group"))
     (C.pack ("nixbld:!:" ++ show insideGid ++ ":\n"))
-  B.writeFile (C.unpack (root <> "/etc/hosts")) "127.0.0.1 localhost\n::1 localhost\n"
+  -- C++ startBuilder writes this /etc/hosts for a build that is not
+  -- fixed-output only; a fixed-output one gets the files below.
+  unless (isFixedOutput drv) $
+    B.writeFile (C.unpack (root <> "/etc/hosts")) "127.0.0.1 localhost\n::1 localhost\n"
+  -- The nearly empty /dev of C++ startBuilder: its directories and links;
+  -- the devices are mounted from the plan, and so are a tmpfs on /dev/shm
+  -- and a devpts on /dev/pts.
+  unless hostDev $ do
+    mkdirParents (root <> "/dev/shm")
+    mkdirParents (root <> "/dev/pts")
+    Files.createSymbolicLink "/proc/self/fd" (root <> "/dev/fd")
+    Files.createSymbolicLink "/proc/self/fd/0" (root <> "/dev/stdin")
+    Files.createSymbolicLink "/proc/self/fd/1" (root <> "/dev/stdout")
+    Files.createSymbolicLink "/proc/self/fd/2" (root <> "/dev/stderr")
   when (isFixedOutput drv) $ do
     forM_ ["/etc/services", "/etc/nsswitch.conf"] (copyEtcFile root)
     case network of
       Nothing -> forM_ ["/etc/hosts", "/etc/resolv.conf"] (copyEtcFile root)
       Just (_, _, isolate) -> do
-        B.writeFile (C.unpack (root <> "/etc/resolv.conf")) "nameserver 10.0.2.3\n"
+        B.writeFile (C.unpack (root <> "/etc/resolv.conf")) "nameserver 10.0.2.3"
         if isolate
           then copyEtcFile root "/etc/hosts"
           else do

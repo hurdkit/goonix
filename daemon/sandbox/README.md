@@ -130,11 +130,17 @@ cloneChild stack lifetime is tied to libstore/build.cc's parent-side map
 setup.  Copying that file would therefore still leave a daemon-linked
 helper rather than a plan interpreter.
 
-This implementation keeps the basic phases and their order but omits the
-daemon-only reset_writeToStderr and restoreAffinity phases.  chroot,
-personality, ambient capabilities, OOM adjustment, seccomp filter loading,
-and all clone/chroot phases are intentionally absent.  Their data-plan
-representation belongs with the HS-6 sandbox implementation.
+For a version-1 plan this implementation keeps the basic phases and their
+order but omits the daemon-only reset_writeToStderr and restoreAffinity
+phases.  An extended plan (GSP0002), which the daemon writes for a build in
+the chroot, adds the phases of getCloneSpawnPhases as nix/libstore/build.cc
+uses them for such a build, in their order: the namespaces, setsid, stdin
+and the log, dropping ambient capabilities, the mounts (the input closure,
+the build directory, the devices, /proc, a tmpfs on /dev/shm, a devpts),
+the chroot, the personality, the OOM score, locking the mounts when the
+build has a user namespace of its own, and the build user's IDs.  The
+builder is alone in its mount namespace, as there.  A seccomp filter is
+loaded for slirp4netns only, as there; the builder gets none.
 
 nix/libutil/seccomp.cc was also read.  It builds BPF instruction vectors,
 not an execution plan or a complete filter, and likewise depends on

@@ -26,6 +26,7 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Env.ByteString (getEnv)
+import System.Posix.Files (setFileCreationMask)
 import System.Posix.Process (getProcessID)
 import System.Posix.Signals (Handler (..), Signal, installHandler, raiseSignal, sigHUP, sigINT, sigTERM)
 
@@ -62,6 +63,9 @@ usage = unlines
 
 main :: IO ()
 main = do
+    -- As the C++ daemon's main: no group- or other-writable files, whatever
+    -- umask the daemon was started with.  Its builders inherit it.
+    void (setFileCreationMask 0o022)
     args <- map C.pack <$> getArgs
     if args == ["--version"] || args == ["-V"]
         then putStrLn "guix-daemon (GNU Guix) 0.1.0.0"
