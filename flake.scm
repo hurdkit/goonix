@@ -89,6 +89,8 @@
     ;; cabal refuses to run while GHC_PACKAGE_PATH is set, and a profile
     ;; with ghc sets it.  This cabal hands the same package databases to
     ;; the real one as --package-db options; ghc gets them from cabal.
+    ;; Unless CABAL_CONFIG says otherwise, it reads a configuration without
+    ;; package repositories, as the project needs none.
     (define cabal/profile
       (package
         (inherit cabal-install)
@@ -106,6 +108,8 @@
                 (call-with-output-file cabal
                   (lambda (port)
                     (format port "#!~a/bin/sh
+: \"${CABAL_CONFIG:=~a}\"
+export CABAL_CONFIG
 databases=
 if [ -n \"${GHC_PACKAGE_PATH+set}\" ]; then
     IFS=:
@@ -121,7 +125,14 @@ case \"${1-}\" in
     *)
         exec ~a/bin/cabal \"$@\" ;;
 esac~%"
-                            #$bash-minimal #$cabal-install #$cabal-install)))
+                            #$bash-minimal
+                            #$(plain-file "cabal-without-repositories.config"
+                                          "-- No package repository: the \
+Cabal project of daemon/ takes its dependencies from the installed GHC
+-- packages, and cabal-install 3.12 stops when the index of a configured
+-- repository was never downloaded.
+")
+                            #$cabal-install #$cabal-install)))
                 (chmod cabal #o555)))))
         (native-inputs '())
         (inputs (list bash-minimal cabal-install))
