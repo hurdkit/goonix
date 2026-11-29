@@ -13,7 +13,10 @@
 # collected output failed ("path `...' is not a valid store path") and one of
 # a content-addressed derivation built its valid output anew under another
 # path; and a build of a resolved derivation by its own file name deleted its
-# valid output and built it again at the same path.
+# valid output and built it again at the same path.  As root, the builder
+# of each case must also be a build user, which C++ makes every builder: the
+# Haskell daemon started a content-addressed build from the first step of
+# its goal without one, in a sandbox whose user was root.
 #
 # The cases are in keep-valid-ca.scm: a derivation with the outputs out and
 # lib, built, out collected, then built again (collected), built again with a

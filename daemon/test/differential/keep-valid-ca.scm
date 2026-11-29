@@ -92,7 +92,13 @@ if test -n \"$fail\" && test \"$n\" -ge 2; then exit 1; fi
         (close-connection other)
         #t)))
 
-  (unless (eq? (build) #t) (error "the first build failed"))
+  (let ((result (build)))
+    (unless (eq? result #t) (error "the first build failed" result)))
+  ;; As root the daemon builds as a build user: the file that the builder
+  ;; created in the gate is not root's.
+  (when (zero? (getuid))
+    (expect "the builder ran as a build user"
+            (not (zero? (stat:uid (stat (string-append gate "/count-" name)))))))
   (define resolved
     (find (lambda (file) (not (string=? file (derivation-file-name drv))))
           started))

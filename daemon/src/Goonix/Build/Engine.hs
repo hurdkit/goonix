@@ -502,7 +502,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
               -- outputs are all realised is done in normal mode.
               realised <- resolvedBuildRealised store mode prepared
               unless realised $
-                buildDerivationPrepared Nothing config rootFd store settings trace hook mode wanted drvPath prepared resolvedPath
+                buildDerivationPrepared (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath prepared resolvedPath
               pure Done
           | otherwise -> do
               -- C++ outputsSubstituted adds a substitution goal for every
@@ -516,13 +516,13 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         CaDone -> pure Done
         CaBuild -> do
           if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
-            then buildDerivationNow Nothing config rootFd store settings trace hook mode wanted drvPath
+            then buildDerivationNow (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath
             else do
               resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
               resolvedPath <- writeResolvedDerivation rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               prepared <- prepareResolvedCaBuild drvPath resolved
-              buildDerivationPrepared Nothing config rootFd store settings trace hook mode wanted drvPath prepared resolvedPath
+              buildDerivationPrepared (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath prepared resolvedPath
           pure Done
 
     -- prepareGoonixGoal has one decision for both unresolved and resolved
