@@ -16,6 +16,7 @@
   (lambda (in)
     (use-modules (guix packages)
                  (guix gexp)
+                 (ice-9 match)
                  (guix store)
                  (guix derivations)
                  (guix utils)
@@ -71,7 +72,19 @@
                   (lambda _
                     (substitute* ".config"
                       (("# CONFIG_STATIC is not set")
-                       "CONFIG_STATIC=y"))))))))))
+                       "CONFIG_STATIC=y"))))
+                ;; bin/busybox alone: the links to its applets (sh, ls,
+                ;; cp...) would take the place of Bash and Coreutils in the
+                ;; shell's profile.
+                (add-after 'install 'keep-only-busybox
+                  (lambda _
+                    (with-directory-excursion #$output
+                      (for-each (lambda (file)
+                                  (unless (string=? file "./bin/busybox")
+                                    (delete-file file)))
+                                (find-files "."))
+                      (when (file-exists? "sbin")
+                        (delete-file-recursively "sbin")))))))))))
 
     ;; cabal refuses to run while GHC_PACKAGE_PATH is set, and a profile
     ;; with ghc sets it.  This cabal hands the same package databases to
@@ -136,6 +149,40 @@ esac~%"
       '(("GUILE_LOAD_PATH" . "/var/empty")
         ("GUILE_LOAD_COMPILED_PATH" . "/var/empty")))
 
+    (define store-environment
+      ;; Guix's ld-wrapper takes the store from NIX_STORE, which a Nix shell
+      ;; around 'guix shell' sets to /nix/store: it would then add no
+      ;; RUNPATH for the profile's libraries, and the daemon built here
+      ;; would not find libgcrypt.
+      `(("NIX_STORE" . ,(%store-prefix))))
+
+    (define (development-packages package . more)
+      ;; MORE, then the development inputs of PACKAGE, as 'guix shell -D'
+      ;; takes them, with one package of each name and output: the first,
+      ;; which 'guix shell' would keep too.  Its inputs and its build
+      ;; system's give bash-minimal, bzip2 and gzip twice, and 'guix flake
+      ;; show' and 'check' make the profile without allowing that.
+      (let loop ((inputs (append (map (lambda (package)
+                                        (list (package-name package) package))
+                                      more)
+                                 (package-development-inputs package
+                                                             (system in))))
+                 (seen '())
+                 (result '()))
+        (match inputs
+          (() (reverse result))
+          (((_ (? package? package) . output) . rest)
+           (let ((key (list (package-name package)
+                            (match output ((output) output) (() "out")))))
+             (if (member key seen)
+                 (loop rest seen result)
+                 (loop rest (cons key seen)
+                       (cons (match output
+                               ((output) (list package output))
+                               (() package))
+                             result)))))
+          ((_ . rest) (loop rest seen result)))))
+
     (define goonix-version-check
       ;; What the laptop runs as guix-daemon: the Haskell daemon, with the
       ;; helpers it starts, and a 'guix' that runs.
@@ -180,14 +227,16 @@ esac~%"
        ;;   make && make check
        (default
         . ,(shell
-            (inputs-from (list goonix))
             ;; age and openssh for the build; socat and git are fixtures
             ;; of the root-ci gate (builtin:download, builtin:git-download).
-            (packages (list age openssh socat git busybox/static))
+            (packages (development-packages goonix
+                                            age openssh socat git
+                                            busybox/static))
             (environment
              `(("GOONIX_SLEEP_SOURCE"
                 . ,(output-file busybox/static "/bin/busybox"))
-               ,@guile-environment))))
+               ,@guile-environment
+               ,@store-environment))))
        ;; cabal in daemon/: the daemon, the wire proxy, the probes and the
        ;; property suites.
        (daemon
@@ -197,7 +246,7 @@ esac~%"
                             libgcrypt sqlite zlib bzip2 libarchive
                             guile-3.0-latest gcc-toolchain pkg-config
                             (libc-utf8-locales-for-target)))
-            (environment guile-environment))))
+            (environment (append guile-environment store-environment)))))
       (checks
        (haskell-daemon . ,goonix-version-check)
        (guix-daemon-hs . ,guix-daemon-hs))))))
