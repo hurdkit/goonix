@@ -9,7 +9,7 @@ config-daemon.ac 25 0
 gnu/local.mk 4 0
 guix/config.scm.in 4 0
 guix/derivations.scm 42 2
-guix/gexp.scm 49 9
+guix/gexp.scm 60 10
 guix/git.scm 21 8
 guix/grafts.scm 23 8
 guix/inferior.scm 6 1

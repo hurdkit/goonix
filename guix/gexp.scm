@@ -996,6 +996,13 @@ list."
     (one-of symbol? string? keyword? pair? null? array?
             number? boolean? char?)))
 
+;; goonix: the input that THING stands for when it is an input that names an
+;; output, as it is or below 'file-append'; #f for anything else.
+(define (named-input thing)
+  (match thing
+    ((or (? gexp-input? input) ($ <file-append> (? gexp-input? input))) input)
+    (_ #f)))
+
 (define (lower-inputs inputs system target)
   "Turn any object from INPUTS into a derivation input for SYSTEM or a store
 item (a \"source\"); return the corresponding input list as a monadic value.
@@ -1018,7 +1025,11 @@ When TARGET is true, use it as the cross-compilation target triplet."
                                                          target))))
                (return (match obj
                          ((? derivation? drv)
-                          (derivation-input drv (list output)))
+                          ;; goonix: the "out" of a reference to an input that
+                          ;; names an output is no input of a DRV without one.
+                          (and (or (not (named-input thing))
+                                   (assoc-ref (derivation-outputs drv) output))
+                               (derivation-input drv (list output))))
                          ((? store-item? item)
                           item)
                          ((? self-quoting?)
@@ -1444,8 +1455,7 @@ The other arguments are as for 'derivation'."
            result))
       ;; goonix: an input that names an output, ungexp'd as it is or below
       ;; 'file-append': that output is an input too.  REF stays as before.
-      (($ <gexp-input> (or (? gexp-input? inner)
-                           ($ <file-append> (? gexp-input? inner))) _ n?)
+      (($ <gexp-input> (= named-input (? gexp-input? inner)) _ n?)
        (add-reference-inputs
         (%gexp-input (gexp-input-thing inner) (gexp-input-output inner)
                      (or n? (gexp-input-native? inner)))

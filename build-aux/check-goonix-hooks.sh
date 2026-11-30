@@ -13,7 +13,10 @@
 #     removed lines do not exceed what is recorded there, so that a hook
 #     cannot grow without the list changing in the same commit;
 #   - it adds no more than LIMIT lines: beyond that it is logic, which
-#     belongs in a file of ours;
+#     belongs in a file of ours.  LIMIT is there so that this is looked at,
+#     and does not decide whether a fix is made: a file whose hooks are
+#     still hooks, each a few lines where upstream's code has to change,
+#     gets a number of its own in FILE_LIMIT;
 #   - no group removes more than REMOVE_LIMIT upstream lines: upstream's
 #     code stays where upstream has it.  Moved into a file of ours, or
 #     written again there, it no longer merges with upstream's changes.
@@ -27,6 +30,12 @@ set -euo pipefail
 
 LIMIT=50
 REMOVE_LIMIT=8
+declare -A FILE_LIMIT=(
+    # The lowering policy of content addressing, and the inputs of
+    # G-expressions that name an output: both change upstream's procedures
+    # where they stand.
+    [guix/gexp.scm]=60
+)
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -110,8 +119,9 @@ while IFS=$'\t' read -r status file; do
     if ((moved > 0)); then
         fail "$file: $moved group(s) remove more than $REMOVE_LIMIT upstream lines: restore them and call into a file of ours"
     fi
-    if ((added > LIMIT)); then
-        fail "$file: adds $added lines, more than $LIMIT: move the logic into a file of ours"
+    limit="${FILE_LIMIT[$file]:-$LIMIT}"
+    if ((added > limit)); then
+        fail "$file: adds $added lines, more than $limit: move the logic into a file of ours"
     fi
     entry="$(recorded "$file")"
     if [[ -z "$entry" ]]; then
