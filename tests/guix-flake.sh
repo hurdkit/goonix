@@ -167,6 +167,9 @@ test "`cat "\`guix build "$project#sample"\`"`" = "from dep"
 # An option of the flake.
 test "`cat "\`guix build "$project#sample" --option=suffix=!\`"`" \
      = "from dep!"
+# An option counts wherever it is typed, before the reference as well.
+test "`cat "\`guix build --option=suffix=. "$project#sample"\`"`" \
+     = "from dep."
 fails guix build -d "$project#sample" --option=absent=1
 
 # An override is for one run, and the lock stays as it is.
@@ -186,6 +189,11 @@ test "`cat "\`guix build "$project#sample"\`"`" = "from dep, later"
 #
 # The build options of a command apply to what the evaluator builds.
 #
+
+# The test environment turns grafts off for every command, through
+# GUIX_BUILD_OPTIONS.  The commands below are to graft unless they are told
+# not to.
+unset GUIX_BUILD_OPTIONS
 
 # Grafting a package needs the references of the package without grafts,
 # so the evaluator builds that one.  Each package here writes the

@@ -655,6 +655,10 @@ values.")))))))))
   (define system
     (or (assoc-ref opts 'system) (%current-system)))
 
+  ;; goonix: all the options, for a flake reference: the loop below gives
+  ;; the name OPTS to those that were typed after the argument it looks at.
+  (define all-opts opts)
+
   ;; Process OPTS in "the right order", meaning that if the user typed
   ;; "-D hello", arrange to see the 'development? option before the "hello"
   ;; spec.
@@ -709,7 +713,7 @@ values.")))))))))
                  (loop tail 'regular
                        (append (if (flake-reference? spec) ;goonix: DIRECTORY#NAME
                                    (list (flake-package-derivation store spec
-                                                                   opts))
+                                                                   all-opts))
                                    (for-type (specification->package spec)))
                                result)))))
          (('argument . (? derivation? drv))

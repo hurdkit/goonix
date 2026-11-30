@@ -15,7 +15,7 @@ guix/grafts.scm 23 8
 guix/inferior.scm 6 1
 guix/packages.scm 26 2
 guix/remote-procedures.scm 30 0
-guix/scripts/build.scm 22 2
+guix/scripts/build.scm 26 2
 guix/scripts/deploy.scm 4 1
 guix/scripts/environment.scm 4 0
 guix/scripts/home.scm 6 1
