@@ -15,6 +15,7 @@
   #:use-module (guix flakes syntax)
   #:use-module (guix flakes evaluate)
   #:use-module ((guix pure-eval) #:select (pure-eval-supported? call-with-evaluator))
+  #:use-module ((guix scripts flake) #:select (flake-package-derivation))
   #:use-module ((guix git) #:select (%repository-cache-directory))
   #:use-module (guix store)
   #:use-module ((guix config) #:select (%guile))
@@ -504,6 +505,59 @@ body, after the definitions the tests share."
                            "\n"))
               (starts (evaluate)))
             (starts (evaluate))))))
+
+
+;;;
+;;; Grafts and build options.
+;;;
+
+(define (grafted-text unique)
+  "Return the definitions of a package 'user' whose dependency has a
+replacement.  Lowering 'user' with grafts needs the references of 'user'
+without them, so the evaluator builds or substitutes that.  UNIQUE, a
+string, makes the package new to the store."
+  (string-append "(define dependency
+  (package
+    (inherit (tool \"dependency\" \"as it was\"))
+    (replacement (tool \"dependency\" \"replaced\"))))
+(define user
+  (tool \"user\" #~(string-append " (object->string unique) " #$dependency)
+        #:inputs (list dependency)))"))
+
+(define (unique-text)
+  "Return a string that no other run of these tests uses."
+  (format #f "~a-~a-~a" (getpid) (current-time) %counter))
+
+(define (local-package text name)
+  "Return the package NAME that TEXT, definitions that come after those the
+test flakes share, defines, evaluated in this process."
+  (eval `(begin ,@(call-with-input-string
+                      (string-append "(" %modules %tool text " "
+                                     (symbol->string name) ")")
+                    read))
+        (make-fresh-user-module)))
+
+(test-equal "the evaluator substitutes from the URLs of the command"
+  "substituted from the URL of the command"
+  (with-workspace directory
+    (let* ((text        (grafted-text (unique-text)))
+           (ungrafted   (package-derivation %store (local-package text 'user)
+                                            #:graft? #f))
+           (substitutes (string-append directory "/substitutes")))
+      (flake! directory '() text "`((packages (user . ,user)))")
+      (mkdir-p substitutes)
+      ;; The daemon's own URL has nothing for it; this one has.
+      (parameterize ((%substitute-directory substitutes))
+        (with-derivation-substitute ungrafted
+            "substituted from the URL of the command"
+          (contents
+           (derivation->output-path
+            (flake-package-derivation
+             %store (string-append directory "#user")
+             `((graft? . #t)
+               (substitutes? . #t)
+               (substitute-urls ,(string-append "file://"
+                                                substitutes)))))))))))
 
 ;;;
 ;;; Inputs.
