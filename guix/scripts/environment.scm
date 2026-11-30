@@ -36,6 +36,7 @@
   #:use-module (guix scripts)
   #:use-module (guix scripts build)
   #:autoload   (guix scripts pack) (symlink-spec-option-parser)
+  #:autoload   (guix scripts flake) (show-environment-variables) ;goonix: --search-paths
   #:use-module (guix transformations)
   #:autoload   (ice-9 ftw) (scandir)
   #:autoload   (gnu build install) (evaluate-populate-directive)
@@ -1300,6 +1301,7 @@ when using '--container'; doing nothing~%"))
 
                 (cond
                  ((assoc-ref opts 'search-paths)
+                  (show-environment-variables environment-variables) ;goonix: what the shell sets
                   (show-search-paths profile manifest #:pure? pure?)
                   (return #t))
                  (container?

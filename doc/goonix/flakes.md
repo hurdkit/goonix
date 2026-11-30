@@ -150,6 +150,12 @@ the evaluator's questions; derivation file names and plain data come back.
 `guix run` take `DIRECTORY#NAME` where they take a file or a package, and
 with it `--option=NAME=VALUE` and `--override-input=NAME=SPEC`.
 
+`guix shell DIRECTORY --search-paths` prints what the shell sets: the
+variables of its `environment` (and of `--preserve=NAME=VALUE`), each
+value quoted to be taken as it is, then the search paths of its profile,
+in the order the shell applies them. What evaluates that output, such as
+direnv's `use guix`, gets the environment of the shell.
+
 For `guix system`, `guix home` and `guix deploy` the evaluator runs the
 command itself, with the output in the place of the file, as far as the
 derivations. An action that only builds is then built by the host. An
