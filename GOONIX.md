@@ -148,5 +148,10 @@ interface.
   flake instead. (`guix pull` without arguments would fetch upstream Guix
   and put it in front of this build in `PATH`; do not run it if you mean to
   use the fork.)
-- **`guix describe`** reports no channels: this build has no channel
-  metadata. `guix --version` shows the base version and the goonix commit.
+- **`guix describe` for a tree with changes.** A build of a commit, by
+  the Nix flake or by `guix/goonix-package.scm`, records this repository
+  and that commit as the `guix` channel, without a channel introduction
+  (there is none, see above); `guix describe` and the provenance of a
+  system or a home report them. A build of a tree with uncommitted changes
+  has no commit to name and reports no channels. `guix --version` shows
+  the base version and the goonix commit either way.

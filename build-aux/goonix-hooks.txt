@@ -26,6 +26,7 @@ guix/scripts/shell.scm 21 6
 guix/scripts/substitute.scm 29 7
 guix/scripts/system.scm 13 1
 guix/store.scm 37 3
+m4/guix.m4 4 0
 nix/libstore/build.cc 50 5
 nix/libstore/derivations.cc 14 3
 nix/libstore/derivations.hh 1 0

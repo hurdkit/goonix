@@ -28,7 +28,13 @@
 
           # goonix: the daemon choice is explicit, not configure's auto probe.
           nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.haskell.packages.ghc910.ghc ];
-          configureFlags = (old.configureFlags or []) ++ [ "--enable-haskell-daemon" ];
+          configureFlags = (old.configureFlags or []) ++ [ "--enable-haskell-daemon" ]
+            # goonix: what `guix describe' and a home's provenance report, as
+            # guix/goonix-package.scm records it.  A tree with changes has
+            # no commit to name.
+            ++ [ "--with-channel-url=https://github.com/hurdkit/goonix.git"
+                 "--without-channel-introduction" ]
+            ++ lib.optional (self ? rev) "--with-channel-commit=${self.rev}";
           meta = old.meta // {
             description = "Fork of GNU Guix, a functional package manager with a Scheme interface";
             homepage = "https://github.com/hurdkit/goonix";

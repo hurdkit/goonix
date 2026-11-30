@@ -447,6 +447,10 @@ AC_DEFUN([GUIX_CHANNEL_METADATA], [
     [specify COMMIT and FINGERPRINT as the introduction of this channel])],
     [guix_channel_introduction="'(\"`echo $withval | cut -f1 -d:`\" \"`echo $withval | cut -f2 -d:`\")"],
     [guix_channel_introduction="'(\"9edb3f66fd807b096b48283debdcddccfea34bad\" . \"BBB0 2DDF 2CEA F6A8 0D1D  E643 A2A0 6DF2 A33A 54FA\")"])
+  dnl goonix: a channel without an introduction says so with
+  dnl --without-channel-introduction; the default above is upstream's own.
+  AS_IF([test "x$with_channel_introduction" = xno],
+    [guix_channel_introduction="#f"])
 
   GUIX_CHANNEL_URL="$guix_channel_url"
   GUIX_CHANNEL_COMMIT="$guix_channel_commit"

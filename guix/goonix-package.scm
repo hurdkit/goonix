@@ -111,6 +111,9 @@ of its own and runs for hours; run it from the development shell."
          ((#:configure-flags flags)
           #~(append
              (list #$(string-append "--with-channel-url=" %goonix-url)
+                   ;; goonix's commits are not signed for channel
+                   ;; authentication: the default introduction is upstream's.
+                   "--without-channel-introduction"
                    #$@(if commit
                           (list (string-append "--with-channel-commit="
                                                commit))
