@@ -113,16 +113,24 @@ is used as, its options, and why it points there (`direct`, `followed`,
 - Locking fetches and reads; it evaluates nothing. An input whose
   declaration has not changed keeps its commit, and its tree must still
   have the recorded hash. `guix flake update` resolves anew.
-- A local input is recorded relative to the flake when it lies inside it.
-  It means the commit, whatever the directory holds; with `(worktree)` it
-  means the tracked files as they are, and no hash is recorded. Commands
-  say in one line when a checkout has moved or has changes.
+- A local input is recorded as the flake names it: a relative path
+  (`"../helpers"`) relative to the flake, also when it leads out of it and
+  for the local inputs of a local input, and an absolute path as it is. A
+  lock made in one checkout then works in any other with the same layout.
+  A flake taken from a repository cannot name a local input. A local
+  input means the commit, whatever the directory holds; with `(worktree)`
+  it means the tracked files as they are, and no hash is recorded.
+  Commands say in one line when a checkout has moved or has changes.
 - `flake.local.scm`, not committed, redirects inputs on this machine:
   `(flake-local (version 1) (inputs (NAME SOURCE FIELD...) ...))`.
   `--override-input=NAME=SPEC` does the same for one run; SPEC is a path or
   the fields of an input. The lock that results is kept in the cache
   directory; `guix.lock` is not touched. What the flake says about the
   input, and what follows it, stays.
+- A command never writes or completes `guix.lock`: an input that it does
+  not have stops the command with "run `guix flake lock`", unless an
+  override gives that input. A flake whose every input is overridden
+  needs no `guix.lock`.
 
 ## Evaluation
 
