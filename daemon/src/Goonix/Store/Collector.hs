@@ -10,7 +10,7 @@ module Goonix.Store.Collector
   , verifyStorePaths
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, handle, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, throwIO, try)
 import Data.Typeable (Typeable)
 import Control.Monad (filterM, foldM, forM_, unless, when)
 import Data.ByteString (ByteString)
@@ -21,7 +21,8 @@ import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
-import Goonix.Store.Files (deleteTree, withGCLock, announcedRoots, storeGcLockPathOf)
+import Goonix.Store.Base32 (encodeBase16)
+import Goonix.Store.Files (deleteTree, withCollectorGCLock, announcedRoots, storeGcLockPathOf)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Store.ReadOnly
@@ -214,11 +215,25 @@ data VerifyState = VerifyState
   , verifyErrors :: !Bool
   }
 
-verifyStorePaths :: Bool -> Bool -> (ByteString -> IO Bool) -> Store -> [ByteString] -> IO Bool
-verifyStorePaths checkContents repair repairPath store paths = do
-  state <- withGCLock (rootLockPath store) $ foldM verifyExistence (VerifyState Set.empty Set.empty False) paths
+-- | C++ LocalStore::verifyStore and verifyPath.  REPORT takes a message for
+-- the client and its C++ level (0 lvlError, 1 lvlInfo, 2 lvlTalkative); the
+-- messages are those of C++.
+verifyStorePaths :: Bool -> Bool -> (Int -> ByteString -> IO ()) -> (ByteString -> IO Bool) -> Store -> [ByteString] -> IO Bool
+verifyStorePaths checkContents repair report repairPath store paths = do
+  report 0 "reading the store..."
+  -- C++ verifyStore holds the GC lock exclusively while it looks for missing
+  -- paths and repairs them.  It is taken here as the collector takes it: a
+  -- connection that opens its temporary-roots file meanwhile goes on without
+  -- the shared lock, where it would wait for it holding tempRootLock, which a
+  -- repair needs to add its temporary roots (appendTempRoot): every client of
+  -- the daemon would then wait for ever.
+  state <- withCollectorGCLock (rootLockPath store) $ do
+    report 1 "checking path existence..."
+    foldM verifyExistence (VerifyState Set.empty Set.empty False) paths
   contentErrors <- if checkContents
-    then or <$> mapM verifyContents (Set.toAscList (verifyValid state))
+    then do
+      report 1 "checking hashes..."
+      or <$> mapM verifyContents (Set.toAscList (verifyValid state))
     else pure False
   pure (verifyErrors state || contentErrors)
   where
@@ -237,14 +252,18 @@ verifyStorePaths checkContents repair repairPath store paths = do
                 state { verifyDone = Set.insert path (verifyDone state) } referrers
               let hasValidReferrers = any (`Set.member` verifyValid next) referrers
               if not hasValidReferrers
-                then invalidatePath store path >> pure next
-                else if repair
-                  then do
-                    repaired <- tryRepair path
-                    if repaired
-                      then pure next { verifyValid = Set.insert path (verifyValid next) }
-                      else pure next { verifyErrors = True }
-                  else pure next { verifyErrors = True }
+                then do
+                  report 0 ("path `" <> path <> "' disappeared, removing from database...")
+                  invalidatePath store path >> pure next
+                else do
+                  report 0 ("path `" <> path <> "' disappeared, but it still has valid referrers!")
+                  if repair
+                    then do
+                      repaired <- tryRepair path
+                      if repaired
+                        then pure next { verifyValid = Set.insert path (verifyValid next) }
+                        else pure next { verifyErrors = True }
+                    else pure next { verifyErrors = True }
 
     pathExists path = do
       result <- try (Files.getSymbolicLinkStatus path)
@@ -256,19 +275,32 @@ verifyStorePaths checkContents repair repairPath store paths = do
     verifyContents path = do
       registered <- isValidPath store path
       if not registered then pure False else do
+        report 2 ("checking contents of `" <> path <> "'")
         info <- queryPathInfo store path
         (actualHash, actualSize) <- hashNarSize path
         if hashDigest actualHash /= infoHash info
-          then if repair then not <$> tryRepair path else pure True
+          then do
+            report 0 ("path `" <> path <> "' was modified! expected hash `"
+                      <> encodeBase16 (infoHash info) <> "', got `"
+                      <> encodeBase16 (hashDigest actualHash) <> "'")
+            if repair then not <$> tryRepair path else pure True
           else do
-            when (infoNarSize info == 0) $
+            when (infoNarSize info == 0) $ do
+              report 0 ("updating size field on `" <> path <> "' to " <> C.pack (show actualSize))
               execute (database store) "update ValidPaths set narSize = ? where path = ?;"
                 [Integer (fromIntegral actualSize), Bytes path]
             pure False
 
+    -- C++ verifyPath reports a repair that fails as a warning.
     tryRepair path = do
       result <- try (repairPath path)
       case result of
-        Left (_ :: SomeException) -> pure False
-        Right False -> pure False
+        Left (exception :: SomeException) -> do
+          report 0 ("warning: " <> case fromException exception of
+            Just failure -> storeErrorMessage failure
+            Nothing -> C.pack (displayException exception))
+          pure False
+        Right False -> do
+          report 0 ("warning: cannot repair path `" <> path <> "'")
+          pure False
         Right True -> isValidPath store path

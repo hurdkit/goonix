@@ -45,7 +45,7 @@ import Goonix.Store.Settings
 import Goonix.Store.Socket
 import Goonix.Store.Substitute (substitutablePaths, substitutableInfos, substitutePath)
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
-import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithConfig, buildThingsWithCancel, ensureStorePath)
+import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath)
 import Goonix.Build.Users (loadUserPool)
 import Goonix.Build.Shared (goalWorkers, newShared)
 import Goonix.Store.Hash (algorithmFromName, hashDigest, Hash (..), HashAlgorithm (..))
@@ -590,7 +590,11 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     when (repair && not (trusted settings)) (throwIO (storeError "you are not privileged to repair paths"))
     paths <- queryAllValidPaths store
-    errors <- Collector.verifyStorePaths checkContents repair (repairStorePath config session rootFd store settings (stderrEmit client)) store paths
+    -- C++ printMsg: a message is shown when its level is within the
+    -- client's verbosity.
+    let report level message = when (level <= verbosity settings) (stderrEmit client message)
+    errors <- Collector.verifyStorePaths checkContents repair report
+      (repairStorePath config session rootFd store settings (stderrEmit client) (waitForDisconnect client)) store paths
     writeFrame client stderrLast
     writeSocket client (encodeBool errors)
   80 -> do
@@ -685,8 +689,11 @@ stderrEmit client bytes = writeSocket client (encodeInt stderrNext <> encodeStri
     -- after its HTTP response has been handled.
     line = if B.null bytes || B.last bytes == 10 then bytes else bytes <> "\n"
 
-repairStorePath :: ServerConfig -> Session -> Fd -> Store -> Settings -> (ByteString -> IO ()) -> ByteString -> IO Bool
-repairStorePath config session rootFd store settings emit path = do
+-- | C++ LocalStore::repairPath: substitute PATH again, or else build its
+-- deriver in repair mode.  CANCEL returns when the client has gone, as for
+-- a build request.
+repairStorePath :: ServerConfig -> Session -> Fd -> Store -> Settings -> (ByteString -> IO ()) -> IO () -> ByteString -> IO Bool
+repairStorePath config session rootFd store settings emit cancel path = do
   substituted <- trySubstituteForRepair config rootFd store settings emit path
   if substituted then pure True else do
     deriver <- queryDeriver store path
@@ -694,7 +701,10 @@ repairStorePath config session rootFd store settings emit path = do
     if valid
       then do
         -- registerPath updates the existing valid entry after repair.
-        buildThingsWithConfig config rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) emit (holding session)) [deriver] Repair
+        -- Cancelled when the client goes away, as a build request is.  The
+        -- runtime cancels a build as soon as its cancel action returns, so
+        -- an action that returns at once cancels the repair before it starts.
+        buildThingsWithCancel config rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) emit (holding session)) [deriver] Repair cancel
         exists <- (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
         registered <- isValidPath store path
         pure (exists && registered)

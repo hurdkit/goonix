@@ -456,13 +456,27 @@ ownCollectorHolds gcPath = Set.member gcPath <$> readTVarIO ownCollector
 -- set holds tempRootLock through openRoot, so it has finished creating its file
 -- before this release completes; no other process can take the GC lock and
 -- enumerate temproots/ until the file exists.
+--
+-- The lock is only tried under tempRootLock, and waited for outside it.  The
+-- holder of the lock may need tempRootLock before it lets go (its body's
+-- withOtherTemporaryRoots and appendTempRoot, a verification's repair): a
+-- second collector or verification of this process that waited for the lock
+-- holding tempRootLock stopped the first, and every client with it.
 withCollectorGCLock :: RawFilePath -> IO a -> IO a
 withCollectorGCLock gcPath action = do
   mkdirParents (parent gcPath)
-  bracket acquireLocked (const releaseLocked) $ \_ -> action
+  bracket (acquireLocked 1000) (const releaseLocked) $ \_ -> action
   where
-    acquireLocked = withMVar tempRootLock $ \() -> do
-      acquireFileLock gcPath Exclusive
+    acquireLocked delay = do
+      acquired <- withMVar tempRootLock $ \() -> do
+        held <- tryFileLock gcPath
+        case held of
+          Nothing -> pure False
+          Just _ -> flagLocked >> pure True
+      unless acquired $ do
+        threadDelay delay
+        acquireLocked (min 50000 (delay * 2))
+    flagLocked = do
       -- Test-only: widen the acquire -> flag-set window so the deadlock ordering
       -- can be stressed (collector-acquire-race.sh).  No-op unless the env var
       -- is set.  The delay is INSIDE tempRootLock, so a new client cannot enter

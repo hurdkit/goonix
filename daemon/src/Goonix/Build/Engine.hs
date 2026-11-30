@@ -24,7 +24,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, ato
 import Data.Time.Clock.POSIX (POSIXTime)
 import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
-import Control.Monad ((>=>), filterM, foldM, forM, forM_, replicateM_, unless, when)
+import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
@@ -118,11 +118,16 @@ holdingNothing _ action = action
 
 buildThingsWithTrace :: Fd -> Store -> Settings -> BuildTrace -> [ByteString] -> BuildMode -> IO ()
 buildThingsWithTrace rootFd store settings trace things mode =
-  buildThingsInternal Nothing rootFd store settings trace Nothing things mode (pure ())
+  buildThingsInternal Nothing rootFd store settings trace Nothing things mode neverCancelled
 
 buildThingsWithConfig :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> [ByteString] -> BuildMode -> IO ()
 buildThingsWithConfig config rootFd store settings trace things mode =
-  buildThingsWithCancel config rootFd store settings trace things mode (pure ())
+  buildThingsWithCancel config rootFd store settings trace things mode neverCancelled
+
+-- | The cancel action of a build that nobody cancels.  The runtime cancels a
+-- build when its cancel action returns, so this one never does.
+neverCancelled :: IO ()
+neverCancelled = forever (threadDelay maxBound)
 
 buildThingsWithCancel :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> [ByteString] -> BuildMode -> IO () -> IO ()
 buildThingsWithCancel config rootFd store settings trace things mode cancel = do

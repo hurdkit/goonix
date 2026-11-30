@@ -107,4 +107,10 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   bash "$root/daemon/test/differential/root-ci-sandbox-environment.sh" \
     "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
 fi
+# A verification with repair, with other clients connected, and SIGTERM to
+# the daemon: last, since it ends the daemon.
+if test -z "${ROOT_CI_CLIENT:-}"; then
+  bash "$root/daemon/test/differential/root-ci-verify-repair-lock.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" "$dpid" || rc=1
+fi
 exit $rc   # the EXIT trap stops the daemon, socat and git-daemon
