@@ -23,7 +23,7 @@
   #:use-module ((guix store deduplication)
                 #:select (deduplicate nar-sha256))
   #:use-module ((guix build utils) #:select (mkdir-p delete-file-recursively))
-  #:use-module ((guix cache) #:select (file-expiration-time
+  #:use-module ((guix cache) #:select (delete-file* file-expiration-time
                                        maybe-remove-expired-cache-entries))
   #:use-module ((guix workers) #:select (make-pool eventually))
   #:autoload   (guix build syscalls) (fdatasync)
@@ -370,8 +370,9 @@ only when it is a regular file.  Nothing is written or chmodded outside ROOT."
                           (< da db))))))
   fetched)
 
-;;; Lists kept on disk.  A store item never changes, so its list is made once
-;;; and kept: under the publisher's --cache directory, or, without --cache,
+;;; Lists kept on disk.  A store item does not change while it is registered,
+;;; so its list is made once and kept, and used while the item is the one it
+;;; was made for: under the publisher's --cache directory, or, without --cache,
 ;;; under the directory named by GOONIX_FILE_LIST_CACHE (lists only; the
 ;;; publisher still makes NARs on the fly).  A worker makes the list, never
 ;;; the request: walking a large item in the request would hold the
@@ -425,19 +426,26 @@ wants it: never while its item is in the store, else TTL after its last use."
 
 (define (write-file-list directory item)
   "Write the list of ITEM to DIRECTORY: to a temporary file, renamed into
-place, so that a list is served whole or not at all."
+place, so that a list is served whole or not at all.  If making the list
+fails (the item vanished, the disk is full), the temporary file is removed:
+expiry only looks at kept lists."
   (let* ((template (string-append directory "/.tmp-" (basename item) "-XXXXXX"))
-         (port (mkstemp! template)))
+         (port (mkstemp! template))
+         (kept? #f))
     (dynamic-wind
       (const #t)
       (lambda ()
         (display (file-list->string (store-item-files item)) port)
         (chmod port (logand #o644 (lognot (umask))))
         (force-output port)
-        (fdatasync port))
+        (fdatasync port)
+        (close-port port)
+        (rename-file template (string-append directory "/" (basename item)))
+        (set! kept? #t))
       (lambda ()
-        (close-port port)))
-    (rename-file template (string-append directory "/" (basename item)))))
+        (close-port port)
+        (unless kept?
+          (delete-file* template))))))
 
 (define (bake-file-list directory item ttl)
   "Make and keep the list of ITEM in DIRECTORY unless it is there, then remove
@@ -485,15 +493,23 @@ response headers and the body (a string, or #f for a kept list, which the
 server sends from its file).  A missing item gives a 404.
 
 When lists are kept (CACHE, the publisher's --cache directory, or
-GOONIX_FILE_LIST_CACHE), a kept list is served from disk; otherwise a worker
-of POOL (of its own without --cache) makes it and the request gets a 404
-marked X-Baking.  TTL is the publisher's --ttl, for Cache-Control and expiry.
+GOONIX_FILE_LIST_CACHE), a kept list made for the item as it is registered
+now is served from disk; otherwise a worker of POOL (of its own without
+--cache) makes it and the request gets a 404 marked X-Baking.  TTL is the publisher's --ttl, for Cache-Control and expiry.
 Without kept lists, the list is made for each request."
   (define item
     (string-append (%store-prefix) "/" name))
 
   (define (not-found)
     (values (build-response #:code 404) "not found"))
+
+  (define (make-it directory)
+    (schedule-file-list (or pool (force %file-list-pool)) directory item ttl)
+    (values (build-response
+             #:code 404
+             #:headers `((cache-control (max-age . ,%baking-file-list-ttl))
+                         (x-baking . "1")))
+            "Making the file list.\n"))
 
   (match (file-list-directory cache)
     (#f
@@ -508,21 +524,34 @@ Without kept lists, the list is made for each request."
              ((stat file #f)
               =>
               (lambda (stat)
-                ;; Mark the use, as for a kept narinfo, for the expiry.
-                (utime file (current-time) (stat:mtime stat) 0 0)
-                (values `((content-type . (text/plain (charset . "UTF-8")))
-                          ,@(if ttl `((cache-control (max-age . ,ttl))) '())
-                          (x-raw-file . ,file))
-                        #f)))
+                ;; A kept list is for the item registered when it was made.
+                ;; An item of that name can be collected and built again
+                ;; with other content (a build that is not reproducible):
+                ;; a list older than the registration describes the old one,
+                ;; so it is made again.  Its mtime is when it was written
+                ;; (only its atime is marked below); the same second counts
+                ;; as current.
+                (match (guard (c ((store-protocol-error? c) #f))
+                         (query-path-info store item))
+                  (#f
+                   (not-found))
+                  (info
+                   (if (>= (stat:mtime stat) (path-info-registration-time info))
+                       (begin
+                         ;; Mark the use, as for a kept narinfo, for expiry.
+                         (utime file (current-time) (stat:mtime stat) 0 0)
+                         (values `((content-type
+                                    . (text/plain (charset . "UTF-8")))
+                                   ,@(if ttl
+                                         `((cache-control (max-age . ,ttl)))
+                                         '())
+                                   (x-raw-file . ,file))
+                                 #f))
+                       (begin
+                         (delete-file* file)
+                         (make-it directory)))))))
              ((valid-path? store item)
-              (schedule-file-list (or pool (force %file-list-pool))
-                                  directory item ttl)
-              (values (build-response
-                       #:code 404
-                       #:headers `((cache-control
-                                    (max-age . ,%baking-file-list-ttl))
-                                   (x-baking . "1")))
-                      "Making the file list.\n"))
+              (make-it directory))
              (else
               (not-found)))))))
 

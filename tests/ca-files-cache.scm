@@ -16,6 +16,9 @@
   #:use-module (guix scripts publish)
   #:use-module (guix tests)
   #:use-module (guix store)
+  #:use-module (guix derivations)
+  #:use-module (guix packages)
+  #:use-module (gnu packages bootstrap)
   #:use-module ((guix ca files)
                 #:select (store-item-files file-list->string))
   #:use-module ((guix utils) #:select (call-with-temporary-directory))
@@ -260,5 +263,77 @@ symlinks, with content of its own; return the store item."
   (test-equal "lists only: narinfos are made at once, as without a cache"
     200
     (code 6813 (narinfo-route item))))
+
+;;; A kept list is for the item as it was registered when the list was made.
+;;; An item of the same name can be collected and built again with other
+;;; content when its build is not reproducible; the list of the earlier item
+;;; would then name files the new one does not have.
+
+(define (non-reproducible-derivation name)
+  "An input-addressed derivation whose output differs from one build to the
+next: the same store item, with other content."
+  (let* ((guile-drv (package-derivation %store %bootstrap-guile))
+         (guile (string-append (derivation->output-path guile-drv)
+                               "/bin/guile")))
+    (derivation %store name guile
+                '("--no-auto-compile" "-c"
+                  "(let ((out (getenv \"out\")))
+                     (mkdir out)
+                     (call-with-output-file (string-append out \"/stamp\")
+                       (lambda (port) (write (gettimeofday) port)))
+                     (call-with-output-file (string-append out \"/same\")
+                       (lambda (port) (display \"same\" port))))")
+                #:inputs (list (derivation-input guile-drv))
+                #:addressing 'input)))
+
+(let* ((drv  (non-reproducible-derivation "list-cache-rebuilt"))
+       (item (derivation->output-path drv))
+       (file (list-file %lists-only item)))
+  (build-derivations %store (list drv))
+  (code 6813 (list-route item))
+  (test-assert "lists only: the list of the first build is kept"
+    (eventually? (lambda () (file-exists? file))))
+  (test-assert "the item leaves the store"
+    (member item (delete-paths %store (list item))))
+  ;; Built again a while later: registered after the kept list was made.
+  (sleep 2)
+  (build-derivations %store (list drv))
+  (let ((current (body 6811 (list-route item))))
+    (test-assert "the item built again has other content"
+      (not (bytevector=? current (read-bytes file))))
+    (test-assert "lists only: a list kept for an earlier build is not served"
+      (call-with-values (lambda () (get 6813 (list-route item)))
+        (lambda (response body) (baking-404? response))))
+    (test-assert "lists only: the list is made again for the item as it is"
+      (eventually? (lambda ()
+                     (and (file-exists? file)
+                          (bytevector=? current (read-bytes file))))))
+    (test-assert "lists only: the list made again is served"
+      (call-with-values (lambda () (get 6813 (list-route item)))
+        (lambda (response body)
+          (and (= 200 (response-code response))
+               (bytevector=? current body)))))))
+
+;;; Making a list can fail (an item that vanishes or cannot be read, a full
+;;; disk); the temporary file it was written to must not stay behind, since
+;;; expiry only looks at kept lists.
+
+(let ((unreadable (add-tree "list-cache-unreadable"))
+      (after (add-tree "list-cache-after-unreadable")))
+  (chmod (string-append unreadable "/sub") 0)
+  ;; One worker, in order: once the second list is kept, the first one has
+  ;; been tried.
+  (code 6813 (list-route unreadable))
+  (code 6813 (list-route after))
+  (test-assert "lists only: the list asked for next is kept"
+    (eventually? (lambda () (file-exists? (list-file %lists-only after)))))
+  (test-assert "lists only: a list that could not be made leaves no temporary file"
+    (not (any (lambda (name)
+                (string-prefix? (string-append ".tmp-" (basename unreadable))
+                                name))
+              (scandir %lists-only))))
+  (test-assert "lists only: and no list"
+    (not (file-exists? (list-file %lists-only unreadable))))
+  (chmod (string-append unreadable "/sub") #o555))
 
 (test-end "ca-files-cache")
