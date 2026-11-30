@@ -15,8 +15,12 @@
   #:use-module (guix base32)
   #:use-module ((guix build utils) #:select (mkdir-p))
   #:use-module ((guix utils) #:select (call-with-temporary-directory))
+  #:use-module ((guix serialization) #:select (write-file))
+  #:use-module ((guix tests) #:select (mock))
+  #:use-module ((gcrypt hash) #:select (sha256))
   #:use-module ((web uri) #:select (uri-path uri-query uri-fragment
                                     split-and-decode-uri-path))
+  #:use-module ((ice-9 binary-ports) #:select (open-bytevector-output-port))
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
@@ -494,5 +498,97 @@ tree assembled from the list has SRC's NAR hash."
     (split-and-decode-uri-path
      (uri-path (file-request-uri "http://cache.example:8080/prefix"
                                  "abc-c++-item" "")))))
+
+;;; The hash of a symlink entry is made from its target alone, without making
+;;; a file.  It must be the hash of the NAR that write-file gives for a real
+;;; symlink with that target, whatever the target, and listing an item must
+;;; make nothing on the side.
+
+(define (write-file-nar-hash file)
+  "The nix-base32 sha256 of the NAR that write-file gives for FILE."
+  (bytevector->nix-base32-string
+   (sha256 (call-with-values open-bytevector-output-port
+             (lambda (port get-bytevector)
+               (write-file file port)
+               (get-bytevector))))))
+
+(define (call-with-utf-8-locale thunk)
+  ;; File names outside ASCII need a UTF-8 locale to be made.
+  (let ((locale (setlocale LC_ALL)))
+    (dynamic-wind
+      (lambda () (false-if-exception (setlocale LC_ALL "C.UTF-8")))
+      thunk
+      (lambda () (setlocale LC_ALL locale)))))
+
+(define %symlink-targets
+  ;; Short ones around the eight-byte padding of the NAR strings, a long
+  ;; one, one outside ASCII, one with spaces, an absolute and a relative one.
+  (list "a" "1234567" "12345678" "123456789"
+        (string-append "../" (string-join (make-list 300 "abc") "/"))
+        "café/Főtanúsítvány.pem"
+        "a target with spaces"
+        "/gnu/store/00000000000000000000000000000000-x/bin/sh"
+        "../lib/libfoo.so.1"))
+
+(test-group "a symlink's hash is the NAR hash of a real symlink"
+  (call-with-utf-8-locale
+   (lambda ()
+     (call-with-temporary-directory
+      (lambda (root)
+        (let ((item (string-append root "/item"))
+              (names (map (lambda (i) (format #f "l~a" i))
+                          (iota (length %symlink-targets)))))
+          (mkdir item)
+          (for-each (lambda (name target)
+                      (symlink target (string-append item "/" name)))
+                    names %symlink-targets)
+          (let ((files (store-item-files item)))
+            (for-each
+             (lambda (name target)
+               (let ((label (if (> (string-length target) 40)
+                                (string-append (string-take target 40) "...")
+                                target)))
+                 (test-equal (string-append "the hash of write-file's NAR: "
+                                            label)
+                   (write-file-nar-hash (string-append item "/" name))
+                   (match (assoc name files)
+                     ((_ 'symlink hash size carried) hash)
+                     (entry entry)))
+                 (test-equal (string-append "the target is carried: " label)
+                   target
+                   (match (assoc name files)
+                     ((_ 'symlink hash size carried) carried)
+                     (entry entry)))))
+             names %symlink-targets))
+          ;; A single-symlink item: its root is the symlink.
+          (let ((link (string-append root "/single")))
+            (symlink "../lib/libfoo.so.1" link)
+            (test-equal "a symlink item: the hash of write-file's NAR"
+              (write-file-nar-hash link)
+              (match (store-item-files link)
+                ((("" 'symlink hash size target)) hash)
+                (files files))))))))))
+
+(test-group "listing an item makes nothing in the temporary directory"
+  (call-with-temporary-directory
+   (lambda (root)
+     (let ((item (string-append root "/item"))
+           (made '()))
+       (mkdir item)
+       (make-tree item '(("f" . "file") ("sub/g" . "file")))
+       (mkdir (string-append item "/empty"))
+       (symlink "f" (string-append item "/l"))
+       (symlink "../f" (string-append item "/sub/l"))
+       ;; Record what the listing would make, and let it make it.
+       (define (recording procedure)
+         (lambda (name . rest)
+           (set! made (cons name made))
+           (apply procedure name rest)))
+       (mock ((guile) mkdtemp (recording mkdtemp))
+             (mock ((guile) mkdir (recording mkdir))
+                   (mock ((guile) symlink (recording symlink))
+                         (store-item-files item))))
+       (test-equal "no directory or symlink is made while listing"
+         '() made)))))
 
 (test-end "ca-files")

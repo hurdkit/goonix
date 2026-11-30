@@ -11,6 +11,7 @@
 
 (define-module (guix ca files)
   #:use-module (guix hash)
+  #:use-module ((gcrypt hash) #:select (sha256))
   #:use-module ((guix base32) #:select (%nix-base32-charset
                                          bytevector->nix-base32-string))
   #:use-module (guix serialization)
@@ -96,15 +97,16 @@
 
 (define (symlink-nar-hash target)
   "Return the nix-base32 NAR hash of a symlink whose target is TARGET."
-  ;; The NAR form of a symlink hashes its target string; write-file on a
-  ;; temporary symlink gives the same hash the daemon's hashPath computes.
-  (let* ((dir (mkdtemp "/tmp/goonix-symlink-XXXXXX"))
-         (link (string-append dir "/l")))
-    (symlink target link)
-    (let ((h (file-hash* link #:recursive? #t)))
-      (delete-file link)
-      (rmdir dir)
-      (bytevector->nix-base32-string h))))
+  ;; The NAR of a symlink is fixed framing around its target, so it is
+  ;; written here in memory, with write-string as write-file writes it: the
+  ;; publisher lists an item on request, and listing makes no file.
+  (bytevector->nix-base32-string
+   (sha256
+    (call-with-values open-bytevector-output-port
+      (lambda (port get-bytevector)
+        (for-each (lambda (string) (write-string string port))
+                  (list "nix-archive-1" "(" "type" "symlink" "target" target ")"))
+        (get-bytevector))))))
 
 (define (store-item-files root)
   "Return the file list of the store item at ROOT: a list of (RELATIVE-PATH
