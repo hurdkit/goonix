@@ -169,6 +169,33 @@ for d in a b/c; do
 done
 expect "$emptyroot: the item is an empty directory" \
   empty_directory "$client/store/$emptyroot"
+
+# The item whose file names a raw URL cannot carry: a space (a relay in front
+# of the publisher refused it), '#' and '?' (they end the path), a literal
+# "%3f" (decoded to "?"), characters of Latin-1 and beyond.  Each of its files
+# is fetched by itself, every request path is plain URI characters, and no NAR
+# is fetched.  The publisher logs the path as it was sent, and the item
+# name holds '+', so the requests are matched on its hash part.
+names=$(sed -n 's/.*(names-name "\([^"]*\)").*/\1/p' "$root/fixture.scm")
+names_hash=${names%%-*}
+expect "$names: each of its files was fetched" \
+  test "$(count "^GET /goonix/file/$names_hash-" "$root/publish.log")" -eq 7
+expect "$names: every file request is plain URI characters" \
+  test -z "$(grep "^GET /goonix/file/$names_hash-" "$root/publish.log" |
+             LC_ALL=C grep -v '^GET /[-A-Za-z0-9._~!$&'\''()*+,;=:@%/]*$')"
+expect "$names: no NAR was fetched" \
+  test "$(count "^GET /nar/.*$names_hash-" "$root/publish.log")" -eq 0
+names_file() { # FILE CONTENT
+  expect "$names: '$1' holds $2" \
+    test "$(cat "$client/store/$names/$1" 2>/dev/null)" = "$2"
+}
+names_file 'with space' with-space
+names_file 'hash#mark' hash-mark
+names_file 'lit%3fq' literal-percent
+names_file "$(printf 'caf\303\251')" latin-1
+names_file "$(printf 'F\305\221tan\303\272s\303\255tv\303\241ny.pem')" beyond-latin-1
+names_file 'c++' plus
+names_file 'sub dir/x?y=1' query
 # Nothing the first client substituted fell back to the NAR.
 fell_back "$root/client.err" "$root/client-daemon.log" >&2
 expect "the first client fell back to the NAR for no item" \

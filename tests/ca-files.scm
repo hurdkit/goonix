@@ -15,6 +15,8 @@
   #:use-module (guix base32)
   #:use-module ((guix build utils) #:select (mkdir-p))
   #:use-module ((guix utils) #:select (call-with-temporary-directory))
+  #:use-module ((web uri) #:select (uri-path uri-query uri-fragment
+                                    split-and-decode-uri-path))
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
@@ -457,5 +459,40 @@ tree assembled from the list has SRC's NAR hash."
        (mkdir-p (string-append src "/a"))
        (mkdir-p (string-append src "/b/c"))
        (check-empty-directories src '("a" "b/c"))))))
+
+;;; The request for one file.  The publisher splits the request path at '/'
+;;; and percent-decodes each component (split-and-decode-uri-path, through
+;;; request-path-components in publish.scm), so the client must encode each
+;;; component: a raw '#' or '?' ends the path, a literal "%3f" is decoded to
+;;; "?", a raw space was refused by a relay in front of the publisher, and a
+;;; character beyond Latin-1 cannot go into the request line raw.
+
+(define %uri-path-characters
+  ;; What a request path may hold raw (RFC 3986 pchar, '/' and '%').
+  (char-set-union (char-set-intersection char-set:ascii char-set:letter+digit)
+                  (string->char-set "-._~!$&'()*+,;=:@/%")))
+
+(test-group "a file's request names it exactly"
+  (for-each
+   (lambda (path)
+     (test-equal (string-append "decodes back to the name: " path)
+       `("prefix" "goonix" "file" "abc-c++-item" ,@(string-split path #\/))
+       (split-and-decode-uri-path
+        (uri-path (file-request-uri "http://cache.example:8080/prefix"
+                                    "abc-c++-item" path))))
+     (test-assert (string-append "only URI characters, no query or fragment: "
+                                 path)
+       (let ((uri (file-request-uri "http://cache.example:8080/prefix/"
+                                    "abc-c++-item" path)))
+         (and (not (uri-query uri))
+              (not (uri-fragment uri))
+              (string-every %uri-path-characters (uri-path uri))))))
+   '("with space" "hash#mark" "lit%3fq" "café"
+     "Főtanúsítvány.pem" "c++" "sub dir/x?y=1" "a/b/c"))
+  (test-equal "a single-file item's request is the item itself"
+    '("prefix" "goonix" "file" "abc-c++-item")
+    (split-and-decode-uri-path
+     (uri-path (file-request-uri "http://cache.example:8080/prefix"
+                                 "abc-c++-item" "")))))
 
 (test-end "ca-files")

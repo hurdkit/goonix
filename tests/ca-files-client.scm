@@ -109,8 +109,10 @@ valid afterwards.  Their shape is checked by the gate from the store."
                                 (call-with-input-file (string-append path "/a file")
                                   get-string-all)))
            (error "mixed item content wrong"))))
-     ;; The items with empty directories, through the publisher's lists.
+     ;; The items with empty directories, and the one whose file names a raw
+     ;; URL cannot carry, through the publisher's lists.
      (build-shell-items (field 'dir-items))
+     (build-shell-items (field 'names-items))
      (call-with-output-file (string-append root "/result")
        (lambda (port)
          (format port "BUILD_OK=1~%")))))

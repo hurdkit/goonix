@@ -22,7 +22,8 @@
   #:use-module ((guix store deduplication)
                 #:select (deduplicate nar-sha256))
   #:use-module ((guix build utils) #:select (mkdir-p delete-file-recursively))
-  #:use-module ((web uri) #:select (uri-encode uri-decode string->uri))
+  #:use-module ((web uri) #:select (uri-encode uri-decode string->uri
+                                    encode-and-join-uri-path))
   #:use-module (web response)
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
@@ -43,6 +44,7 @@
             safe-item-file
             substitute-files
             substitute-files/nar
+            file-request-uri
             %file-list-version))
 
 ;;; Commentary:
@@ -68,7 +70,9 @@
 ;;;
 ;;; The serialized form (version goonix-files-2) percent-encodes paths and
 ;;; symlink targets, so a name with a space or newline cannot break the line
-;;; format; a line that does not parse invalidates the whole list.  The list
+;;; format; a line that does not parse invalidates the whole list.  A file is
+;;; fetched from /goonix/file/NAME/PATH with each component of NAME and PATH
+;;; percent-encoded, so its name reaches the server as it is.  The list
 ;;; comes from an untrusted cache: every entry is validated before the first
 ;;; write, and any failure of the file-level path falls back to the NAR (the
 ;;; substituter's NarHash check is unchanged).
@@ -434,22 +438,36 @@ A missing item or file, or a path that escapes the item, gives a 404."
                 #f)
         (not-found))))
 
+(define (cache-uri cache-url . components)
+  "Return the URI of COMPONENTS, strings, under CACHE-URL.  Each component is
+percent-encoded on its own, as the publisher decodes each on its own
+(split-and-decode-uri-path in publish.scm): a name with a space, '#', '?', a
+literal '%' or a character outside ASCII reaches the server as it is, and the
+request line holds only URI characters, as a relay in front of the publisher
+may require."
+  (string->uri (string-append (if (string-suffix? "/" cache-url)
+                                  cache-url
+                                  (string-append cache-url "/"))
+                              (encode-and-join-uri-path components))))
+
+(define (file-request-uri cache-url name path)
+  "Return the URI of the file at PATH, a relative path from a validated file
+list, of the store item NAME under CACHE-URL.  The empty PATH of a single-file
+item gives the item's own URI, without a trailing slash."
+  (apply cache-uri cache-url "goonix" "file" name
+         (if (string-null? path) '() (string-split path #\/))))
+
 (define* (substitute-files cache-url name root #:key (links-dir #f) timeout)
   "File-level substitution: fetch the file list of the store item NAME from
 the cache at CACHE-URL, then assemble its tree under ROOT, fetching only the
 files whose NAR hash is not already in LINKS-DIR (hard-linking the rest).
 Returns the number of files fetched over the network."
-  (define (url . components)
-    (string->uri (string-append (if (string-suffix? "/" cache-url)
-                                    cache-url
-                                    (string-append cache-url "/"))
-                                (string-join components "/"))))
   (define (fetch-text uri)
     (let-values (((port resp) (http-fetch uri #:timeout timeout)))
       (let ((text (get-string-all port)))
         (close-port port)
         text)))
-  (let* ((list-text (fetch-text (url "goonix" "files" name)))
+  (let* ((list-text (fetch-text (cache-uri cache-url "goonix" "files" name)))
          (files (string->file-list list-text)))
     (unless files
       (error "invalid file list from cache" name))
@@ -459,13 +477,10 @@ Returns the number of files fetched over the network."
        (match entry
          ((path type hash size)
           ;; Return an input port with the file's content; assemble-file-tree
-          ;; creates the destination safely and copies from it.  A single-file
-          ;; item's entry has the empty path: no trailing slash in the URL.
-          ;; (Symlinks carry their target in the list and are never fetched.)
+          ;; creates the destination safely and copies from it.  (Symlinks
+          ;; carry their target in the list and are never fetched.)
           (let-values (((port resp)
-                        (http-fetch (if (string-null? path)
-                                        (url "goonix" "file" name)
-                                        (url "goonix" "file" name path))
+                        (http-fetch (file-request-uri cache-url name path)
                                     #:timeout timeout)))
             port))))
      #:links-dir links-dir)))
@@ -487,11 +502,6 @@ make a substitution fail that the NAR path would complete.  A message goes to
 stderr so a failing cache is visible."
   (define cache-url (narinfo-uri-base narinfo))
   (define name (basename (narinfo-path narinfo)))
-  (define (url . components)
-    (string->uri (string-append (if (string-suffix? "/" cache-url)
-                                    cache-url
-                                    (string-append cache-url "/"))
-                                (string-join components "/"))))
   (define (fetch-text uri)
     (let-values (((port resp) (http-fetch uri #:timeout timeout)))
       (let ((text (get-string-all port)))
@@ -510,7 +520,7 @@ stderr so a failing cache is visible."
   ;; Catch ANY failure of the file-level path, not just network errors: an
   ;; unsupported entry, a refused parent, EEXIST, etc. must fall back too.
   (guard (c (#t (fallback (format #f "~s" c))))
-    (let* ((list-text (fetch-text (url "goonix" "files" name)))
+    (let* ((list-text (fetch-text (cache-uri cache-url "goonix" "files" name)))
            (files (string->file-list list-text)))
       (if (not files)
           (fallback "invalid file list")
@@ -527,12 +537,10 @@ stderr so a failing cache is visible."
                   ;; Return an input port with the file's content;
                   ;; assemble-file-tree creates the destination safely
                   ;; (O_NOFOLLOW|O_EXCL) and copies.  Symlinks carry their
-                  ;; target in the list and are not fetched.  A single-file
-                  ;; item's entry has the empty path: no trailing slash.
+                  ;; target in the list and are not fetched.
                   (let-values (((port resp)
-                                (http-fetch (if (string-null? path)
-                                                (url "goonix" "file" name)
-                                                (url "goonix" "file" name path))
+                                (http-fetch (file-request-uri cache-url
+                                                              name path)
                                             #:timeout timeout)))
                     port))))
              #:links-dir links-dir)

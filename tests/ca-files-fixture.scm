@@ -98,6 +98,22 @@
             (list name script (basename (derivation->output-path drv))))))
        items))
 (define dir-items/built (built-items dir-items))
+;; An item, with '+' in its name, whose files are named with what a raw URL
+;; cannot carry: a space, '#', a literal "%3f", '?', characters of Latin-1
+;; and beyond.  printf's octal escapes make the UTF-8 bytes, so the builder
+;; needs no locale.
+(define names-items
+  (list (list "ca-files-c++-names"
+              (string-append
+               (mkdir-command "" "/sub dir")
+               "; printf '%s' with-space > \"$out/with space\""
+               "; printf '%s' hash-mark > \"$out/hash#mark\""
+               "; printf '%s' literal-percent > \"$out/lit%3fq\""
+               "; printf '%s' latin-1 > \"$out/$(printf 'caf\\303\\251')\""
+               "; printf '%s' beyond-latin-1 > \"$out/$(printf 'F\\305\\221tan\\303\\272s\\303\\255tv\\303\\241ny.pem')\""
+               "; printf '%s' plus > \"$out/c++\""
+               "; printf '%s' query > \"$out/sub dir/x?y=1\""))))
+(define names-items/built (built-items names-items))
 (define (item-name name items)
   (third (find (lambda (item) (string=? name (first item))) items)))
 
@@ -118,7 +134,10 @@
                        (item-name "ca-files-onlydirs" dir-items/built))
                  (list 'emptyroot-name
                        (item-name "ca-files-emptyroot" dir-items/built))
-                 (list 'dir-items dir-items/built))
+                 (list 'dir-items dir-items/built)
+                 (list 'names-name
+                       (item-name "ca-files-c++-names" names-items/built))
+                 (list 'names-items names-items/built))
            port)
     (newline port)))
 (close-connection store)
