@@ -25,7 +25,7 @@ import Data.Time.Clock.POSIX (POSIXTime)
 import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
-import Data.Bits ((.|.))
+import Data.Bits ((.&.), (.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -1151,9 +1151,16 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           let produced = root <> path
           exists <- Files.fileExist produced
           unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+          checkOutputAttributes buildUser path produced
           deleteTree path
           makeParentsWritable root path
           copyTree produced path
+        -- Without the sandbox the outputs are where the builder left them:
+        -- those built here, the redirected ones of a check.
+        case sandboxRoot of
+          Nothing -> forM_ (if mode == Check && not caCheck then redirected else [path | path <- outPaths, path `notElem` valid]) $ \path ->
+            checkOutputAttributes buildUser path path
+          Just _ -> pure ()
         forM_ sandboxRoot $ \root -> do
           Files.setFileMode root 0o755
           deleteTree root
@@ -1233,6 +1240,25 @@ foreign import ccall unsafe "goonix_spawn_sandbox"
 foreign import ccall unsafe "goonix_spawn_builtin"
   c_spawn_builtin :: CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
                   -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> IO CInt
+
+-- | C++ registerOutputs: an output that its group or others can write to,
+-- unless it is a symbolic link, or that is not the build user's, could have
+-- been changed by someone else while it was built, and is rejected.  ACTUAL
+-- is where the output is (in the sandbox, before it is copied out); one that
+-- is missing is reported by the registration.
+checkOutputAttributes :: Maybe BuildUser -> ByteString -> RawFilePath -> IO ()
+checkOutputAttributes buildUser path actual = do
+  result <- try (Files.getSymbolicLinkStatus actual)
+  case result of
+    Left exception
+      | isDoesNotExistError exception -> pure ()
+      | otherwise -> throwIO exception
+    Right status -> do
+      let writable = not (Files.isSymbolicLink status)
+            && Files.fileMode status .&. 0o022 /= 0
+          notTheirs = maybe False ((/= Files.fileOwner status) . fromIntegral . buildUserUid) buildUser
+      when (writable || notTheirs) $ throwIO (storeError
+        ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
 
 topLevelStorePath :: Store -> RawFilePath -> RawFilePath
 topLevelStorePath store path =

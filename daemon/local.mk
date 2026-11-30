@@ -188,6 +188,8 @@ EXTRA_DIST += \
   daemon/test/differential/parallel-store-writes.scm \
   daemon/test/differential/verify-repair-lock.sh \
   daemon/test/differential/verify-repair-lock.scm \
+  daemon/test/differential/output-permissions.sh \
+  daemon/test/differential/output-permissions.scm \
   daemon/test/differential/wait-stack.sh daemon/test/differential/wait-stack.hs \
   daemon/test/differential/offload-idle.sh daemon/test/differential/offload-idle.hs \
   daemon/test/differential/offload-eof.sh daemon/test/differential/offload-eof.hs \
@@ -223,6 +225,7 @@ EXTRA_DIST += \
   daemon/test/differential/root-ci-keep-valid-ca.sh \
   daemon/test/differential/root-ci-parallel-store-writes.sh \
   daemon/test/differential/root-ci-verify-repair-lock.sh \
+  daemon/test/differential/root-ci-output-permissions.sh \
   daemon/test/differential/ca-counted-gate.sh \
   daemon/test/differential/ca-counted-gate-part.sh \
   daemon/test/differential/ca-deep-scan-installed.sh \

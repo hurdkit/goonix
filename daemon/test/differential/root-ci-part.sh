@@ -92,6 +92,9 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   # registered output missing.
   bash "$root/daemon/test/differential/root-ci-parallel-store-writes.sh" \
     "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
+  # An output that others could have changed is rejected.
+  bash "$root/daemon/test/differential/root-ci-output-permissions.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
 fi
 # Substituter regressions (reviewer point 2): drain the flooded log pipe
 # (52fe97d8ec7) and keep serving while a helper is silent (b79edc950f1), against
