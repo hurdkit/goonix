@@ -20,7 +20,8 @@
   #:export (%flake-reference-options
             show-flake-reference-options-help
             flake-options-from-opts
-            flake-overrides-from-opts))
+            flake-overrides-from-opts
+            flake-build-options))
 
 ;;; Commentary:
 ;;;
@@ -82,5 +83,33 @@ of names and <flake-input> records."
                           (cons name (parse-input-override name spec)))
                          (_ #f))
                        opts)))
+
+(define (flake-build-options opts)
+  "Return the build options that OPTS, the options of a command, give, for
+the flake evaluator to set on its own connection to the daemon, as
+'set-build-options-from-command-line' sets them on the command's: an alist
+of keywords of 'set-build-options', as symbols, and plain values.  What OPTS
+does not hold is left out, so that the daemon's setting stays."
+  (let ((given (filter-map (match-lambda
+                             ((keyword option)
+                              (match (assq option opts)
+                                (#f #f)
+                                ((_ . value) (cons keyword value)))))
+                           '((keep-failed? keep-failed?)
+                             (keep-going? keep-going?)
+                             (fallback? fallback?)
+                             (use-substitutes? substitutes?)
+                             (substitute-urls substitute-urls)
+                             (max-build-jobs max-jobs)
+                             (build-cores cores)
+                             (rounds rounds)
+                             (max-silent-time max-silent-time)
+                             (timeout timeout)
+                             (offload? offload?)
+                             (verbosity debug)))))
+    ;; A build that is kept when it fails is not offloaded.
+    (if (assq-ref given 'keep-failed?)
+        (cons '(offload? . #f) (alist-delete 'offload? given))
+        given)))
 
 ;;; options.scm ends here

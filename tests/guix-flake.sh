@@ -183,4 +183,49 @@ guix flake update dep -C "$project"
 fails cmp "$project/guix.lock" "$root/lock"
 test "`cat "\`guix build "$project#sample"\`"`" = "from dep, later"
 
+#
+# The build options of a command apply to what the evaluator builds.
+#
+
+# Grafting a package needs the references of the package without grafts,
+# so the evaluator builds that one.  Each package here writes the
+# NIX_BUILD_CORES its build had; the version makes them new to the store.
+mkdir "$root/cores"
+cat > "$root/cores/flake.scm" <<END
+(flake
+ (format 1)
+ (outputs
+  (lambda (in)
+    (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+    (define* (text name contents #:optional (inputs '()))
+      (package
+        (name name) (version "$$-`date +%s`") (source #f)
+        (build-system trivial-build-system)
+        (arguments
+         (list #:guile %bootstrap-guile
+               #:builder
+               #~(call-with-output-file #\$output
+                   (lambda (port) (display #\$contents port)))))
+        (inputs inputs)
+        (home-page #f) (synopsis #f) (description #f) (license #f)))
+    (define dependency
+      (package
+        (inherit (text "dependency" "as it was"))
+        (replacement (text "dependency" "replaced"))))
+    (define (cores name)
+      (text name
+            #~(string-append (getenv "NIX_BUILD_CORES") "\n" #\$dependency)
+            (list dependency)))
+    \`((packages (built . ,(cores "built"))
+                (checked . ,(cores "checked")))
+      (checks (checked . ,(cores "checked")))))))
+END
+commit "$root/cores"
+test "`head -1 "\`guix build "$root/cores#built" --cores=7\`"`" = 7
+
+# 'guix flake check' takes them too, for the checks it builds.
+guix flake check -C "$root/cores" --cores=5
+checked="`guix flake show -C "$root/cores" | sed -n 's/^checks checked //p'`"
+test "`head -1 "\`guix build "$checked"\`"`" = 5
+
 exit 0

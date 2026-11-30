@@ -37,7 +37,8 @@
   #:use-module (srfi srfi-37)
   #:re-export (%flake-reference-options
                flake-options-from-opts
-               flake-overrides-from-opts)
+               flake-overrides-from-opts
+               flake-build-options)
   #:export (guix-flake
 
             flake-reference?
@@ -80,7 +81,9 @@ Lock and inspect the flake in the current directory.\n"))
   (newline)
   (display (G_ "
   -C, --directory=DIR    work on the flake in DIR"))
-  (show-flake-reference-options-help)
+  ;; With the options of a flake reference.  The build options apply to
+  ;; what 'show' and 'check' build, here or in the evaluator.
+  (show-build-options-help)
   (display (G_ "
       --reproducible     with 'check', evaluate twice and compare"))
   (display (G_ "
@@ -95,9 +98,23 @@ Lock and inspect the flake in the current directory.\n"))
   (newline)
   (show-bug-report-information))
 
+(define %default-options
+  ;; As for the commands that build.
+  '((substitutes? . #t)
+    (offload? . #t)
+    (graft? . #t)
+    (print-build-trace? . #t)
+    (print-extended-build-trace? . #t)
+    (multiplexed-build-output? . #t)
+    (debug . 0)
+    (verbosity . 1)))
+
 (define %options
   (append
    %flake-reference-options
+   ;; For what 'show' and 'check' have built, by the evaluator or here.
+   ;; The standard build options include those of a flake reference.
+   (lset-difference eq? %standard-build-options %flake-reference-options)
    (list (option '(#\h "help") #f #f
                  (lambda args
                    (leave-on-EPIPE (show-help))
@@ -149,6 +166,7 @@ DIRECTORY, for a command with options OPTS."
   (evaluate-flake store directory kind name
                   #:options (flake-options-from-opts opts)
                   #:overrides (flake-overrides-from-opts opts)
+                  #:build-options (flake-build-options opts)
                   #:system (or (assoc-ref opts 'system) (%current-system))
                   #:target (assoc-ref opts 'target)))
 
@@ -207,6 +225,7 @@ the command is to go on by itself."
                         (command-arguments reference arguments)
                         #:options (flake-options-from-opts opts)
                         #:overrides (flake-overrides-from-opts opts)
+                        #:build-options (flake-build-options opts)
                         #:system (or (assoc-ref opts 'system)
                                      (%current-system))
                         #:target (assoc-ref opts 'target)
@@ -230,6 +249,7 @@ deploy the machines it names and exit; return #f otherwise."
              (command-arguments file arguments)
              #:options (flake-options-from-opts opts)
              #:overrides (flake-overrides-from-opts opts)
+             #:build-options (flake-build-options opts)
              #:system (or (assoc-ref opts 'system) (%current-system))
              #:act? #t))
           (exit 0)))))
@@ -271,6 +291,7 @@ unprivileged user namespaces~%")))
                      #:bootstrap? (assoc-ref opts 'bootstrap?)
                      #:options (flake-options-from-opts opts)
                      #:overrides (flake-overrides-from-opts opts)
+                     #:build-options (flake-build-options opts)
                      #:system (or (assoc-ref opts 'system)
                                   (%current-system)))))
         (and drv
@@ -393,6 +414,7 @@ are about; it must hold a flake.scm."
   (evaluate-flake-outputs store (flake-directory opts)
                           #:options (flake-options-from-opts opts)
                           #:overrides (flake-overrides-from-opts opts)
+                          #:build-options (flake-build-options opts)
                           #:system (or (assoc-ref opts 'system)
                                        (%current-system))
                           #:target (assoc-ref opts 'target)
@@ -449,7 +471,8 @@ evaluations~%")
       (((or "-V" "--version") . _)
        (show-version-and-exit "guix flake"))
       ((command . rest)
-       (let ((opts (parse-command-line rest %options (list '())
+       (let ((opts (parse-command-line rest %options
+                                       (list %default-options)
                                        #:build-options? #f)))
          (match command
            ("lock"
@@ -470,6 +493,7 @@ evaluations~%")
            ("show"
             (no-arguments command opts)
             (with-store store
+              (set-build-options-from-command-line store opts)
               (for-each (match-lambda
                           ((kind name derivation)
                            (format #t "~a ~a ~a~%" kind name
@@ -477,8 +501,9 @@ evaluations~%")
                         (flake-outputs store opts))))
            ("check"
             (no-arguments command opts)
-            (with-status-verbosity 1
+            (with-status-verbosity (assoc-ref opts 'verbosity)
               (with-store store
+                (set-build-options-from-command-line store opts)
                 (flake-check store opts))))
            ("init"
             (no-arguments command opts)

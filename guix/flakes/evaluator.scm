@@ -55,6 +55,27 @@
   ;; 'templates', 'machines', and whatever a flake invents) are only listed.
   '(packages shells systems homes images checks apps))
 
+(define %build-options
+  ;; The build options of the command that asked for this evaluation, an
+  ;; alist of keywords of 'set-build-options' as symbols and their values.
+  (make-parameter '()))
+
+(define (apply-build-options store)
+  "Set the build options of the command on STORE, a connection of this
+evaluator to the daemon, so that what is built or substituted while the flake
+is evaluated is built as the command builds: with its substitute URLs, its
+cores, its timeouts.  Build traces stay off, as without options: nothing here
+reads them."
+  (match (%build-options)
+    (() #t)
+    (options
+     (apply set-build-options store
+            #:print-build-trace #f
+            (append-map (match-lambda
+                          ((key . value)
+                           (list (symbol->keyword key) value)))
+                        options)))))
+
 (define (override-parameter)
   "Return the parameter that holds the overrides during lowering, or #f in a
 Guix that has none."
@@ -239,6 +260,7 @@ file names."
           (derivation-of (module-ref (resolve-interface '(gnu system))
                                      'operating-system-derivation)))
       (with-store store
+        (apply-build-options store)
         ;; The one build option that changes a derivation.
         (parameterize ((%graft? (not (member "--no-grafts" arguments))))
           (map (lambda (machine)
@@ -326,6 +348,7 @@ host says next."
     (unless (every override? overrides)
       (error "'overrides' must hold (override ORIGINAL REPLACEMENT) values"))
     (with-store store
+      (apply-build-options store)
       (parameterize ((%current-system system)
                      (%current-target-system target))
         (call-with-overrides overrides
@@ -405,8 +428,11 @@ of this name" name)))
        (parameterize ((%ask-host (lambda (question)
                                    (send question)
                                    (read from-host))))
-         (answer-request (read from-host) send
-                         (lambda () (read from-host))))
+         (let ((request (read from-host)))
+           (parameterize ((%build-options
+                           (or (assq-ref request 'build-options) '())))
+             (answer-request request send
+                             (lambda () (read from-host))))))
        (send '(done))))))
 
 ;;; evaluator.scm ends here

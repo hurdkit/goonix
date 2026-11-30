@@ -78,7 +78,11 @@
   ;; Hash table: instance ID -> what 'instance-evaluator' returns.
   (evaluators session-evaluators)
   ;; Whether to take evaluations from the cache; they go into it anyway.
-  (cache?    session-cache? (default #t)))
+  (cache?    session-cache? (default #t))
+  ;; The build options of the command, for what an evaluator builds: an
+  ;; alist as 'flake-build-options' returns.  They do not change what an
+  ;; evaluation gives, so they are not part of its key.
+  (build-options session-build-options (default '())))
 
 (define evaluator-starts
   ;; The number of evaluator processes started, for the tests: a cache hit
@@ -376,6 +380,7 @@ is FLAKE, for WANT."
     (options . ,(typed-options flake (instance-options instance)))
     (revision . ,(instance-revision instance))
     (modules . ,(flake-modules flake))
+    (build-options . ,(session-build-options session))
     (inputs . ,(map (lambda (edge)
                       (let ((tree (node-tree session
                                              (edge-node session edge))))
@@ -521,7 +526,7 @@ process's memory, from the cache on disk, or from a new evaluator."
 
 (define* (open-session store directory
                        #:key (system (%current-system)) target
-                       (overrides '()) (cache? #t))
+                       (overrides '()) (cache? #t) (build-options '()))
   "Return a session for the flake in DIRECTORY, and its instance.  Say on
 the way what local checkouts are not what the lock uses."
   (let* ((directory (canonicalize-path directory))
@@ -539,7 +544,8 @@ lock'")
     (values (session (store store) (directory directory) (lock lock)
                      (system system) (target target)
                      (trees (make-hash-table))
-                     (evaluators (make-hash-table)) (cache? cache?))
+                     (evaluators (make-hash-table)) (cache? cache?)
+                     (build-options build-options))
             (lambda (options)
               (instance (id "")
                         (tree (import-tracked-tree store directory))
@@ -552,30 +558,37 @@ lock'")
 
 (define* (flake-answers store directory want
                         #:key (options '()) (system (%current-system))
-                        target (overrides '()) (cache? #t))
+                        target (overrides '()) (cache? #t)
+                        (build-options '()))
   (let-values (((session instance)
                 (open-session store directory
                               #:system system #:target target
-                              #:overrides overrides #:cache? cache?)))
+                              #:overrides overrides #:cache? cache?
+                              #:build-options build-options)))
     (results (evaluate-instance session (instance options) want))))
 
 (define* (evaluate-flake store directory kind name
                          #:key (options '()) (system (%current-system))
-                         target (overrides '()) (cache? #t))
+                         target (overrides '()) (cache? #t)
+                         (build-options '()))
   "Return the derivation of the output NAME of kind KIND of the flake in
 DIRECTORY, for SYSTEM and TARGET.  OPTIONS is an alist of names of options of
 the flake and their values, which may be text from a command line.
-OVERRIDES redirects inputs for this run (see 'effective-flake-lock')."
+OVERRIDES redirects inputs for this run (see 'effective-flake-lock').
+BUILD-OPTIONS are those of the command (see 'flake-build-options'): the
+evaluator builds with them what it needs to build."
   (match (flake-answers store directory `(output ,kind ,name)
                         #:options options #:system system #:target target
-                        #:overrides overrides #:cache? cache?)
+                        #:overrides overrides #:cache? cache?
+                        #:build-options build-options)
     ((('output _ _ derivation metadata))
      (read-derivation-from-file derivation))))
 
 (define* (evaluate-flake-outputs store directory
                                  #:key (options '())
                                  (system (%current-system)) target
-                                 (overrides '()) (cache? #t))
+                                 (overrides '()) (cache? #t)
+                                 (build-options '()))
   "Return the outputs of the flake in DIRECTORY as a list of (KIND NAME
 DERIVATION) lists, where DERIVATION is a file name, or #f for an output of a
 kind that is not lowered.  Without CACHE?, evaluate anew whatever the cache
@@ -587,12 +600,13 @@ holds."
           (list kind name #f)))
        (flake-answers store directory '(all)
                       #:options options #:system system #:target target
-                      #:overrides overrides #:cache? cache?)))
+                      #:overrides overrides #:cache? cache?
+                      #:build-options build-options)))
 
 (define* (evaluate-flake-shell store directory name
                                #:key development? optional? bootstrap?
                                (options '()) (system (%current-system))
-                               (overrides '()))
+                               (overrides '()) (build-options '()))
   "Evaluate what 'guix shell' enters for NAME in the flake of DIRECTORY: the
 shell of that name, else the package of that name, or with DEVELOPMENT? the
 development environment of that package.  Return two values: the derivation
@@ -604,7 +618,8 @@ otherwise.  BOOTSTRAP? is the '--bootstrap' option of 'guix shell'."
                                        (optional? . ,optional?)
                                        (bootstrap? . ,bootstrap?)))
                         #:options options #:system system
-                        #:overrides overrides)
+                        #:overrides overrides
+                        #:build-options build-options)
     ((('output _ _ derivation metadata))
      (values (read-derivation-from-file derivation)
              (or (assq-ref metadata 'environment) '())))
@@ -615,7 +630,7 @@ otherwise.  BOOTSTRAP? is the '--bootstrap' option of 'guix shell'."
                                  arguments
                                  #:key (options '())
                                  (system (%current-system)) target
-                                 (overrides '())
+                                 (overrides '()) (build-options '())
                                  act?)
   "Return the file names of the derivations that 'guix COMMAND ARGUMENTS'
 builds for the output NAME of the flake in DIRECTORY, looked for among KINDS,
@@ -630,7 +645,8 @@ to."
   (let-values (((session instance)
                 (open-session store directory
                               #:system system #:target target
-                              #:overrides overrides)))
+                              #:overrides overrides
+                              #:build-options build-options)))
     (let* ((instance (instance options))
            (want     (lambda (act?)
                        `(command ,command ,kinds ,name ,arguments ,act?)))

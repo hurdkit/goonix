@@ -148,11 +148,18 @@ the evaluator's questions; derivation file names and plain data come back.
 - Evaluations are cached under the lock in effect, the tree, the Guix, the
   system, the target, the options and what was asked. The derivations are
   kept by collector roots. A hit starts no evaluator.
+- What the evaluator builds or substitutes while it evaluates is built with
+  the build options of the command, as what the command builds itself:
+  `--substitute-urls`, `--no-substitutes`, `--cores`, `--max-jobs`,
+  `--fallback`, `--keep-failed`, `--keep-going`, `--rounds`,
+  `--max-silent-time`, `--timeout`, `--no-offload`. They change no
+  derivation and are not part of the key of the cache.
 
 ## Commands
 
 `guix flake lock`, `update [INPUT]...`, `metadata`, `show`, `check
-[--reproducible]`, `init`; `-C DIR` names the flake.
+[--reproducible]`, `init`; `-C DIR` names the flake. `show` and `check`
+take the build options of `guix build`.
 
 `guix build`, `guix shell`, `guix system`, `guix home`, `guix deploy` and
 `guix run` take `DIRECTORY#NAME` where they take a file or a package, and
