@@ -21,7 +21,7 @@ guix/scripts/environment.scm 4 0
 guix/scripts/home.scm 6 1
 guix/scripts/perform-download.scm 13 7
 guix/scripts/processes.scm 14 4
-guix/scripts/publish.scm 46 0
+guix/scripts/publish.scm 47 0
 guix/scripts/shell.scm 21 6
 guix/scripts/substitute.scm 29 7
 guix/scripts/system.scm 13 1

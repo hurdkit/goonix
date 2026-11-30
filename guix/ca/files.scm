@@ -23,6 +23,11 @@
   #:use-module ((guix store deduplication)
                 #:select (deduplicate nar-sha256))
   #:use-module ((guix build utils) #:select (mkdir-p delete-file-recursively))
+  #:use-module ((guix cache) #:select (file-expiration-time
+                                       maybe-remove-expired-cache-entries))
+  #:use-module ((guix workers) #:select (make-pool eventually))
+  #:autoload   (guix build syscalls) (fdatasync)
+  #:use-module ((ice-9 threads) #:select (make-mutex with-mutex))
   #:use-module ((web uri) #:select (uri-encode uri-decode string->uri
                                     encode-and-join-uri-path))
   #:use-module (web response)
@@ -41,6 +46,7 @@
             file-in-links?
             assemble-file-tree
             render-file-list
+            %file-list-cache
             render-file
             safe-item-file
             substitute-files
@@ -364,15 +370,161 @@ only when it is a regular file.  Nothing is written or chmodded outside ROOT."
                           (< da db))))))
   fetched)
 
-(define (render-file-list store request name)
+;;; Lists kept on disk.  A store item never changes, so its list is made once
+;;; and kept: under the publisher's --cache directory, or, without --cache,
+;;; under the directory named by GOONIX_FILE_LIST_CACHE (lists only; the
+;;; publisher still makes NARs on the fly).  A worker makes the list, never
+;;; the request: walking a large item in the request would hold the
+;;; publisher's one request thread, and every other answer with it.  Until the
+;;; list is there, the request gets a 404 marked X-Baking, and the client
+;;; falls back to the NAR.  A list is removed once its item has left the
+;;; store, TTL (%default-file-list-ttl without --ttl) after its last use: the
+;;; files of a list can only be served while the item is in the store.
+
+(define %file-list-cache
+  ;; The directory of lists of a publisher without --cache, or #f.
+  (make-parameter (getenv "GOONIX_FILE_LIST_CACHE")))
+
+(define %baking-file-list-ttl
+  ;; Seconds a client or relay may keep the 404 of a list not made yet.
+  60)
+
+(define %default-file-list-ttl
+  ;; Seconds after its last use that the list of a vanished item stays,
+  ;; without --ttl.
+  (* 24 3600))
+
+(define (file-list-directory cache)
+  "The directory of kept lists, given the publisher's CACHE directory (or #f),
+or #f when lists are made for each request."
+  (if cache
+      (string-append cache "/goonix-files")
+      (%file-list-cache)))
+
+(define (item-base-name? name)
+  "Whether NAME has the form of the base name of a store item, so that it names
+a file directly inside the directory of lists."
+  (and (> (string-length name) 33)
+       (char=? #\- (string-ref name 32))
+       (string-every %nix-base32-charset (string-take name 32))
+       (not (string-index name #\/))))
+
+(define (kept-file-lists directory)
+  "The files of DIRECTORY that hold lists (not the temporary ones)."
+  (map (lambda (name) (string-append directory "/" name))
+       (or (scandir directory item-base-name?) '())))
+
+(define (file-list-expiration ttl)
+  "Return the expiration time of a kept list, as maybe-remove-expired-cache-entries
+wants it: never while its item is in the store, else TTL after its last use."
+  (let ((expiration (file-expiration-time ttl)))
+    (lambda (file)
+      (if (file-exists? (string-append (%store-prefix) "/" (basename file)))
+          +inf.0
+          (expiration file)))))
+
+(define (write-file-list directory item)
+  "Write the list of ITEM to DIRECTORY: to a temporary file, renamed into
+place, so that a list is served whole or not at all."
+  (let* ((template (string-append directory "/.tmp-" (basename item) "-XXXXXX"))
+         (port (mkstemp! template)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (display (file-list->string (store-item-files item)) port)
+        (chmod port (logand #o644 (lognot (umask))))
+        (force-output port)
+        (fdatasync port))
+      (lambda ()
+        (close-port port)))
+    (rename-file template (string-append directory "/" (basename item)))))
+
+(define (bake-file-list directory item ttl)
+  "Make and keep the list of ITEM in DIRECTORY unless it is there, then remove
+the expired lists."
+  (let ((ttl (or ttl %default-file-list-ttl)))
+    (mkdir-p directory)
+    (unless (file-exists? (string-append directory "/" (basename item)))
+      (write-file-list directory item))
+    (maybe-remove-expired-cache-entries directory kept-file-lists
+                                        #:entry-expiration
+                                        (file-list-expiration ttl)
+                                        #:cleanup-period ttl)))
+
+(define %file-list-pool
+  ;; The worker of a publisher without --cache, which has no pool of its own.
+  (delay (make-pool 1 #:thread-name "publish file lists")))
+
+(define %baking-file-lists
+  ;; Items whose list a worker is making or is about to make.
+  (make-hash-table))
+
+(define %baking-file-lists-mutex
+  (make-mutex))
+
+(define (schedule-file-list pool directory item ttl)
+  "Have a worker of POOL make the list of ITEM, unless one is at it already."
+  (when (with-mutex %baking-file-lists-mutex
+          (and (not (hash-ref %baking-file-lists item))
+               (begin
+                 (hash-set! %baking-file-lists item #t)
+                 #t)))
+    (eventually pool
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (bake-file-list directory item ttl))
+        (lambda ()
+          (with-mutex %baking-file-lists-mutex
+            (hash-remove! %baking-file-lists item)))))))
+
+(define* (render-file-list store request name #:key cache pool ttl)
   "Render the file list of the store item named NAME (a base name) as a
 text/plain response, for file-level substitution.  Returns two values: the
-response headers and the body string.  A missing item gives a 404."
-  (let ((item (string-append (%store-prefix) "/" name)))
-    (if (valid-path? store item)
-        (values '((content-type . (text/plain (charset . "UTF-8"))))
-                (file-list->string (store-item-files item)))
-        (values (build-response #:code 404) "not found"))))
+response headers and the body (a string, or #f for a kept list, which the
+server sends from its file).  A missing item gives a 404.
+
+When lists are kept (CACHE, the publisher's --cache directory, or
+GOONIX_FILE_LIST_CACHE), a kept list is served from disk; otherwise a worker
+of POOL (of its own without --cache) makes it and the request gets a 404
+marked X-Baking.  TTL is the publisher's --ttl, for Cache-Control and expiry.
+Without kept lists, the list is made for each request."
+  (define item
+    (string-append (%store-prefix) "/" name))
+
+  (define (not-found)
+    (values (build-response #:code 404) "not found"))
+
+  (match (file-list-directory cache)
+    (#f
+     (if (valid-path? store item)
+         (values '((content-type . (text/plain (charset . "UTF-8"))))
+                 (file-list->string (store-item-files item)))
+         (not-found)))
+    (directory
+     (let ((file (string-append directory "/" name)))
+       (cond ((not (item-base-name? name))
+              (not-found))
+             ((stat file #f)
+              =>
+              (lambda (stat)
+                ;; Mark the use, as for a kept narinfo, for the expiry.
+                (utime file (current-time) (stat:mtime stat) 0 0)
+                (values `((content-type . (text/plain (charset . "UTF-8")))
+                          ,@(if ttl `((cache-control (max-age . ,ttl))) '())
+                          (x-raw-file . ,file))
+                        #f)))
+             ((valid-path? store item)
+              (schedule-file-list (or pool (force %file-list-pool))
+                                  directory item ttl)
+              (values (build-response
+                       #:code 404
+                       #:headers `((cache-control
+                                    (max-age . ,%baking-file-list-ttl))
+                                   (x-baking . "1")))
+                      "Making the file list.\n"))
+             (else
+              (not-found)))))))
 
 (define (safe-item-file item path)
   "Resolve PATH (relative, slash-separated) under the store item directory

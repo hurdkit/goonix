@@ -53,6 +53,7 @@ SCM_TESTS +=					\
   tests/ca-graft-identity.scm			\
   tests/ca-adopt.scm				\
   tests/ca-files.scm				\
+  tests/ca-files-cache.scm			\
   tests/ca-full.scm				\
   tests/ca-opaque.scm				\
   tests/ca-record-signature.scm			\

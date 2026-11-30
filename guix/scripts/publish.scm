@@ -797,10 +797,10 @@ has the given HASH of type ALGO."
                     "Invalid goonix build record.\n")))
         (not-found request))))
 
-(define (render-goonix-files store request name) ;goonix: file-level list
+(define (render-goonix-files store request name . options) ;goonix: file-level list
   "Render the file list of the store item named NAME for file-level substitution."
-  ((module-ref (resolve-module '(guix ca files)) 'render-file-list)
-   store request name))
+  (apply (module-ref (resolve-module '(guix ca files)) 'render-file-list)
+         store request name options))
 
 (define (render-goonix-file store request name path) ;goonix: file-level fetch
   "Render the raw bytes of one file (PATH, relative) of the store item NAME."
@@ -1171,7 +1171,8 @@ headers."
 
           ;; /goonix/files/STORE-ITEM — file-level substitution list
           (("goonix" "files" name)
-           (render-goonix-files store request name)) ;goonix: file-level list
+           (render-goonix-files store request name #:cache cache ;goonix: file-level list
+                                #:pool pool #:ttl narinfo-ttl))
 
           ;; /goonix/file/STORE-ITEM/RELATIVE-PATH — one file's bytes
           (("goonix" "file" name . path)
