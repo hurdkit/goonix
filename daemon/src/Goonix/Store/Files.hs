@@ -651,8 +651,6 @@ deleteTree path = do
           Dir.removeDirectory path
       | otherwise = do
           let directory = parent path
-          parentStatus <- Files.getSymbolicLinkStatus directory
-          Files.setFileMode directory 0o755
           -- Unlink needs write permission on the PARENT DIRECTORY, not on the
           -- file, so do NOT chmod the file itself (C++ _deletePathAt, util.cc,
           -- only makes directories writable to recurse, then unlinkat).  A store
@@ -662,9 +660,11 @@ deleteTree path = do
           -- exec of the same file (e.g. the bootstrap bash builder) fails EACCES
           -- while the GC deletes a different link to it.  Leave the file mode
           -- untouched; removing this directory entry never changes the inode.
-          -- (The GC-vs-build EACCES race, 00a5faa26db.)
-          Files.removeLink path
-            `finally` Files.setFileMode directory (Files.fileMode parentStatus)
+          -- (The GC-vs-build EACCES race, 00a5faa26db.)  The directory, the
+          -- store's for an item that is a file, is made writable in the
+          -- counted section that every writer of it shares: a mode of its
+          -- own, put back as found, raced with the other writers.
+          withWritableDirectory directory (Files.removeLink path)
 
 directoryEntries :: RawFilePath -> IO [RawFilePath]
 directoryEntries path = bracket (Dir.openDirStream path) Dir.closeDirStream $ \stream -> do

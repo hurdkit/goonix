@@ -22,7 +22,7 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try)
+import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, replicateM_, unless, when)
 import Data.Bits ((.|.))
@@ -1177,7 +1177,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             when exists $ do
               Files.setFileMode root 0o755
               deleteTree root
-          forM_ redirected $ \path -> deleteTree path
+          -- An output that the registration made valid stays, as in C++,
+          -- where registerOutputs puts each output in place before it
+          -- registers it and nothing deletes it afterwards.  This handler
+          -- also catches a cancelled request (an asynchronous exception),
+          -- which can arrive after an output's transaction.
+          uninterruptibleMask_ $ forM_ redirected $ \path -> do
+            registered <- isValidPath store path
+            unless registered (deleteTree path)
           let (message, status) = registrationFailure exception
           buildFailed work (Just (message, status))
         Right () -> pure ()

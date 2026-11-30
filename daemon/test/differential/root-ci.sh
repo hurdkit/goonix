@@ -71,7 +71,8 @@ dev_glcp=$(echo "$devinfo" | grep '^GLCP=' | sed 's/^GLCP=//')
 echo "payload_hash=$payload_hash git_hash=$git_hash gitrev=$gitrev"
 
 export PATH=/run/wrappers/bin:$PATH
-timeout 300 unshare --user \
+# The namespace part runs every root-ci part below; each has limits of its own.
+timeout "${ROOT_CI_NAMESPACE_TIMEOUT:-1200}" unshare --user \
   --map-users=0:"$uid":1 --map-users=1:100000:65536 \
   --map-groups=0:"$gid":1 --map-groups=1:100000:65536 \
   --mount -- bash -c '

@@ -12,7 +12,7 @@ module Goonix.Store.Writing
   , clearFailedPaths
   ) where
 
-import Control.Exception (finally, throwIO)
+import Control.Exception (throwIO)
 import Control.Monad (forM_, unless, when, foldM)
 import Data.Char (toUpper)
 import Data.ByteString (ByteString)
@@ -32,7 +32,6 @@ import Goonix.Store.Nar
 import Goonix.Store.Path
 import Goonix.Store.ReadOnly
 import Data.Time.Clock.POSIX (getPOSIXTime)
-import System.Posix.Files.ByteString (setFileMode, getSymbolicLinkStatus, fileMode)
 import System.Posix.Types (Fd)
 
 addNarToStore :: Fd -> Store -> ByteString -> Bool -> HashAlgorithm -> ByteString -> IO ByteString
@@ -90,16 +89,18 @@ addTextToStore rootFd store name contents references = do
       pure destination
 
 canonicaliseAndHash :: Store -> ByteString -> IO (Hash, Word64)
-canonicaliseAndHash store path = do
-  let root = storeDirectory store
-  status <- getSymbolicLinkStatus root
-  let mode = fileMode status
-  setFileMode root 0o755
+canonicaliseAndHash _store path = do
+  -- As C++ canonicalisePathMetaData: change the item and leave the store
+  -- directory alone, since the item's mode, owner and times need no write
+  -- permission on it.  Giving the directory a mode of its own here and then
+  -- putting back the mode found raced with other builds doing the same, and
+  -- shut out builders that write to the store as build users meanwhile.
+  --
   -- One streaming pass computes the hash and the NAR length together (C++
   -- hashPath = HashSink over dumpPath).  Never dumpNar the whole tree just to
   -- learn its length: that pins two copies of the output in the heap.
-  (hash, size) <- (canonicaliseTree path >> hashNarSize path) `finally` setFileMode root mode
-  pure (hash, size)
+  canonicaliseTree path
+  hashNarSize path
 
 registerPath :: Store -> ByteString -> Hash -> Word64 -> [ByteString] -> ByteString -> IO ()
 registerPath store path (Hash algorithm digest) size references deriver = do
