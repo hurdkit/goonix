@@ -73,6 +73,38 @@ for a flake that was not taken from a directory."
 names it comes from a repository")
                  path)))))
 
+(define (file-name-components name)
+  (string-tokenize name (char-set-complement (char-set #\/))))
+
+(define (directory-name name)
+  "Return the directory that NAME, an absolute file name, denotes: its
+canonical name if it exists, else NAME without '.' and '..' components."
+  (if (file-exists? name)
+      (canonicalize-path name)
+      (string-append
+       "/"
+       (string-join
+        (reverse (fold (lambda (component result)
+                         (match component
+                           ("." result)
+                           (".." (if (null? result) result (cdr result)))
+                           (_ (cons component result))))
+                       '()
+                       (file-name-components name)))
+        "/"))))
+
+(define (relative-file-name name directory)
+  "Return NAME relative to DIRECTORY; both are absolute and have no '.' or
+'..' components."
+  (let loop ((name (file-name-components name))
+             (directory (file-name-components directory)))
+    (if (and (pair? name) (pair? directory)
+             (string=? (car name) (car directory)))
+        (loop (cdr name) (cdr directory))
+        (match (append (map (const "..") directory) name)
+          (() ".")
+          (components (string-join components "/"))))))
+
 (define (input-origin input base)
   "Return the identity of the repository of INPUT, declared by a flake in
 BASE, or #f if it cannot be told."
@@ -194,26 +226,42 @@ them.  OVERRIDES is an alist of names of inputs of the flake and the
     (hash-set! nodes id
                (lock-node (inherit (hash-ref nodes id)) (inputs edges))))
 
-  (define (recorded-path absolute)
-    ;; A path inside the flake's directory is recorded relative to it, so
-    ;; that the lock does not name where this checkout happens to be.
+  ;; The directories of local nodes recorded by their absolute names: what
+  ;; their flakes name by relative paths is recorded by absolute name too.
+  (define anchored (make-hash-table))
+
+  (define* (recorded-path absolute #:optional relative?)
+    ;; ABSOLUTE is recorded relative to the flake when it lies inside it, or
+    ;; when RELATIVE? says that the flakes on the way name it relative to
+    ;; themselves: the lock does not name where this checkout happens to
+    ;; be, and works in another checkout with the same layout.
     (cond ((string=? absolute root) ".")
           ((string-prefix? (string-append root "/") absolute)
            (string-drop absolute (+ 1 (string-length root))))
+          (relative? (relative-file-name absolute root))
           (else absolute)))
+
+  (define (relative-declaration? path base)
+    ;; Whether PATH, which the flake in BASE names, is relative all the way
+    ;; from the flake that owns the lock.
+    (and (not (string-prefix? "/" path))
+         base
+         (not (hash-ref anchored base))))
 
   (define (local-directory input base)
     (canonicalize-path (absolute-path (flake-input-path input) base)))
 
   (define (same-declaration? input base old)
     ;; Whether OLD, a node of the previous lock, was made from what INPUT
-    ;; still says.
+    ;; still says.  A local input is the same directory, however the lock
+    ;; spells it.
     (and (eq? (flake-input-type input) (lock-node-type old))
          (case (flake-input-type input)
            ((git) (equal? (git-origin (flake-input-url input))
                           (git-origin (lock-node-url old))))
-           ((local) (equal? (recorded-path (local-directory input base))
-                            (lock-node-path old))))
+           ((local) (equal? (local-directory input base)
+                            (directory-name
+                             (absolute-path (lock-node-path old) root)))))
          (equal? (flake-input-branch input) (lock-node-branch old))
          (equal? (flake-input-tag input) (lock-node-tag old))
          (eq? (flake-input-worktree? input) (lock-node-worktree? old))
@@ -250,8 +298,17 @@ them.  OVERRIDES is an alist of names of inputs of the flake and the
           (inherit input)
           (type (lock-node-type node))
           (url (lock-node-url node))
-          (path (and (lock-node-path node)
-                     (absolute-path (lock-node-path node) other-base)))
+          (path (match (lock-node-path node)
+                  (#f #f)
+                  (path
+                   (let ((absolute (absolute-path path other-base)))
+                     ;; Relative to the flake in BASE when both locks
+                     ;; name it relative to themselves.
+                     (if (and other-base
+                              (relative-declaration? source base)
+                              (not (string-prefix? "/" path)))
+                         (relative-file-name (directory-name absolute) base)
+                         absolute)))))
           (branch (lock-node-branch node)) (tag (lock-node-tag node))
           (commit (lock-node-commit node))
           (worktree? (lock-node-worktree? node))
@@ -315,10 +372,13 @@ hash that the lock records")
             (add-node! (lock-node
                         (inherit node)
                         (id new)
-                        (path (and (lock-node-path node)
-                                   (recorded-path
-                                    (absolute-path (lock-node-path node)
-                                                   other-base))))
+                        (path (match (lock-node-path node)
+                                (#f #f)
+                                (path
+                                 (recorded-path
+                                  (directory-name
+                                   (absolute-path path other-base))
+                                  (relative-declaration? path other-base)))))
                         (inputs '()))
                        #f)
             (set-inputs! new (map copy-edge (lock-node-inputs node)))
@@ -358,20 +418,27 @@ hash that the lock records")
             (entry (declared declared) (node id) (kind kind) (target target)
                    (as (or (flake-input-as input) (hash-ref trees id)))))
            (#f
-            (let ((as (or (flake-input-as input)
-                          (if (eq? what 'source)
-                              (raise (formatted-message
-                                      (G_ "input '~a' has neither a \
+            (let* ((as (or (flake-input-as input)
+                           (if (eq? what 'source)
+                               (raise (formatted-message
+                                       (G_ "input '~a' has neither a \
 flake.scm nor a .guix-channel; say (as source) or (as library)")
-                                      (flake-input-name declared)))
-                              what)))
-                  (directory (and (eq? 'local (flake-input-type input))
-                                  (local-directory input base))))
+                                       (flake-input-name declared)))
+                               what)))
+                   (directory (and (eq? 'local (flake-input-type input))
+                                   (local-directory input base)))
+                   (path (and directory
+                              (recorded-path directory
+                                             (relative-declaration?
+                                              (flake-input-path input)
+                                              base)))))
               (when (and (eq? as 'flake) (not (eq? what 'flake)))
                 (raise (formatted-message
                         (G_ "input '~a' is used as a flake but has no \
 flake.scm")
                         (flake-input-name declared))))
+              (when (and path (string-prefix? "/" path))
+                (hash-set! anchored directory #t))
               (entry
                (declared declared) (input input) (base base)
                (node (add-node!
@@ -379,7 +446,7 @@ flake.scm")
                        (id (fresh-id (flake-input-name declared)))
                        (type (flake-input-type input))
                        (url (flake-input-url input))
-                       (path (and directory (recorded-path directory)))
+                       (path path)
                        (branch (flake-input-branch input))
                        (tag (flake-input-tag input))
                        (commit (tree-commit tree))
@@ -700,6 +767,21 @@ UPDATE?, resolve the redirected inputs again."
                                       ((name . _) (assq name overrides)))
                                     (read-local-overrides directory)))))
     (cond ((pair? overrides)
+           ;; An override stands for its input.  An input that has neither
+           ;; an override nor a place in guix.lock would be resolved anew
+           ;; here, which a command does not do.
+           (for-each (lambda (input)
+                       (let ((name (flake-input-name input)))
+                         (unless (or (assq name overrides)
+                                     (and committed
+                                          (flake-lock-root-edge committed
+                                                                name)))
+                           (raise (formatted-message
+                                   (G_ "input '~a' is neither in guix.lock \
+nor overridden; run 'guix flake lock'")
+                                   name)))))
+                     (flake-inputs
+                      (read-flake (string-append directory "/flake.scm"))))
            (let ((cached (string-append (cache-directory #:ensure? #f)
                                         "/flake-locks/"
                                         (overrides-key directory
@@ -728,12 +810,17 @@ lock'")
 ;;; Using a lock.
 ;;;
 
+(define (node-directory node directory)
+  "Return the directory of NODE, a local node of the lock of the flake in
+DIRECTORY."
+  (directory-name (absolute-path (lock-node-path node) directory)))
+
 (define (lock-node-location node directory)
   "Return where the repository of NODE is, for the lock of the flake in
 DIRECTORY: its URL, or the absolute name of its directory."
   (case (lock-node-type node)
     ((git) (lock-node-url node))
-    ((local) (absolute-path (lock-node-path node) directory))))
+    ((local) (node-directory node directory))))
 
 (define (lock-node-tree node directory)
   "Return the tree of NODE, a node of the lock of the flake in DIRECTORY, at
@@ -745,7 +832,7 @@ that commit.  Raise an error if the files do not have the recorded hash."
                                  #:commit (lock-node-commit node)))
                 ((local)
                  (fetch-local-tree
-                  (absolute-path (lock-node-path node) directory)
+                  (node-directory node directory)
                   #:commit (lock-node-commit node)
                   #:worktree? (lock-node-worktree? node))))))
     (unless (or (lock-node-worktree? node)
@@ -762,7 +849,7 @@ flake in DIRECTORY, whose checkout is not what the lock uses."
   (filter-map
    (lambda (node)
      (and (eq? 'local (lock-node-type node))
-          (let ((path (absolute-path (lock-node-path node) directory)))
+          (let ((path (node-directory node directory)))
             (and (file-exists? path)
                  (let-values (((head changes?) (local-checkout-state path)))
                    (cond ((lock-node-worktree? node)

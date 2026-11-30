@@ -645,6 +645,60 @@ which is made if need be; commit, and return the commit."
            (with-directory-excursion "/"
              (tree-file (lock-node-tree node project) "flake.scm"))))))
 
+(test-assert "a local input outside the flake is recorded as the flake names it"
+  ;; 'project' and 'pinning' name '../dep', whose own lock names '../lib'.
+  (with-workspace directory
+    (let* ((top     (string-append directory "/top"))
+           (lib     (string-append top "/lib"))
+           (dep     (string-append top "/dep"))
+           (project (string-append top "/project"))
+           (pinning (string-append top "/pinning"))
+           (moved   (string-append directory "/moved"))
+           (file    (lambda (directory)
+                      (string-append directory "/guix.lock"))))
+      (commit! lib `("flake.scm" . ,(flake)))
+      (commit! dep `("flake.scm" . ,(flake '(lib (local "../lib")))))
+      (lock-flake dep)
+      (commit! dep `("guix.lock" . ,(contents (file dep))))
+      (let ((lock   (lock-flake (project! project '(dep (local "../dep")))))
+            (pinned (lock-flake (project! pinning
+                                          '(dep (local "../dep") (pinned))))))
+        (and (equal? '("../dep" "../lib" "../dep" "../lib")
+                     (list (lock-node-path (node-of lock 'dep))
+                           (lock-node-path (node-of lock 'dep 'lib))
+                           (lock-node-path (node-of pinned 'dep))
+                           (lock-node-path (node-of pinned 'dep 'lib))))
+             (eq? 'pinned (lock-edge-kind (edge-of pinned 'dep 'lib)))
+             (not (string-contains (contents (file project)) directory))
+             (not (string-contains (contents (file pinning)) directory))
+             ;; Moved together, the checkouts are still what the lock
+             ;; names, and locking again there changes nothing.
+             (let ((text (contents (file project))))
+               (rename-file top moved)
+               (let ((project (string-append moved "/project")))
+                 (lock-node-tree (node-of lock 'dep 'lib) project)
+                 (lock-flake project)
+                 (string=? text (contents (file project))))))))))
+
+(test-assert "a lock that names a local input by absolute path keeps its commit"
+  ;; A lock written before relative paths names '../dep' by absolute path.
+  (with-workspace directory
+    (let* ((dep     (string-append directory "/dep"))
+           (project (string-append directory "/project"))
+           (file    (string-append project "/guix.lock"))
+           (first   (commit! dep `("flake.scm" . ,(flake)))))
+      (lock-flake (project! project '(dep (local "../dep"))))
+      (let* ((text (contents file))
+             (at   (string-contains text "\"../dep\"")))
+        (write-file file
+                    (string-append (string-take text at)
+                                   (object->string (canonicalize-path dep))
+                                   (string-drop text (+ at 8))))
+        (commit! dep '("new" . "file"))
+        (let ((lock (lock-flake project)))
+          (and (string=? first (lock-node-commit (node-of lock 'dep)))
+               (string=? "../dep" (lock-node-path (node-of lock 'dep)))))))))
+
 (test-equal "the state of a local checkout is told in one line each"
   '(0 1 1 1)
   (with-workspace directory
@@ -705,6 +759,27 @@ which is made if need be; commit, and return the commit."
                      project
                      #:overrides
                      `((absent . ,(parse-input-override 'absent local)))))))))
+
+(test-assert "an override stands for its input's place in guix.lock, and no other"
+  (with-workspace directory
+    (let* ((one      (string-append directory "/one"))
+           (two      (string-append directory "/two"))
+           (_        (commit! one `("flake.scm" . ,(flake))))
+           (_        (commit! two `("flake.scm" . ,(flake))))
+           (project  (project! (string-append directory "/project")
+                               `(one (git ,one)) `(two (git ,two))))
+           (override (lambda (name path)
+                       (cons name (parse-input-override name path)))))
+      (and (not (file-exists? (string-append project "/guix.lock")))
+           ;; Without guix.lock, an override for each input gives a lock.
+           (effective-flake-lock project
+                                 #:overrides (list (override 'one one)
+                                                   (override 'two two)))
+           ;; An input without one is not resolved behind the user's back.
+           (raises? (effective-flake-lock project
+                                          #:overrides
+                                          (list (override 'one one))))
+           (not (file-exists? (string-append project "/guix.lock")))))))
 
 (test-assert "flake.local.scm redirects inputs, relative to the flake"
   (with-workspace directory
