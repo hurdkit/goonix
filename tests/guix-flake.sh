@@ -221,7 +221,15 @@ cat > "$root/cores/flake.scm" <<END
       (checks (checked . ,(cores "checked")))))))
 END
 commit "$root/cores"
-test "`head -1 "\`guix build "$root/cores#built" --cores=7\`"`" = 7
+
+# Only the derivation with grafts is asked for: that makes the evaluator
+# build the package without grafts.  Running the graft would take the
+# distribution's Guile, which a store without it would have to build
+# together with everything below it.  The derivation without grafts is an
+# input of the one with grafts, under the same name.
+grafted=`guix build -d "$root/cores#built" --cores=7`
+plain=`grep -o "$NIX_STORE_DIR/[a-z0-9]*-built-[0-9-]*\.drv" "$grafted"`
+test "`head -1 "\`guix build "$plain"\`"`" = 7
 
 # 'guix flake check' takes them too, for the checks it builds.
 guix flake check -C "$root/cores" --cores=5
