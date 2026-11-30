@@ -72,7 +72,12 @@ sed -e "s|@MARKER@|$marker|" > "$project/flake.scm" <<'EOF2'
             (other . ,(shell (packages (list (tool "flake-shell-other")))
                              (environment
                               '(("FLAKE_SHELL" . "other")
-                                ("FLAKE_QUOTED" . "a \"b\" $c `d` \\e"))))))))))
+                                ("FLAKE_QUOTED" . "a \"b\" $c `d` \\e")))))
+            (own . ,(shell (packages (list (tool "flake-shell-own")))
+                           (environment
+                            '(("LD_LIBRARY_PATH" . "/from/the/flake")
+                              ("PYTHONPATH" . #t)
+                              ("FLAKE_DROPPED" . #f))))))))))
 EOF2
 git -C "$project" init -q
 git -C "$project" add flake.scm
@@ -97,6 +102,47 @@ test "$(. "$project/paths"; eval "$variables")" \
 (cd "$project"; guix shell --bootstrap . --search-paths) > "$project/paths"
 grep '^export FLAKE_SHELL="default"$' "$project/paths"
 test ! -e "$marker"
+
+# A flake shell keeps the caller's session, but not what chooses the code
+# that runs: it does not pass on LD_LIBRARY_PATH and PYTHONPATH, and
+# NIX_STORE names this store.  The shell's environment sets one, keeps the
+# caller's (#t) or unsets another (#f); '-E' keeps the caller's.
+variables='printf "%s|%s|%s|%s" "${LD_LIBRARY_PATH-unset}" \
+  "${PYTHONPATH-unset}" "${NIX_STORE-unset}" "${FLAKE_DROPPED-unset}"'
+store="$(guile -c '(use-modules (guix store)) (display (%store-prefix))')"
+shell="$(command -v "$SHELL")"
+callers ()
+{
+    env LD_LIBRARY_PATH=/caller/lib PYTHONPATH=/caller/python \
+	NIX_STORE=/caller/store FLAKE_DROPPED=caller "$@"
+}
+test "$(callers guix shell --bootstrap "$project" -- "$shell" -c "$variables")" \
+     = "unset|unset|$store|caller"
+test "$(callers guix shell --bootstrap "$project#own" -- \
+                "$shell" -c "$variables")" \
+     = "/from/the/flake|/caller/python|$store|unset"
+test "$(callers guix shell --bootstrap -E '^LD_LIBRARY_PATH$' "$project" -- \
+                "$shell" -c "$variables")" \
+     = "/caller/lib|unset|$store|caller"
+
+# '--search-paths' says the same: sourced where only the caller's variables
+# are, it gives what the shell has.
+for name in own default
+do
+    callers guix shell --bootstrap "$project#$name" --search-paths \
+	    > "$project/paths"
+    test "$(env -i LD_LIBRARY_PATH=/caller/lib PYTHONPATH=/caller/python \
+		NIX_STORE=/caller/store FLAKE_DROPPED=caller \
+		"$shell" -c ". '$project/paths'; $variables")" \
+	 = "$(callers guix shell --bootstrap "$project#$name" -- \
+		      "$shell" -c "$variables")"
+done
+grep '^unset PYTHONPATH$' "$project/paths"
+
+# A shell of packages, not of a flake, passes all of them on, as upstream.
+test "$(callers guix shell --bootstrap guile-bootstrap -- \
+		"$shell" -c "$variables")" \
+     = "/caller/lib|/caller/python|/caller/store|caller"
 
 # A directory alone names its default shell.
 test "$(guix shell --bootstrap "$project" -- "$SHELL" -c "$show")" \

@@ -317,11 +317,54 @@ unprivileged user namespaces~%")))
                (when dry-run?
                  (exit 0))
                (cons (cons 'profile (derivation->output-path drv))
-                     (map (match-lambda
+                     (map (lambda (variable)
+                            (cons 'environment-variables variable))
+                          (flake-shell-variables environment opts)))))))))
+
+(define %code-variables
+  ;; What a flake shell does not take from the caller, with the value it
+  ;; gives instead (#f: none).  It keeps the caller's session, but not what
+  ;; chooses the code that runs: an inherited LD_LIBRARY_PATH comes before
+  ;; every RUNPATH, a PYTHONPATH before every module of the profile, and
+  ;; NIX_STORE tells the tools of Guix, such as the linker wrapper, where the
+  ;; store is.
+  (list (cons "LD_LIBRARY_PATH" (const #f))
+        (cons "PYTHONPATH" (const #f))
+        (cons "NIX_STORE" %store-prefix)))
+
+(define (flake-shell-variables environment opts)
+  "Return the variables that the flake shell whose 'environment' field is
+ENVIRONMENT sets, for the options OPTS of 'guix shell': pairs of a name and
+a value, #f for a variable it unsets, in the order the shell applies them.
+First those of %code-variables, unless the shell is pure or a container, or
+ENVIRONMENT names the variable, or a '--preserve' regexp matches its name;
+then ENVIRONMENT, where a string sets the variable, #f unsets it and #t keeps
+what the caller has."
+  (define preserved
+    (filter-map (match-lambda
+                  (('inherit-regexp . regexp) regexp)
+                  (_ #f))
+                opts))
+
+  (for-each (match-lambda
+              (((? string?) . (or (? string?) #f #t)) #t)
+              (entry
+               (leave (G_ "~s: a shell's environment holds pairs of a name \
+and a string, #f to unset it, or #t to keep it~%")
+                      entry)))
+            environment)
+  (append (if (or (assoc-ref opts 'pure) (assoc-ref opts 'container?))
+              '()
+              (filter-map (match-lambda
                             ((variable . value)
-                             (cons 'environment-variables
-                                   (cons variable value))))
-                          environment))))))))
+                             (and (not (assoc variable environment))
+                                  (not (any (cut regexp-exec <> variable)
+                                            preserved))
+                                  (cons variable (value)))))
+                          %code-variables))
+          (remove (match-lambda
+                    ((_ . value) (eq? value #t)))
+                  environment)))
 
 (define (resolve-flake-shell-reference opts)
   "If the packages named in OPTS, the options of 'guix shell', include a
@@ -365,9 +408,9 @@ without arguments enters."
 (define (show-environment-variables variables)
   "Display, for '--search-paths', the definitions of VARIABLES in Bash
 syntax: pairs of names and values that the shell sets, a flake shell's own
-and those of '--preserve=NAME=VALUE'.  The shell sets them before it adds
-the search paths, so they come first, and each value is quoted to be taken
-as it is."
+and those of '--preserve=NAME=VALUE'; a value of #f unsets the variable.
+The shell sets them before it adds the search paths, so they come first, in
+the same order, and each value is quoted to be taken as it is."
   (define (quoted value)
     (string-concatenate
      (map (lambda (char)
@@ -377,6 +420,8 @@ as it is."
           (string->list value))))
 
   (for-each (match-lambda
+              ((name . #f)
+               (format #t "unset ~a~%" name))
               ((name . value)
                (format #t "export ~a=\"~a\"~%" name (quoted value))))
             variables))
