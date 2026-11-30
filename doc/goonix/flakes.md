@@ -162,7 +162,9 @@ the evaluator's questions; derivation file names and plain data come back.
 take the build options of `guix build`.
 
 `show` lists the derivations without grafts and builds nothing: grafting a
-package first builds it without grafts, to learn what it refers to.
+package first builds it without grafts, to learn what it refers to. What is
+in `shells` is listed as the profile that `guix shell` makes of it, with
+collisions allowed and the profile hooks.
 `check` evaluates the same way and builds the checks as listed, as a build
 farm builds them. The commands that use an output (`guix build`, `guix
 shell`, ...) graft, unless given `--no-grafts`.

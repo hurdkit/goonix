@@ -406,6 +406,20 @@ body, after the definitions the tests share."
   (templates (basic . \"templates/basic\"))
   (surprises (thing . 42)))")))))
 
+(test-assert "a shell is listed as the profile 'guix shell' makes of it"
+  ;; Its two packages collide, which 'guix shell' allows.
+  (with-workspace directory
+    (flake! directory '()
+            "(define both
+  (shell (packages (list (tool \"same\" \"one\") (tool \"same\" \"two\")))))"
+            "`((shells (default . ,both)))")
+    (match (evaluate-flake-outputs %store directory)
+      ((('shells 'default listed))
+       (string=? listed
+                 (derivation-file-name
+                  (evaluate-flake-shell %store directory 'default
+                                        #:graft? #f)))))))
+
 (test-equal "the commit of the tree is known when it has no changes"
   '(#t #f)
   (with-workspace directory

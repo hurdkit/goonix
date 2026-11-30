@@ -118,7 +118,8 @@ Resolve the predicate in its own module, where its macro expands to a procedure.
               (lambda (procedure) (procedure object)))))
 
 (define (lower store object name system target)
-  "Return the derivation of OBJECT, the output NAME of a flake."
+  "Return the derivation of OBJECT, the output NAME of a flake.  A shell is
+the profile that 'guix shell' makes of it."
   (define (is? module predicate)
     (record-object? object module predicate))
 
@@ -126,8 +127,8 @@ Resolve the predicate in its own module, where its macro expands to a procedure.
     (cond ((derivation? object)
            (with-monad %store-monad (return object)))
           ((shell? object)
-           (profile-derivation (shell->manifest object system)
-                               #:system system))
+           (with-monad %store-monad
+             (return (shell-profile store object system #f))))
           ((is? '(gnu system) 'operating-system?)
            ((module-ref (resolve-module '(gnu system))
                         'operating-system-derivation)
@@ -360,10 +361,15 @@ host says next."
         (call-with-overrides overrides
           (lambda ()
             (define (send-output kind name object)
+              ;; What is in 'shells' is what 'guix shell' enters: a shell,
+              ;; a manifest or a package stands for its profile, made as
+              ;; 'guix shell' makes it, with collisions allowed.
               (send `(output ,kind ,name
                              ,(derivation-file-name
-                               (lower store object (symbol->string name)
-                                      system target))
+                               (if (eq? kind 'shells)
+                                   (shell-profile store object system #f)
+                                   (lower store object (symbol->string name)
+                                          system target)))
                              ,(metadata store object system target))))
 
             (define (kind-of kinds name)
