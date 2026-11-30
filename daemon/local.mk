@@ -192,6 +192,10 @@ EXTRA_DIST += \
   daemon/test/differential/output-permissions.scm \
   daemon/test/differential/check-siblings.sh \
   daemon/test/differential/check-siblings.scm \
+  daemon/test/differential/daemon-options.cases \
+  daemon/test/differential/daemon-options.hs \
+  daemon/test/differential/daemon-options-parse.sh \
+  daemon/test/differential/daemon-options.sh \
   daemon/test/differential/wait-stack.sh daemon/test/differential/wait-stack.hs \
   daemon/test/differential/offload-idle.sh daemon/test/differential/offload-idle.hs \
   daemon/test/differential/offload-eof.sh daemon/test/differential/offload-eof.hs \
@@ -229,6 +233,8 @@ EXTRA_DIST += \
   daemon/test/differential/root-ci-verify-repair-lock.sh \
   daemon/test/differential/root-ci-output-permissions.sh \
   daemon/test/differential/root-ci-check-siblings.sh \
+  daemon/test/differential/root-ci-daemon-options.sh \
+  daemon/test/differential/root-ci-daemon-options.scm \
   daemon/test/differential/ca-counted-gate.sh \
   daemon/test/differential/ca-counted-gate-part.sh \
   daemon/test/differential/ca-deep-scan-installed.sh \

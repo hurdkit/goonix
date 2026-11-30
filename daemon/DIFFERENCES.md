@@ -325,3 +325,29 @@ mount in `/proc/self/mountinfo` (the fourth field), the path of the
 directory on the host, which it cannot reach.
 `daemon/test/differential/sandbox-environment.sh` compares what a builder
 sees under both daemons and leaves that field out.
+
+## The command line
+
+The daemon takes its command line as the C++ daemon's argp does (GNU
+getopt_long; inventory 2.1): the options of the C++ table with the same
+arguments, `--NAME=VALUE` or `--NAME VALUE` for a required argument, only
+`--NAME=VALUE` for an optional one, `-c`, `-M`, `-?` and `-V` with their
+values attached or separate, unambiguous abbreviations of the long names,
+and `--` before arguments that are not options, which it refuses as C++
+does.  What argp refuses ends it with status 64, a refused value with 1.
+`daemon/test/differential/daemon-options.cases` lists the lines that both
+daemons are checked with.  Not taken: argp's hidden debugging options
+`--program-name` and `--HANG`.  The messages are worded differently.
+`--rounds=0` and a negative count are taken as by C++, which then fails
+every build that reads the repeat count it stored (the count less one,
+wrapped around); this daemon builds once.
+
+Several `--chroot-directory` options add up, as the C++ code means them to.
+The C++ daemon refuses a second one: since its C++20 port (3af52f845fe),
+`parse_opt` reads `build-extra-chroot-dirs` with
+`settings.get("build-extra-chroot-dirs", "")`, which picks the Boolean
+overload of `Settings::get` (a string literal converts to `bool` first).
+The first option stores a byte 1, a space and the directory, and the second
+finds that this is not a Boolean ("configuration option
+`build-extra-chroot-dirs' should be either `true' or `false'").  A defect
+of the C++ daemon, not followed here; daemon-options.cases marks those lines.

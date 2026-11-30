@@ -12,11 +12,14 @@ module Goonix.Store.Settings
   , applySetOptions
   , substituteURLs
   , parseDaemonOptions
+  , DaemonAction (..)
+  , OptionError (..)
   , DaemonOptions (..)
   , defaultDaemonOptions
   ) where
 
 import Data.Bits ((.&.))
+import Data.Char (isDigit, isSpace, toLower)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -148,60 +151,220 @@ defaultDaemonOptions = DaemonOptions []
   (setSetting "substitute-urls" (C.pack Config.defaultSubstituteUrls)
     (setSetting "build-use-substitutes" "true" (defaultSettings True False))) False
 
-parseDaemonOptions :: [ByteString] -> Either String DaemonOptions
-parseDaemonOptions = go defaultDaemonOptions
+-- | What the command line asks the daemon to do.
+data DaemonAction
+  = RunDaemon DaemonOptions
+  | ShowHelp
+  | ShowUsage
+  | ShowVersion
+  deriving (Eq, Show)
+
+-- | A refused command line.  C++ guix-daemon parses its command line with
+-- argp: what argp refuses (an unknown or ambiguous option, a missing or
+-- unexpected argument, a non-option argument) ends it with status 64
+-- (EX_USAGE); a value that parse_opt or the settings refuse ends it with
+-- status 1.
+data OptionError
+  = UsageError String
+  | ValueError String
+  deriving (Eq, Show)
+
+data Argument = NoArgument | RequiredArgument | OptionalArgument
+  deriving (Eq, Show)
+
+-- | An option of the C++ table (nix/nix-daemon/guix-daemon.cc, `options'),
+-- hidden and alias entries included, or one that argp adds (--help, --usage,
+-- --version).  Entries with one key are one option, as argp gives the
+-- aliases one key.
+data OptionSpec = OptionSpec
+  { optionName :: !ByteString
+  , optionKey :: !ByteString
+  , optionArgument :: !Argument
+  }
+
+optionTable :: [OptionSpec]
+optionTable =
+  [ OptionSpec "system" "system" RequiredArgument
+  , OptionSpec "cores" "cores" RequiredArgument
+  , OptionSpec "max-jobs" "max-jobs" RequiredArgument
+  , OptionSpec "timeout" "timeout" RequiredArgument
+  , OptionSpec "max-silent-time" "max-silent-time" RequiredArgument
+  , OptionSpec "disable-chroot" "disable-chroot" NoArgument
+  , OptionSpec "chroot-directory" "chroot-directory" RequiredArgument
+  , OptionSpec "build-users-group" "build-users-group" RequiredArgument
+  , OptionSpec "no-substitutes" "no-substitutes" NoArgument
+  , OptionSpec "substitute-urls" "substitute-urls" RequiredArgument
+  , OptionSpec "no-offload" "no-offload" NoArgument
+  , OptionSpec "no-build-hook" "no-offload" NoArgument
+  , OptionSpec "cache-failures" "cache-failures" NoArgument
+  , OptionSpec "rounds" "rounds" RequiredArgument
+  , OptionSpec "lose-logs" "lose-logs" NoArgument
+  , OptionSpec "disable-log-compression" "disable-log-compression" NoArgument
+  , OptionSpec "log-compression" "log-compression" RequiredArgument
+  , OptionSpec "discover" "discover" OptionalArgument
+  , OptionSpec "disable-deduplication" "disable-deduplication" NoArgument
+  , OptionSpec "disable-store-optimization" "disable-deduplication" NoArgument
+  , OptionSpec "impersonate-linux-2.6" "impersonate-linux-2.6" NoArgument
+  , OptionSpec "gc-keep-outputs" "gc-keep-outputs" OptionalArgument
+  , OptionSpec "gc-keep-derivations" "gc-keep-derivations" OptionalArgument
+  , OptionSpec "listen" "listen" RequiredArgument
+  , OptionSpec "debug" "debug" NoArgument
+  , OptionSpec "isolate-host-loopback" "isolate-host-loopback" NoArgument
+  , OptionSpec "allow-aslr" "allow-aslr" NoArgument
+  , OptionSpec "help" "help" NoArgument
+  , OptionSpec "usage" "usage" NoArgument
+  , OptionSpec "version" "version" NoArgument
+  ]
+
+-- | The short options of the table and of argp: -c, -M, -? and -V.
+shortOptions :: [(Char, ByteString)]
+shortOptions = [('c', "cores"), ('M', "max-jobs"), ('?', "help"), ('V', "version")]
+
+specOf :: ByteString -> OptionSpec
+specOf key = case [spec | spec <- optionTable, optionKey spec == key] of
+  spec:_ -> spec
+  [] -> OptionSpec key key NoArgument
+
+-- | The command line, as argp parses it with GNU getopt_long: a long option
+-- with a required argument takes it as --NAME=VALUE or as the next argument,
+-- one with an optional argument only as --NAME=VALUE, and one without an
+-- argument refuses --NAME=VALUE; an unambiguous abbreviation of a long
+-- option names it; a short option takes its argument attached or as the
+-- next argument, and flags may be grouped.  Options are applied in order,
+-- so --help, --usage and --version act when they are reached; non-option
+-- arguments, which C++ does not take, are refused after the options, and
+-- "--" ends the options.
+parseDaemonOptions :: [ByteString] -> Either OptionError DaemonAction
+parseDaemonOptions = go defaultDaemonOptions []
   where
-    go options [] = Right options
-    go options ("--debug":rest) = go options { debug = True } rest
-    go options ("--listen":socket:rest) = go options { listenOptions = listenOptions options ++ [socket] } rest
-    go options (arg:rest)
-      | Just socket <- stripPrefix "--listen=" arg = go options { listenOptions = listenOptions options ++ [socket] } rest
-      | Just _ <- stripPrefix "--store=" arg = go options rest
-      | Just value <- stripPrefix "--substitute-urls=" arg = go (put "substitute-urls" value options) rest
-      | arg == "--substitute-urls" = withValue arg rest $ \value more -> go (put "substitute-urls" value options) more
-      | Just value <- stripPrefix "--max-jobs=" arg = go (put "build-max-jobs" value options) rest
-      | Just value <- stripPrefix "--cores=" arg = go (put "build-cores" value options) rest
-      | Just value <- stripPrefix "--timeout=" arg = go (put "build-timeout" value options) rest
-      | Just value <- stripPrefix "--max-silent-time=" arg = go (put "build-max-silent-time" value options) rest
-      | Just value <- stripPrefix "--rounds=" arg = go (put "build-repeat" value options) rest
-      | Just value <- stripPrefix "--build-users-group=" arg = go (put "build-users-group" value options) rest
-      | arg == "--no-substitutes" = go (put "build-use-substitutes" "false" options) rest
-      | arg == "--cache-failures" = go (put "build-cache-failures" "true" options) rest
-      | arg == "--no-offload" || arg == "--no-build-hook" = go (put "build-use-build-hook" "false" options) rest
-      | arg == "--disable-chroot" = go (put "build-use-sandbox" "false" options) rest
-      | arg == "--disable-deduplication" || arg == "--disable-store-optimization" = go (put "build-deduplicate" "false" options) rest
-      | arg == "--allow-aslr" = go (put "build-allow-aslr" "true" options) rest
-      | arg == "--lose-logs" = go (put "build-keep-logs" "false" options) rest
-      | arg == "--disable-log-compression" || arg == "--no-compress-build-logs" = go (put "build-log-compression" "none" options) rest
-      | Just value <- stripPrefix "--log-compression=" arg = go (put "build-log-compression" value options) rest
-      | Just value <- stripPrefix "--build-log-compression=" arg = go (put "build-log-compression" value options) rest
-      | arg == "--gc-keep-outputs" = optionalBool "gc-keep-outputs" options rest
-      | arg == "--gc-keep-derivations" = optionalBool "gc-keep-derivations" options rest
-      | arg == "--impersonate-linux-2.6" = go (put "build-impersonate-linux-26" "true" options) rest
-      | arg == "--no-impersonate-linux-2.6" = go (put "build-impersonate-linux-26" "false" options) rest
-      | arg == "--isolate-host-loopback" = go (put "build-isolate-host-loopback" "true" options) rest
-      | arg == "--no-gc-warning" = go options rest
-      | arg == "--system" = withValue arg rest $ \value more -> go (put "system" value options) more
-      | arg == "--chroot-directory" = withValue arg rest $ \value more -> go (put "build-chroot-dirs" value options) more
-      | Just value <- stripPrefix "--chroot-directory=" arg = go (put "build-chroot-dirs" value options) rest
-      | arg == "--discover" = optionalBool "build-discover" options rest
-      | arg == "--no-discover" = go (put "build-discover" "false" options) rest
-      | otherwise = Left ("unrecognized daemon option: " ++ C.unpack arg)
-    put key value options = options { settings = setSetting key value (settings options) }
-    withValue arg values action = case values of
-      value:more -> action value more
-      [] -> Left (C.unpack arg ++ " requires a value")
-    optionalBool key options rest = case rest of
-      value:more | isYesNo value -> go (put key (if isYes value then "true" else "false") options) more
-      _ -> go (put key "true" options) rest
+    go options positional [] = finish options positional
+    go options positional ("--":rest) = finish options (positional ++ rest)
+    go options positional (arg:rest)
+      | Just body <- B.stripPrefix "--" arg = long options positional arg body rest
+      | Just cluster <- B.stripPrefix "-" arg, not (B.null cluster) = short options positional cluster rest
+      | otherwise = go options (positional ++ [arg]) rest
 
-isYesNo :: ByteString -> Bool
-isYesNo value = value `elem` ["yes", "no", "true", "false"]
+    finish options [] = Right (RunDaemon options)
+    finish _ (arg:_) = Left (UsageError ("too many arguments: " ++ C.unpack arg))
 
-isYes :: ByteString -> Bool
-isYes value = value `elem` ["yes", "true"]
+    long options positional arg body rest =
+      let (name, value) = case C.elemIndex '=' body of
+            Just index -> (B.take index body, Just (B.drop (index + 1) body))
+            Nothing -> (body, Nothing)
+      in case lookupLong arg name of
+        Left failure -> Left failure
+        Right spec -> case (optionArgument spec, value) of
+          (NoArgument, Just _) ->
+            Left (UsageError ("option '--" ++ C.unpack (optionName spec) ++ "' doesn't allow an argument"))
+          (RequiredArgument, Nothing) -> case rest of
+            next:more -> continue positional (apply options (optionKey spec) (Just next)) more
+            [] -> Left (UsageError ("option '--" ++ C.unpack (optionName spec) ++ "' requires an argument"))
+          _ -> continue positional (apply options (optionKey spec) value) rest
 
-stripPrefix :: ByteString -> ByteString -> Maybe ByteString
-stripPrefix prefix value
-  | B.isPrefixOf prefix value = Just (B.drop (B.length prefix) value)
-  | otherwise = Nothing
+    short options positional cluster rest = case C.uncons cluster of
+      Nothing -> go options positional rest
+      Just (letter, more) -> case lookup letter shortOptions of
+        Nothing -> Left (UsageError ("invalid option -- '" ++ [letter] ++ "'"))
+        Just key
+          | optionArgument (specOf key) == RequiredArgument ->
+              if not (B.null more)
+                then continue positional (apply options key (Just more)) rest
+                else case rest of
+                  next:others -> continue positional (apply options key (Just next)) others
+                  [] -> Left (UsageError ("option requires an argument -- '" ++ [letter] ++ "'"))
+          | otherwise -> case apply options key Nothing of
+              Left failure -> Left failure
+              Right (Left action) -> Right action
+              Right (Right options') -> short options' positional more rest
+
+    continue positional result rest = case result of
+      Left failure -> Left failure
+      Right (Left action) -> Right action
+      Right (Right options') -> go options' positional rest
+
+    -- getopt_long: an exact name, or else the one option that the name
+    -- abbreviates (several names of one option are one).
+    lookupLong arg name = case [spec | spec <- optionTable, optionName spec == name] of
+      spec:_ -> Right spec
+      [] -> case [spec | spec <- optionTable, name `B.isPrefixOf` optionName spec] of
+        [] -> Left (UsageError ("unrecognized option '" ++ C.unpack arg ++ "'"))
+        candidates@(spec:_)
+          | all ((== optionKey spec) . optionKey) candidates -> Right spec
+          | otherwise -> Left (UsageError ("option '--" ++ C.unpack name ++ "' is ambiguous; possibilities:"
+              ++ concatMap (\candidate -> " '--" ++ C.unpack (optionName candidate) ++ "'") candidates))
+
+    -- C++ parse_opt.
+    apply :: DaemonOptions -> ByteString -> Maybe ByteString -> Either OptionError (Either DaemonAction DaemonOptions)
+    apply options key value = case key of
+      "help" -> Right (Left ShowHelp)
+      "usage" -> Right (Left ShowUsage)
+      "version" -> Right (Left ShowVersion)
+      "system" -> set "system" argument
+      "cores" -> integer "build-cores"
+      "max-jobs" -> integer "build-max-jobs"
+      "timeout" -> integer "build-timeout"
+      "max-silent-time" -> integer "build-max-silent-time"
+      "disable-chroot" -> set "build-use-sandbox" "false"
+      "chroot-directory" ->
+        let current = setting "build-extra-chroot-dirs" "" (settings options)
+        in set "build-extra-chroot-dirs" (if B.null current then argument else current <> " " <> argument)
+      "build-users-group" -> set "build-users-group" argument
+      "no-substitutes" -> set "build-use-substitutes" "false"
+      "substitute-urls" -> set "substitute-urls" argument
+      "no-offload" -> set "build-use-build-hook" "false"
+      "cache-failures" -> set "build-cache-failures" "true"
+      "rounds" -> case parseRounds argument of
+        Just rounds -> set "build-repeat" (C.pack (show (max 0 (rounds - 1))))
+        Nothing -> Left (ValueError (C.unpack argument ++ ": invalid number of rounds"))
+      "lose-logs" -> set "build-keep-logs" "false"
+      "disable-log-compression" -> set "build-log-compression" "none"
+      "log-compression"
+        | argument `elem` ["none", "gzip", "bzip2"] -> set "build-log-compression" argument
+        | otherwise -> Left (ValueError (C.unpack argument ++ ": unknown compression type"))
+      "discover" -> boolean "build-discover"
+      "disable-deduplication" -> set "build-deduplicate" "false"
+      "impersonate-linux-2.6" -> set "build-impersonate-linux-26" "true"
+      "gc-keep-outputs" -> boolean "gc-keep-outputs"
+      "gc-keep-derivations" -> boolean "gc-keep-derivations"
+      "listen" -> Right (Right options { listenOptions = listenOptions options ++ [argument] })
+      "debug" -> Right (Right options { debug = True })
+      "isolate-host-loopback" -> set "build-isolate-host-loopback" "true"
+      "allow-aslr" -> set "build-allow-aslr" "true"
+      _ -> Left (UsageError ("unrecognized option '--" ++ C.unpack key ++ "'"))
+      where
+        argument = maybe "" id value
+        set name setValue = Right (Right options { settings = setSetting name setValue (settings options) })
+        -- C++ stores the text and refuses it when the settings are read
+        -- (string2Int, an istream extraction that must use all of it).
+        integer name = case parseInteger argument of
+          Just number -> set name (C.pack (show number))
+          Nothing -> Left (ValueError ("configuration setting `" ++ C.unpack name ++ "' should have an integer value"))
+        -- C++ string_to_bool: no argument is true, then "yes" or "no" in
+        -- any case.
+        boolean name = case C.map toLower <$> value of
+          Nothing -> set name "true"
+          Just "yes" -> set name "true"
+          Just "no" -> set name "false"
+          Just _ -> Left (ValueError ("'" ++ C.unpack argument ++ "': invalid Boolean value"))
+
+-- | An istream extraction of an integer that uses the whole text: blanks
+-- first, a sign, then digits.
+parseInteger :: ByteString -> Maybe Integer
+parseInteger text =
+  let body = C.dropWhile isSpace text
+      (sign, digits) = case C.uncons body of
+        Just ('-', more) -> (negate, more)
+        Just ('+', more) -> (id, more)
+        _ -> (id, body)
+  in if not (B.null digits) && C.all isDigit digits
+       then Just (sign (read (C.unpack digits)))
+       else Nothing
+
+-- | C++ strtoul, which must use the whole text: blanks, a sign, digits, or
+-- nothing at all (0).  C++ then stores the count less one, which for 0 or a
+-- negative count wraps around and fails every build that reads it; here
+-- such a count builds once (daemon/DIFFERENCES.md).
+parseRounds :: ByteString -> Maybe Integer
+parseRounds text
+  | B.null text = Just 0
+  | otherwise = parseInteger text

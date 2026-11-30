@@ -119,4 +119,9 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   bash "$root/daemon/test/differential/root-ci-verify-repair-lock.sh" \
     "$work" "$root" "$dev_glp" "$dev_glcp" "$dpid" || rc=1
 fi
+# The daemon started again with the command line of the Guix service.
+if test -z "${ROOT_CI_CLIENT:-}"; then
+  bash "$root/daemon/test/differential/root-ci-daemon-options.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" "$daemon" "$mode" "$dpid" || rc=1
+fi
 exit $rc   # the EXIT trap stops the daemon, socat and git-daemon

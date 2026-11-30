@@ -77,6 +77,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run offload-eof bash "$here/offload-eof.sh" "$root"
   run offload-flood bash "$here/offload-flood.sh" "$root"
   run authenticate-busy bash "$here/authenticate-busy.sh" "$root"
+  run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi

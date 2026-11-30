@@ -23,7 +23,7 @@ import Goonix.Store.Server
 import Goonix.Store.Settings
 import Goonix.Store.Socket (Socket)
 import System.Environment (getArgs)
-import System.Exit (exitFailure)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Env.ByteString (getEnv)
 import System.Posix.Files (setFileCreationMask)
@@ -67,18 +67,24 @@ main = do
     -- umask the daemon was started with.  Its builders inherit it.
     void (setFileCreationMask 0o022)
     args <- map C.pack <$> getArgs
-    if args == ["--version"] || args == ["-V"]
-        then putStrLn "guix-daemon (GNU Guix) 0.1.0.0"
-        else if args == ["--help"] || args == ["--usage"]
-            then putStr usage
-            else do
-                store <- storeDirectory args
+    -- As argp does for C++: a refused command line ends the daemon before it
+    -- does anything, with 64 (EX_USAGE) for what argp refuses and 1 for a
+    -- value that the options refuse.
+    case parseDaemonOptions args of
+        Left (UsageError message) -> do
+            hPutStrLn stderr ("guix-daemon: " ++ message)
+            hPutStrLn stderr "Try `guix-daemon --help' or `guix-daemon --usage' for more information."
+            exitWith (ExitFailure 64)
+        Left (ValueError message) -> hPutStrLn stderr ("error: " ++ message) >> exitFailure
+        Right ShowVersion -> putStrLn "guix-daemon (GNU Guix) 0.1.0.0"
+        Right ShowHelp -> putStr usage
+        Right ShowUsage -> putStr usage
+        Right (RunDaemon options) -> do
+                store <- storeDirectory
                 state <- stateDirectory
                 database <- databasePath state
                 guix <- guixProgram
-                case parseDaemonOptions args of
-                    Left message -> hPutStrLn stderr message >> exitFailure
-                    Right options -> exitOnStoreError $ do
+                exitOnStoreError $ do
                         prepareStore store
                         let config = defaultConfig
                               { configStore = store
@@ -200,11 +206,11 @@ serveManyPaths config lifecycle paths = do
     listeners <- mapM openListener paths
     serveMany config lifecycle listeners
 
-storeDirectory :: [B.ByteString] -> IO B.ByteString
-storeDirectory args = do
+storeDirectory :: IO B.ByteString
+storeDirectory = do
     env <- getEnv "NIX_STORE_DIR"
     nixStore <- getEnv "NIX_STORE"
-    pure (optionValue "--store=" args `orElse` env `orElse` nixStore `orElse` Just (C.pack Config.storeDirectory) `withDefault` C.pack Config.storeDirectory)
+    pure (env `orElse` nixStore `orElse` Just (C.pack Config.storeDirectory) `withDefault` C.pack Config.storeDirectory)
 
 -- | C++ globals.cc:65: nixDBPath = getEnv("GUIX_DATABASE_DIRECTORY",
 -- nixStateDir + "/db"), then the db.sqlite file inside it.  GUIX_DATABASE_PATH
@@ -216,12 +222,6 @@ databasePath state = do
     directory <- getEnv "GUIX_DATABASE_DIRECTORY"
     let dbDir = directory `orElse` Just (state <> "/db")
     pure (C.unpack (explicit `orElse` fmap (<> "/db.sqlite") dbDir `withDefault` C.pack (Config.stateDirectory ++ "/db/db.sqlite")))
-
-optionValue :: B.ByteString -> [B.ByteString] -> Maybe B.ByteString
-optionValue _ [] = Nothing
-optionValue prefix (arg:rest)
-    | B.isPrefixOf prefix arg = Just (B.drop (B.length prefix) arg)
-    | otherwise = optionValue prefix rest
 
 orElse :: Maybe a -> Maybe a -> Maybe a
 orElse (Just value) _ = Just value

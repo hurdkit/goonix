@@ -1,0 +1,134 @@
+# The command lines of daemon-options.sh: one case per line, the fields
+# separated by tabs.  First what C++ guix-daemon does with the command line:
+# accept (it runs), usage (argp refuses it: status 64), value (a value is
+# refused: status 1), help, usage-text or version (it prints and exits 0).
+# ",c++=WHAT" after it says what C++ does instead, where it does not do what
+# its code means: since its C++20 port, guix-daemon.cc reads
+# build-extra-chroot-dirs with the Boolean overload of Settings::get, so a
+# second --chroot-directory is refused (daemon/DIFFERENCES.md).
+# Then the settings that the Haskell daemon must have afterwards, KEY=VALUE
+# separated by semicolons ("-" for none; listen= the sockets separated by
+# commas, debug=1), then the arguments.  @F@ stands for a directory of the
+# test.
+accept	build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org
+accept	build-users-group=guixbuild;build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--build-users-group	guixbuild	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org
+accept,c++=value	build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept,c++=value	build-users-group=guixbuild;build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--build-users-group	guixbuild	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept	build-use-substitutes=false;build-use-sandbox=false	--max-silent-time	0	--timeout	0	--log-compression	none	--no-substitutes	--discover=yes	--substitute-urls	https://example.org	--disable-chroot
+accept	system=x86_64-linux	--system=x86_64-linux
+accept	system=x86_64-linux	--system	x86_64-linux
+usage	-	--system
+accept	build-cores=2	--cores=2
+accept	build-cores=2	--cores	2
+usage	-	--cores
+accept	build-max-jobs=3	--max-jobs=3
+accept	build-max-jobs=3	--max-jobs	3
+usage	-	--max-jobs
+accept	build-timeout=60	--timeout=60
+accept	build-timeout=60	--timeout	60
+usage	-	--timeout
+accept	build-max-silent-time=30	--max-silent-time=30
+accept	build-max-silent-time=30	--max-silent-time	30
+usage	-	--max-silent-time
+accept	build-extra-chroot-dirs=@F@/chroot-a	--chroot-directory=@F@/chroot-a
+accept	build-extra-chroot-dirs=@F@/chroot-a	--chroot-directory	@F@/chroot-a
+usage	-	--chroot-directory
+accept	build-users-group=guixbuild	--build-users-group=guixbuild
+accept	build-users-group=guixbuild	--build-users-group	guixbuild
+usage	-	--build-users-group
+accept	substitute-urls=https://example.org	--substitute-urls=https://example.org
+accept	substitute-urls=https://example.org	--substitute-urls	https://example.org
+usage	-	--substitute-urls
+accept	build-repeat=2	--rounds=3
+accept	build-repeat=2	--rounds	3
+usage	-	--rounds
+accept	build-log-compression=bzip2	--log-compression=bzip2
+accept	build-log-compression=bzip2	--log-compression	bzip2
+usage	-	--log-compression
+accept	listen=@F@/other-socket	--listen=@F@/other-socket
+accept	listen=@F@/other-socket	--listen	@F@/other-socket
+usage	-	--listen
+accept	build-cores=4	-c4
+accept	build-cores=4	-c	4
+accept	build-max-jobs=5	-M5
+accept	build-max-jobs=5	-M	5
+usage	-	-M
+value	-	-cM
+value	-	-M	--debug
+version	-	-V
+version	-	-Vc2
+help	-	-?
+usage	-	-x
+accept	build-discover=true	--discover
+accept	build-discover=true	--discover=yes
+accept	build-discover=false	--discover=no
+accept	build-discover=false	--discover=NO
+value	-	--discover=maybe
+usage	-	--discover	no
+accept	gc-keep-outputs=true	--gc-keep-outputs
+accept	gc-keep-outputs=true	--gc-keep-outputs=yes
+accept	gc-keep-outputs=false	--gc-keep-outputs=no
+accept	gc-keep-outputs=false	--gc-keep-outputs=NO
+value	-	--gc-keep-outputs=maybe
+usage	-	--gc-keep-outputs	no
+accept	gc-keep-derivations=true	--gc-keep-derivations
+accept	gc-keep-derivations=true	--gc-keep-derivations=yes
+accept	gc-keep-derivations=false	--gc-keep-derivations=no
+accept	gc-keep-derivations=false	--gc-keep-derivations=NO
+value	-	--gc-keep-derivations=maybe
+usage	-	--gc-keep-derivations	no
+accept	build-use-sandbox=false	--disable-chroot
+usage	-	--disable-chroot=yes
+accept	build-use-substitutes=false	--no-substitutes
+usage	-	--no-substitutes=yes
+accept	build-use-build-hook=false	--no-offload
+usage	-	--no-offload=yes
+accept	build-use-build-hook=false	--no-build-hook
+usage	-	--no-build-hook=yes
+accept	build-cache-failures=true	--cache-failures
+usage	-	--cache-failures=yes
+accept	build-keep-logs=false	--lose-logs
+usage	-	--lose-logs=yes
+accept	build-log-compression=none	--disable-log-compression
+usage	-	--disable-log-compression=yes
+accept	build-deduplicate=false	--disable-deduplication
+usage	-	--disable-deduplication=yes
+accept	build-deduplicate=false	--disable-store-optimization
+usage	-	--disable-store-optimization=yes
+accept	build-impersonate-linux-26=true	--impersonate-linux-2.6
+usage	-	--impersonate-linux-2.6=yes
+accept	debug=1	--debug
+usage	-	--debug=yes
+accept	build-isolate-host-loopback=true	--isolate-host-loopback
+usage	-	--isolate-host-loopback=yes
+accept	build-allow-aslr=true	--allow-aslr
+usage	-	--allow-aslr=yes
+accept	build-max-jobs=3	--max-j=3
+accept	build-max-silent-time=5	--max-s	5
+usage	-	--max-=3
+usage	-	--dis
+accept	build-use-sandbox=false	--disable-c
+accept	build-deduplicate=false	--disable-store
+accept	build-use-build-hook=false	--no-o
+usage	-	--no-
+accept	gc-keep-outputs=false	--gc-keep-o=no
+accept	substitute-urls=https://example.org	--sub	https://example.org
+version	-	--vers
+help	-	--he
+usage-text	-	--us
+value	-	--log-compression=lzma
+value	-	--rounds=x
+accept	build-repeat=0	--rounds=0
+value	-	--max-jobs=x
+value	-	--cores=
+value	-	--timeout=12s
+accept	build-timeout=5	--timeout=+5
+accept,c++=value	build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--chroot-directory=@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept	listen=@F@/socket-a,@F@/socket-b	--listen=@F@/socket-a	--listen	@F@/socket-b
+usage	-	foo
+usage	-	--max-jobs=2	foo
+usage	-	--	foo
+accept	-	--
+usage	-	--frobnicate
+usage	-	--store=/gnu/store
+usage	-	--no-gc-warning
