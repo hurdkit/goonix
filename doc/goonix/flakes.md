@@ -161,6 +161,12 @@ the evaluator's questions; derivation file names and plain data come back.
 [--reproducible]`, `init`; `-C DIR` names the flake. `show` and `check`
 take the build options of `guix build`.
 
+`show` lists the derivations without grafts and builds nothing: grafting a
+package first builds it without grafts, to learn what it refers to.
+`check` evaluates the same way and builds the checks as listed, as a build
+farm builds them. The commands that use an output (`guix build`, `guix
+shell`, ...) graft, unless given `--no-grafts`.
+
 `guix build`, `guix shell`, `guix system`, `guix home`, `guix deploy` and
 `guix run` take `DIRECTORY#NAME` where they take a file or a package, and
 with it `--option=NAME=VALUE` and `--override-input=NAME=SPEC`.

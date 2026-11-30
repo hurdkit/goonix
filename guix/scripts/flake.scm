@@ -73,9 +73,10 @@ Lock and inspect the flake in the current directory.\n"))
    metadata         print the lock that is in effect: every tree, and why
                     each input points where it does\n"))
   (display (G_ "\
-   show             list the outputs\n"))
+   show             list the outputs, without grafts; nothing is built\n"))
   (display (G_ "\
-   check            evaluate every output and build the checks\n"))
+   check            evaluate every output, without grafts, and build the
+                    checks\n"))
   (display (G_ "\
    init             write a flake.scm to start from\n"))
   (newline)
@@ -160,6 +161,13 @@ Lock and inspect the flake in the current directory.\n"))
               (string->symbol (string-drop spec (+ hash 1))))
         (cons (canonicalize-path spec) #f))))
 
+(define (graft-option opts)
+  "Whether OPTS, the options of a command, say to graft: unless it was given
+'--no-grafts'."
+  (match (assq 'graft? opts)
+    (#f #t)
+    ((_ . graft?) graft?)))
+
 (define (flake-output-derivation store directory kind name opts)
   "Return the derivation of the output NAME of kind KIND of the flake in
 DIRECTORY, for a command with options OPTS."
@@ -167,6 +175,7 @@ DIRECTORY, for a command with options OPTS."
                   #:options (flake-options-from-opts opts)
                   #:overrides (flake-overrides-from-opts opts)
                   #:build-options (flake-build-options opts)
+                  #:graft? (graft-option opts)
                   #:system (or (assoc-ref opts 'system) (%current-system))
                   #:target (assoc-ref opts 'target)))
 
@@ -226,6 +235,7 @@ the command is to go on by itself."
                         #:options (flake-options-from-opts opts)
                         #:overrides (flake-overrides-from-opts opts)
                         #:build-options (flake-build-options opts)
+                        #:graft? (graft-option opts)
                         #:system (or (assoc-ref opts 'system)
                                      (%current-system))
                         #:target (assoc-ref opts 'target)
@@ -250,6 +260,7 @@ deploy the machines it names and exit; return #f otherwise."
              #:options (flake-options-from-opts opts)
              #:overrides (flake-overrides-from-opts opts)
              #:build-options (flake-build-options opts)
+             #:graft? (graft-option opts)
              #:system (or (assoc-ref opts 'system) (%current-system))
              #:act? #t))
           (exit 0)))))
@@ -292,6 +303,7 @@ unprivileged user namespaces~%")))
                      #:options (flake-options-from-opts opts)
                      #:overrides (flake-overrides-from-opts opts)
                      #:build-options (flake-build-options opts)
+                     #:graft? (graft-option opts)
                      #:system (or (assoc-ref opts 'system)
                                   (%current-system)))))
         (and drv
@@ -410,7 +422,10 @@ are about; it must hold a flake.scm."
            command)))
 
 (define (flake-outputs store opts)
-  "Return the outputs of the flake of OPTS, evaluated anew."
+  "Return the outputs of the flake of OPTS, evaluated anew, without grafts:
+a listing builds nothing, and grafting builds the package without grafts to
+learn its references.  The checks are built as they are listed, as a build
+farm builds them; grafts are applied when something is used."
   (evaluate-flake-outputs store (flake-directory opts)
                           #:options (flake-options-from-opts opts)
                           #:overrides (flake-overrides-from-opts opts)
