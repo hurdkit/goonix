@@ -95,6 +95,9 @@ if test -z "${ROOT_CI_CLIENT:-}"; then
   # An output that others could have changed is rejected.
   bash "$root/daemon/test/differential/root-ci-output-permissions.sh" \
     "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
+  # A check of outputs that name one another.
+  bash "$root/daemon/test/differential/root-ci-check-siblings.sh" \
+    "$work" "$root" "$dev_glp" "$dev_glcp" || rc=1
 fi
 # Substituter regressions (reviewer point 2): drain the flooded log pipe
 # (52fe97d8ec7) and keep serving while a helper is silent (b79edc950f1), against

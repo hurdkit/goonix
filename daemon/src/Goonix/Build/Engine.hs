@@ -1595,12 +1595,13 @@ checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
   exists <- Files.fileExist temporary
   unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'"))
-  -- The check build ran with the output redirected to `temporary`, so a builder
-  -- that embeds $out (e.g. the bootstrap Guile wrapper) wrote `temporary` into
-  -- its output.  Rewrite those paths back to `original` before hashing, as the
-  -- C++ daemon does with rewritesFromTmp; otherwise the determinism check would
-  -- spuriously report a difference.
-  rewriteNarPaths temporary [(temporary, original)]
+  -- The check build ran with every output redirected, so a builder that
+  -- embeds $out (e.g. the bootstrap Guile wrapper) or the path of a sibling
+  -- output wrote their temporary paths into this one.  Rewrite all of them
+  -- back to the originals before hashing, as the C++ daemon does with
+  -- rewritesFromTmp, which holds every output's; otherwise the determinism
+  -- check would spuriously report a difference.
+  rewriteNarPaths temporary [(temporary', original') | (original', temporary') <- replacements]
   _ <- canonicaliseAndHash store temporary
   valid <- isValidPath store original
   if not valid
