@@ -559,6 +559,39 @@ test flakes share, defines, evaluated in this process."
                (substitute-urls ,(string-append "file://"
                                                 substitutes)))))))))))
 
+(test-assert "outputs are listed without grafts, and nothing is built"
+  (with-workspace directory
+    (let* ((text      (grafted-text (unique-text)))
+           (ungrafted (derivation-file-name
+                       (package-derivation %store (local-package text 'user)
+                                           #:graft? #f))))
+      (flake! directory '() text
+              "`((packages (user . ,user)) (checks (user . ,user)))")
+      (and (equal? `((packages user ,ungrafted) (checks user ,ungrafted))
+                   (evaluate-flake-outputs %store directory))
+           ;; Grafting would have built it to learn its references.
+           (not (valid-path? %store
+                             (derivation->output-path
+                              (read-derivation-from-file ungrafted))))))))
+
+(test-assert "a command grafts unless told not to"
+  (with-workspace directory
+    (let* ((text      (grafted-text (unique-text)))
+           (ungrafted (derivation-file-name
+                       (package-derivation %store (local-package text 'user)
+                                           #:graft? #f)))
+           (reference (string-append directory "#user"))
+           (lowered   (lambda (opts)
+                        (derivation-file-name
+                         (flake-package-derivation %store reference opts)))))
+      (flake! directory '() text "`((packages (user . ,user)))")
+      (and (string=? ungrafted (lowered '((graft? . #f))))
+           (not (valid-path? %store
+                             (derivation->output-path
+                              (read-derivation-from-file ungrafted))))
+           (not (string=? ungrafted (lowered '((graft? . #t)))))
+           (not (string=? ungrafted (lowered '())))))))
+
 ;;;
 ;;; Inputs.
 ;;;

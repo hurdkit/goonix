@@ -228,4 +228,9 @@ guix flake check -C "$root/cores" --cores=5
 checked="`guix flake show -C "$root/cores" | sed -n 's/^checks checked //p'`"
 test "`head -1 "\`guix build "$checked"\`"`" = 5
 
+# 'show' and 'check' evaluate without grafts: the check that was built is
+# the derivation without grafts.  A command grafts unless told not to.
+test "$checked" = "`guix build -d --no-grafts "$root/cores#checked"`"
+fails test "$checked" = "`guix build -d "$root/cores#checked"`"
+
 exit 0

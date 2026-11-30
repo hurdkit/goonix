@@ -343,6 +343,11 @@ names and values"))
 host says next."
   (let* ((system    (assq-ref request 'system))
          (target    (assq-ref request 'target))
+         ;; Whether to lower with grafts; a listing does not, since grafting
+         ;; builds the package without grafts to learn its references.
+         (graft?    (match (assq 'graft? request)
+                      (#f #t)
+                      ((_ . graft?) graft?)))
          (outputs   (flake-outputs request))
          (overrides (map cdr (or (assq-ref outputs 'overrides) '()))))
     (unless (every override? overrides)
@@ -350,7 +355,8 @@ host says next."
     (with-store store
       (apply-build-options store)
       (parameterize ((%current-system system)
-                     (%current-target-system target))
+                     (%current-target-system target)
+                     (%graft? graft?))
         (call-with-overrides overrides
           (lambda ()
             (define (send-output kind name object)

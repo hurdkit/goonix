@@ -82,7 +82,10 @@
   ;; The build options of the command, for what an evaluator builds: an
   ;; alist as 'flake-build-options' returns.  They do not change what an
   ;; evaluation gives, so they are not part of its key.
-  (build-options session-build-options (default '())))
+  (build-options session-build-options (default '()))
+  ;; Whether to lower with grafts.  Grafting a package needs the references
+  ;; of the package without grafts, so it may build; listing does not.
+  (graft?    session-graft? (default #t)))
 
 (define evaluator-starts
   ;; The number of evaluator processes started, for the tests: a cache hit
@@ -381,6 +384,7 @@ is FLAKE, for WANT."
     (revision . ,(instance-revision instance))
     (modules . ,(flake-modules flake))
     (build-options . ,(session-build-options session))
+    (graft? . ,(session-graft? session))
     (inputs . ,(map (lambda (edge)
                       (let ((tree (node-tree session
                                              (edge-node session edge))))
@@ -439,13 +443,14 @@ identifies the Guix that would evaluate it."
           (sha256
            (string->utf8
             (object->string
-             (list 2                              ;format of the cache
+             (list 3                              ;format of the cache
                    identity
                    (instance-tree instance)
                    (instance-id instance)
                    (instance-options instance)
                    (flake-lock->sexp (session-lock session))
                    (session-system session) (session-target session)
+                   (session-graft? session)
                    want))))))))
 
 (define (cache-file key)
@@ -526,7 +531,8 @@ process's memory, from the cache on disk, or from a new evaluator."
 
 (define* (open-session store directory
                        #:key (system (%current-system)) target
-                       (overrides '()) (cache? #t) (build-options '()))
+                       (overrides '()) (cache? #t) (build-options '())
+                       (graft? #t))
   "Return a session for the flake in DIRECTORY, and its instance.  Say on
 the way what local checkouts are not what the lock uses."
   (let* ((directory (canonicalize-path directory))
@@ -545,7 +551,7 @@ lock'")
                      (system system) (target target)
                      (trees (make-hash-table))
                      (evaluators (make-hash-table)) (cache? cache?)
-                     (build-options build-options))
+                     (build-options build-options) (graft? graft?))
             (lambda (options)
               (instance (id "")
                         (tree (import-tracked-tree store directory))
@@ -559,28 +565,30 @@ lock'")
 (define* (flake-answers store directory want
                         #:key (options '()) (system (%current-system))
                         target (overrides '()) (cache? #t)
-                        (build-options '()))
+                        (build-options '()) (graft? #t))
   (let-values (((session instance)
                 (open-session store directory
                               #:system system #:target target
                               #:overrides overrides #:cache? cache?
-                              #:build-options build-options)))
+                              #:build-options build-options
+                              #:graft? graft?)))
     (results (evaluate-instance session (instance options) want))))
 
 (define* (evaluate-flake store directory kind name
                          #:key (options '()) (system (%current-system))
                          target (overrides '()) (cache? #t)
-                         (build-options '()))
+                         (build-options '()) (graft? #t))
   "Return the derivation of the output NAME of kind KIND of the flake in
 DIRECTORY, for SYSTEM and TARGET.  OPTIONS is an alist of names of options of
 the flake and their values, which may be text from a command line.
 OVERRIDES redirects inputs for this run (see 'effective-flake-lock').
 BUILD-OPTIONS are those of the command (see 'flake-build-options'): the
-evaluator builds with them what it needs to build."
+evaluator builds with them what it needs to build.  With GRAFT?, the
+derivation is grafted, as 'guix build' grafts."
   (match (flake-answers store directory `(output ,kind ,name)
                         #:options options #:system system #:target target
                         #:overrides overrides #:cache? cache?
-                        #:build-options build-options)
+                        #:build-options build-options #:graft? graft?)
     ((('output _ _ derivation metadata))
      (read-derivation-from-file derivation))))
 
@@ -588,11 +596,12 @@ evaluator builds with them what it needs to build."
                                  #:key (options '())
                                  (system (%current-system)) target
                                  (overrides '()) (cache? #t)
-                                 (build-options '()))
+                                 (build-options '()) graft?)
   "Return the outputs of the flake in DIRECTORY as a list of (KIND NAME
 DERIVATION) lists, where DERIVATION is a file name, or #f for an output of a
 kind that is not lowered.  Without CACHE?, evaluate anew whatever the cache
-holds."
+holds.  The derivations are those without grafts unless GRAFT?: grafting
+would build what the grafts apply to, and a listing builds nothing."
   (map (match-lambda
          (('output kind name derivation metadata)
           (list kind name derivation))
@@ -601,12 +610,13 @@ holds."
        (flake-answers store directory '(all)
                       #:options options #:system system #:target target
                       #:overrides overrides #:cache? cache?
-                      #:build-options build-options)))
+                      #:build-options build-options #:graft? graft?)))
 
 (define* (evaluate-flake-shell store directory name
                                #:key development? optional? bootstrap?
                                (options '()) (system (%current-system))
-                               (overrides '()) (build-options '()))
+                               (overrides '()) (build-options '())
+                               (graft? #t))
   "Evaluate what 'guix shell' enters for NAME in the flake of DIRECTORY: the
 shell of that name, else the package of that name, or with DEVELOPMENT? the
 development environment of that package.  Return two values: the derivation
@@ -619,7 +629,7 @@ otherwise.  BOOTSTRAP? is the '--bootstrap' option of 'guix shell'."
                                        (bootstrap? . ,bootstrap?)))
                         #:options options #:system system
                         #:overrides overrides
-                        #:build-options build-options)
+                        #:build-options build-options #:graft? graft?)
     ((('output _ _ derivation metadata))
      (values (read-derivation-from-file derivation)
              (or (assq-ref metadata 'environment) '())))
@@ -631,7 +641,7 @@ otherwise.  BOOTSTRAP? is the '--bootstrap' option of 'guix shell'."
                                  #:key (options '())
                                  (system (%current-system)) target
                                  (overrides '()) (build-options '())
-                                 act?)
+                                 (graft? #t) act?)
   "Return the file names of the derivations that 'guix COMMAND ARGUMENTS'
 builds for the output NAME of the flake in DIRECTORY, looked for among KINDS,
 a list of kinds of outputs.  COMMAND is 'system, 'home or 'deploy, and
@@ -646,7 +656,8 @@ to."
                 (open-session store directory
                               #:system system #:target target
                               #:overrides overrides
-                              #:build-options build-options)))
+                              #:build-options build-options
+                              #:graft? graft?)))
     (let* ((instance (instance options))
            (want     (lambda (act?)
                        `(command ,command ,kinds ,name ,arguments ,act?)))
