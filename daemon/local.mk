@@ -224,6 +224,7 @@ EXTRA_DIST += \
   daemon/test/differential/build-probe-diag.sh \
   daemon/test/differential/nar-import-probe.scm daemon/test/differential/nar-import-probe.sh \
   daemon/test/differential/root-ci.sh daemon/test/differential/root-ci-setup.sh \
+  daemon/test/differential/root-ci-seed-store.scm \
   daemon/test/differential/root-ci-client.scm daemon/test/differential/root-ci-http.sh \
   daemon/test/differential/root-ci-killuser.scm daemon/test/differential/root-ci-substitute.sh \
   daemon/test/differential/root-ci-substitute-closure.sh \

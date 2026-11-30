@@ -58,6 +58,26 @@ echo "fixture tools: socat=$socat_bin git=$git_bin"
 
 bash "$here/root-ci-setup.sh" "$daemon" "$label" || exit 1
 daemon=$(readlink -f "$daemon")
+# A daemon that lives in /gnu/store, as one that Guix built does, would be
+# hidden with its closure when the namespace binds the test store over
+# /gnu/store.  Its closure goes into the test store the way a system has it:
+# copied from the host store with the contents recorded there, registered
+# valid in the test database before the daemon starts, and kept by a root.
+# A daemon from anywhere else (/nix/store) starts on an empty test store.
+case "$daemon" in
+  /gnu/store/*)
+    item=${daemon#/gnu/store/}
+    item=/gnu/store/${item%%/*}
+    echo "root-ci: SEEDING the test store with the closure of $item: the daemon lives in /gnu/store, which the test store replaces"
+    (cd "$root" && nix develop "$root#default" -c "$root/pre-inst-env" guile --no-auto-compile \
+      "$here/root-ci-seed-store.scm" "$work/gnu-store" "$work/var-guix/db/db.sqlite" "$item") || {
+      echo "root-ci: seeding the test store FAILED" >&2
+      exit 1
+    }
+    ln -s "$item" "$work/var-guix/gcroots/root-ci-daemon"
+    echo "root-ci: seeded; the closure is valid in the test store, rooted by /var/guix/gcroots/root-ci-daemon"
+    ;;
+esac
 gitrev=$(cat "$work/gitrev")
 
 # Compute the payload + git hashes in the dev shell (build-tree guile modules),
