@@ -69,6 +69,38 @@
 (build-derivations store (list mixed-drv))
 (define mixed-item-path (derivation->output-path mixed-drv))
 
+;; Items whose directories matter, each a (NAME SCRIPT) shell-script
+;; derivation: one with empty directories inside (one of them nested), one of
+;; only empty directories, one that is an empty directory.  The scripts go
+;; into the fixture file, and the client builds the same derivations from them.
+(define (shell-item name script)
+  (derivation store name shell `("-c" ,script)
+              #:sources (list shell mkdir-path)
+              #:addressing 'input))
+(define (mkdir-command . directories)
+  (string-join (cons (format #f "'~a'" mkdir-path)
+                     (map (lambda (d) (format #f "\"$out~a\"" d)) directories))
+               " "))
+(define dir-items
+  (list (list "ca-files-emptydir"
+              (string-append
+               (mkdir-command "" "/share" "/share/empty" "/deep" "/deep/a"
+                              "/deep/a/b")
+               "; printf '%s' emptydir-file > \"$out/file\""))
+        (list "ca-files-onlydirs" (mkdir-command "" "/a" "/b" "/b/c"))
+        (list "ca-files-emptyroot" (mkdir-command ""))))
+(define (built-items items)
+  ;; Build ITEMS and return each as (NAME SCRIPT OUTPUT-BASENAME).
+  (map (match-lambda
+         ((name script)
+          (let ((drv (shell-item name script)))
+            (build-derivations store (list drv))
+            (list name script (basename (derivation->output-path drv))))))
+       items))
+(define dir-items/built (built-items dir-items))
+(define (item-name name items)
+  (third (find (lambda (item) (string=? name (first item))) items)))
+
 (define out (match (command-line) ((_ file) file)))
 (call-with-output-file out
   (lambda (port)
@@ -79,7 +111,14 @@
                  (list 'v2-output (derivation->output-path v2))
                  (list 'symlink-name (basename symlink-item-path))
                  (list 'mixed-name (basename mixed-item-path))
-                 (list 'mixed-output mixed-item-path))
+                 (list 'mixed-output mixed-item-path)
+                 (list 'emptydir-name
+                       (item-name "ca-files-emptydir" dir-items/built))
+                 (list 'onlydirs-name
+                       (item-name "ca-files-onlydirs" dir-items/built))
+                 (list 'emptyroot-name
+                       (item-name "ca-files-emptyroot" dir-items/built))
+                 (list 'dir-items dir-items/built))
            port)
     (newline port)))
 (close-connection store)

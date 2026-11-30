@@ -367,4 +367,95 @@
            (and (eq? 'regular (stat:type (lstat dst)))
                 (string=? "SINGLE" (read-all dst)))))))))
 
+;;; Empty directories.  A directory that holds something is implied by the
+;;; paths beneath it; an empty one is not, so the list must name it, or the
+;;; assembled tree lacks it and its NAR hash is not the item's (or, for an item
+;;; that has nothing but empty directories, nothing is assembled at all).
+
+(define (nar-hash file)
+  "The nix-base32 NAR hash of FILE, as the substituter checks it."
+  (bytevector->nix-base32-string
+   (file-hash* file #:recursive? #t #:select? (const #t))))
+
+(define (directory-entries files)
+  (filter-map (match-lambda
+                ((path 'directory hash size) path)
+                (_ #f))
+              files))
+
+(define (assemble-as-client files src dst)
+  "Assemble DST from FILES the way the substituter does: from the serialized
+list, into a destination that does not exist yet, fetching file contents from
+SRC."
+  (assemble-file-tree (string->file-list (file-list->string files)) dst
+                      (lambda (entry)
+                        (open-input-file
+                         (if (string-null? (car entry))
+                             src
+                             (string-append src "/" (car entry)))))))
+
+(define (check-empty-directories src expected)
+  "Check that the list of SRC names exactly the directories EXPECTED, that each
+of them carries the NAR hash of an empty directory and size 0, and that the
+tree assembled from the list has SRC's NAR hash."
+  (call-with-temporary-directory
+   (lambda (scratch)
+     (let ((files (store-item-files src))
+           (empty (string-append scratch "/empty"))
+           (dst (string-append scratch "/restored")))
+       (mkdir empty)
+       (test-equal "the empty directories are listed"
+         expected (directory-entries files))
+       (test-assert "a directory entry has the NAR hash of an empty directory, size 0"
+         (every (match-lambda
+                  ((path 'directory hash size)
+                   (and (string=? hash (nar-hash empty)) (= size 0)))
+                  (_ #t))
+                files))
+       (test-equal "the list round-trips through its serialized form"
+         files (string->file-list (file-list->string files)))
+       (test-assert "the tree assembles"
+         (begin (assemble-as-client files src dst) #t))
+       (test-equal "the assembled tree has the item's NAR hash"
+         (nar-hash src) (nar-hash dst))))))
+
+(test-group "an empty directory inside a tree is listed and assembled"
+  (call-with-temporary-directory
+   (lambda (root)
+     (let ((src (string-append root "/src")))
+       (mkdir src)
+       (make-tree src '(("a" . "alpha") ("sub/b" . "beta")))
+       (mkdir (string-append src "/empty"))
+       (mkdir (string-append src "/sub/also-empty"))
+       (check-empty-directories src '("empty" "sub/also-empty"))))))
+
+(test-group "nested empty directories are listed and assembled"
+  (call-with-temporary-directory
+   (lambda (root)
+     (let ((src (string-append root "/src")))
+       (mkdir src)
+       (make-tree src '(("f" . "file")))
+       ;; x and x/y hold only a directory: only the innermost one is empty.
+       (mkdir-p (string-append src "/x/y/z"))
+       (mkdir-p (string-append src "/p/q1"))
+       (mkdir-p (string-append src "/p/q2"))
+       (check-empty-directories src '("p/q1" "p/q2" "x/y/z"))))))
+
+(test-group "an item that is an empty directory is listed and assembled"
+  (call-with-temporary-directory
+   (lambda (root)
+     (let ((src (string-append root "/src")))
+       (mkdir src)
+       ;; The root itself is the one entry, with the empty path.
+       (check-empty-directories src '(""))))))
+
+(test-group "an item of only empty directories is listed and assembled"
+  (call-with-temporary-directory
+   (lambda (root)
+     (let ((src (string-append root "/src")))
+       (mkdir src)
+       (mkdir-p (string-append src "/a"))
+       (mkdir-p (string-append src "/b/c"))
+       (check-empty-directories src '("a" "b/c"))))))
+
 (test-end "ca-files")

@@ -31,6 +31,24 @@
                 #:sources (list shell mkdir-path)
                 #:addressing 'input)))
 
+(define (build-shell-items items)
+  "Build ITEMS, (NAME SCRIPT OUTPUT-BASENAME) entries of the fixture file, from
+the same shell-script derivations the server built, and check that each is
+valid afterwards.  Their shape is checked by the gate from the store."
+  (for-each (match-lambda
+              ((name script expected)
+               (let ((drv (derivation store name shell `("-c" ,script)
+                                      #:sources (list shell mkdir-path)
+                                      #:addressing 'input)))
+                 (unless (string=? expected
+                                   (basename (derivation->output-path drv)))
+                   (error "client item path differs from server"
+                          expected (derivation->output-path drv)))
+                 (build-derivations store (list drv))
+                 (unless (valid-path? store (derivation->output-path drv))
+                   (error "item not valid in client store" expected)))))
+            items))
+
 (match (command-line)
   ((_ fixture-file root)
    (let* ((data (call-with-input-file fixture-file read))
@@ -91,6 +109,8 @@
                                 (call-with-input-file (string-append path "/a file")
                                   get-string-all)))
            (error "mixed item content wrong"))))
+     ;; The items with empty directories, through the publisher's lists.
+     (build-shell-items (field 'dir-items))
      (call-with-output-file (string-append root "/result")
        (lambda (port)
          (format port "BUILD_OK=1~%")))))
@@ -115,6 +135,11 @@
                          (call-with-input-file (string-append path "/a")
                            get-string-all))
          (error "v3 file a content wrong (corrupt bytes substituted?)")))
+     ;; The items with empty directories again, into this fresh store, through
+     ;; the proxy, which serves their lists without directory entries as an
+     ;; older publisher does: the file-level path falls back to the NAR and
+     ;; the substitution still succeeds.
+     (build-shell-items (field 'dir-items))
      (call-with-output-file (string-append root "/result-v3")
        (lambda (port)
          (format port "V3_OK=1~%"))))))

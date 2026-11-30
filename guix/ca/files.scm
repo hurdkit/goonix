@@ -60,7 +60,11 @@
 ;;; the byte size.  A symlink entry has a fifth field, its TARGET string, and
 ;;; HASH is the NAR hash of the symlink (its target's NAR form); the assembler
 ;;; makes the symlink from the carried target without following it.
-;;; Directories are implied by the paths and are not listed.
+;;; A directory that holds anything is implied by the paths beneath it and is
+;;; not listed.  An empty directory has no path beneath it, so it is listed
+;;; with TYPE directory, HASH the NAR hash of the directory (the same for every
+;;; empty directory) and SIZE 0; the root of an item that is itself an empty
+;;; directory is the entry with the empty path.
 ;;;
 ;;; The serialized form (version goonix-files-2) percent-encodes paths and
 ;;; symlink targets, so a name with a space or newline cannot break the line
@@ -101,19 +105,27 @@
 (define (store-item-files root)
   "Return the file list of the store item at ROOT: a list of (RELATIVE-PATH
 TYPE HASH SIZE) entries, sorted by path.  ROOT may be a directory or a single
-regular file / symlink."
+regular file / symlink.  An empty directory, ROOT included, is an entry of
+its own."
   (define (walk file relative)
     (let ((stat (lstat file)))
       (case (stat:type stat)
         ((directory)
-         (append-map
-          (lambda (entry)
-            (walk (string-append file "/" entry)
-                  (if (string-null? relative)
-                      entry
-                      (string-append relative "/" entry))))
-          (sort (scandir file (lambda (e) (not (member e '("." "..")))))
-                string<?)))
+         (match (sort (scandir file (lambda (e) (not (member e '("." "..")))))
+                      string<?)
+           (()
+            ;; Nothing beneath it implies this directory: without an entry
+            ;; the assembled tree would lack it and its NAR hash would not be
+            ;; the item's.
+            (list (list relative 'directory (file-nar-hash file) 0)))
+           (entries
+            (append-map
+             (lambda (entry)
+               (walk (string-append file "/" entry)
+                     (if (string-null? relative)
+                         entry
+                         (string-append relative "/" entry))))
+             entries))))
         ((regular)
          (let ((exec? (logand (stat:mode stat) #o111)))
            (list (list relative

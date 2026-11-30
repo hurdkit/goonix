@@ -93,7 +93,11 @@ export GOONIX_MKDIR_SOURCE=$HOME/.cache/goonix-test-seed/3c68020130d6d813-mkdir
 daemon_pid=\$!
 trap 'kill "\$daemon_pid" 2>/dev/null || true' EXIT
 for i in \$(seq 1 100); do test -S "\$GUIX_DAEMON_SOCKET" && break; sleep .1; done
-./pre-inst-env guile --no-auto-compile tests/ca-files-client.scm "$root/fixture.scm" "$root"
+status=0
+./pre-inst-env guile --no-auto-compile tests/ca-files-client.scm "$root/fixture.scm" "$root" \
+  2>"$root/client.err" || status=\$?
+cat "$root/client.err" >&2
+exit \$status
 EOF
 unshare --user --map-root-user --mount bash -c \
   "mount --bind '$client/store' '$store' && exec unshare --user --map-user=$(id -u) --map-group=$(id -g) bash '$root/client-part.sh'"
@@ -117,6 +121,58 @@ mixed=$(sed -n 's/.*(mixed-name "\([^"]*\)").*/\1/p' "$root/fixture.scm")
 test "$(grep -c "^GET /goonix/file/$mixed/" "$root/publish.log")" -eq 2
 test "$(grep -c "^GET /nar/.*$mixed" "$root/publish.log")" -eq 0
 test -e "$client/store/$mixed"
+
+# The checks from here on record a failure and go on, so that one run shows
+# every check that fails; the gate fails at its end if any did.
+failures=0
+expect() {
+  local what=$1
+  shift
+  if ! "$@"; then
+    printf 'FAIL: %s\n' "$what" >&2
+    failures=$((failures + 1))
+  fi
+}
+count() { grep -c "$@" || true; }
+empty_directory() { test -d "$1" && test ! -L "$1" && test -z "$(ls -A "$1")"; }
+fell_back() { # LOG... : the fallback lines the substituter printed
+  cat "$@" 2>/dev/null | grep -F 'fell back to the NAR' || true
+}
+
+# Items with empty directories: one with empty directories inside (one
+# nested), one of only empty directories, one that is an empty directory.  A
+# list without them assembles a tree without them, or for the last two no tree
+# at all, and the substituter falls back to the NAR.  Each must come file by
+# file: its list fetched, no NAR, and its directories in the client's store.
+emptydir=$(sed -n 's/.*(emptydir-name "\([^"]*\)").*/\1/p' "$root/fixture.scm")
+onlydirs=$(sed -n 's/.*(onlydirs-name "\([^"]*\)").*/\1/p' "$root/fixture.scm")
+emptyroot=$(sed -n 's/.*(emptyroot-name "\([^"]*\)").*/\1/p' "$root/fixture.scm")
+for item in "$emptydir" "$onlydirs" "$emptyroot"; do
+  expect "$item: its file list was fetched" \
+    test "$(count "^GET /goonix/files/$item\$" "$root/publish.log")" -ge 1
+  expect "$item: no NAR was fetched" \
+    test "$(count "^GET /nar/.*$item" "$root/publish.log")" -eq 0
+done
+expect "$emptydir: its one file was fetched" \
+  test "$(count "^GET /goonix/file/$emptydir/" "$root/publish.log")" -eq 1
+expect "$onlydirs: no file was fetched" \
+  test "$(count "^GET /goonix/file/$onlydirs/" "$root/publish.log")" -eq 0
+expect "$emptydir: its file is in the store" \
+  test "$(cat "$client/store/$emptydir/file")" = emptydir-file
+for d in share/empty deep/a/b; do
+  expect "$emptydir: $d is an empty directory" \
+    empty_directory "$client/store/$emptydir/$d"
+done
+for d in a b/c; do
+  expect "$onlydirs: $d is an empty directory" \
+    empty_directory "$client/store/$onlydirs/$d"
+done
+expect "$emptyroot: the item is an empty directory" \
+  empty_directory "$client/store/$emptyroot"
+# Nothing the first client substituted fell back to the NAR.
+fell_back "$root/client.err" "$root/client-daemon.log" >&2
+expect "the first client fell back to the NAR for no item" \
+  test -z "$(fell_back "$root/client.err" "$root/client-daemon.log")"
 
 # Security regression: /goonix/file must not serve anything outside the item.
 # A secret file outside the store item; requests with "..", "%2e%2e" and a
@@ -191,7 +247,11 @@ export GOONIX_MKDIR_SOURCE=$HOME/.cache/goonix-test-seed/3c68020130d6d813-mkdir
 daemon_pid=\$!
 trap 'kill "\$daemon_pid" 2>/dev/null || true' EXIT
 for i in \$(seq 1 100); do test -S "\$GUIX_DAEMON_SOCKET" && break; sleep .1; done
-./pre-inst-env guile --no-auto-compile tests/ca-files-client.scm "$root/fixture.scm" "$root" v3
+status=0
+./pre-inst-env guile --no-auto-compile tests/ca-files-client.scm "$root/fixture.scm" "$root" v3 \
+  2>"$root/client3.err" || status=\$?
+cat "$root/client3.err" >&2
+exit \$status
 EOF
 unshare --user --map-root-user --mount bash -c \
   "mount --bind '$client3/store' '$store' && exec unshare --user --map-user=$(id -u) --map-group=$(id -g) bash '$root/client3-part.sh'"
@@ -202,5 +262,22 @@ test -e "$client3/store/$v3"
 # The server saw a NAR request for V3 (the fallback), and the file-level attempt.
 test "$(grep -c "^GET /nar/.*$v3" "$root/publish.log")" -ge 1
 test "$(grep -c "^GET /goonix/files/$v3" "$root/publish.log")" -ge 1
+expect "the client reported V3's fallback" \
+  test -n "$(fell_back "$root/client3.err" "$root/client3-daemon.log" | grep -F "'$v3'")"
+# A publisher whose lists have no directory entries (the proxy removes them,
+# as an older publisher never wrote them): this client falls back to the NAR
+# for the items with empty directories, and still substitutes them.
+for item in "$emptydir" "$onlydirs" "$emptyroot"; do
+  expect "$item: fell back to the NAR without directory entries" \
+    test -n "$(fell_back "$root/client3.err" "$root/client3-daemon.log" | grep -F "'$item'")"
+  expect "$item: its NAR was fetched" \
+    test "$(count "^GET /nar/.*$item" "$root/publish.log")" -ge 1
+  expect "$item: substituted into the fresh store" \
+    test -d "$client3/store/$item"
+done
+if test "$failures" -ne 0; then
+  printf 'FAIL: %s file-level checks failed\n' "$failures" >&2
+  exit 1
+fi
 completed=true
 printf 'CA-7 file-level substitution gate: PASS\n'
