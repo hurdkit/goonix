@@ -1,0 +1,95 @@
+;;; GNU Guix --- Functional package management for GNU
+;;; Copyright © 2026 the Guix authors
+
+(define-module (test-gexp-input-output)
+  #:use-module (guix gexp)
+  #:use-module (guix store)
+  #:use-module (guix monads)
+  #:use-module (guix grafts)
+  #:use-module (guix derivations)
+  #:use-module (guix packages)
+  #:use-module (guix build-system trivial)
+  #:use-module (guix tests)
+  #:use-module (gnu packages bootstrap)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-64))
+
+;;; An input that names an output, in a G-expression: that output is an
+;;; input of what the G-expression lowers to, however the input is written.
+;;; Written as '#$(gexp-input PACKAGE "OUTPUT")' or below 'file-append', the
+;;; builder got the file name of OUTPUT while the derivation had only "out"
+;;; as its input, so OUTPUT was missing where the builder ran.
+
+(test-begin "gexp-input-output")
+
+(define %store
+  (open-connection-for-tests))
+
+;; Grafts can trigger builds, and nothing is built here.
+(%graft? #f)
+
+(define two
+  ;; A package with two outputs.
+  (package
+    (name "two") (version "0") (source #f)
+    (build-system trivial-build-system)
+    (outputs '("out" "extra"))
+    (arguments
+     (list #:guile %bootstrap-guile
+           #:builder #~(begin (mkdir #$output) (mkdir #$output:extra))))
+    (home-page #f) (synopsis #f) (description #f) (license #f)))
+
+(define (lowered exp)
+  (run-with-store %store
+    (lower-gexp exp
+                #:guile-for-build
+                (package-derivation %store %bootstrap-guile))))
+
+(define (outputs-of-two exp)
+  "Return the sorted outputs of TWO that EXP, once lowered, has as inputs."
+  (let ((two (derivation-file-name (package-derivation %store two))))
+    (sort (delete-duplicates
+           (append-map (lambda (input)
+                         (if (string=? (derivation-file-name
+                                        (derivation-input-derivation input))
+                                       two)
+                             (derivation-input-sub-derivations input)
+                             '()))
+                       (lowered-gexp-inputs (lowered exp))))
+          string<?)))
+
+(define (names-extra? exp)
+  "Whether the builder of EXP holds the file name of TWO's \"extra\" output."
+  (string-contains (object->string (lowered-gexp-sexp (lowered exp)))
+                   (derivation->output-path (package-derivation %store two)
+                                            "extra")))
+
+(test-equal "ungexp with the output: the output is the input"
+  '("extra")
+  (outputs-of-two #~(symlink #$two:extra #$output)))
+
+(test-equal "a gexp-input in a list: the output is the input"
+  '("extra")
+  (outputs-of-two #~(symlink #$@(list (gexp-input two "extra")) #$output)))
+
+;; The reference itself stays an input, "out", as it was: the derivations of
+;; what is written this way and has the output as an input by other means do
+;; not change.
+(test-equal "ungexp of a gexp-input: the output is an input"
+  '("extra" "out")
+  (let ((exp #~(symlink #$(gexp-input two "extra") #$output)))
+    (and (names-extra? exp)
+         (outputs-of-two exp))))
+
+(test-equal "file-append over a gexp-input: the output is an input"
+  '("extra" "out")
+  (let ((exp #~(symlink #$(file-append (gexp-input two "extra") "/x")
+                        #$output)))
+    (and (names-extra? exp)
+         (outputs-of-two exp))))
+
+(test-equal "ungexp-native of a gexp-input: the output is an input"
+  '("extra" "out")
+  (outputs-of-two #~(symlink #+(gexp-input two "extra") #$output)))
+
+(test-end "gexp-input-output")

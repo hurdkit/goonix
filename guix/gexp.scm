@@ -1442,6 +1442,14 @@ The other arguments are as for 'derivation'."
        (if (direct-store-path? str)
            (cons ref result)
            result))
+      ;; goonix: an input that names an output, ungexp'd as it is or below
+      ;; 'file-append': that output is an input too.  REF stays as before.
+      (($ <gexp-input> (or (? gexp-input? inner)
+                           ($ <file-append> (? gexp-input? inner))) _ n?)
+       (add-reference-inputs
+        (%gexp-input (gexp-input-thing inner) (gexp-input-output inner)
+                     (or n? (gexp-input-native? inner)))
+        (cons ref result)))
       (($ <gexp-input> (? struct? thing) output n?)
        (if (lookup-compiler thing)
            ;; THING is a derivation, or a package, or an origin, etc.
