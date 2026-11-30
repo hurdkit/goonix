@@ -23,9 +23,11 @@ unchanged next to this file.
    `doc/goonix/`: evaluation in a container
    ([`pure-evaluation.md`](doc/goonix/pure-evaluation.md)), a Guix-native
    equivalent of flakes ([`flakes.md`](doc/goonix/flakes.md); the first
-   design is in [`flakes-design.md`](doc/goonix/flakes-design.md)), and a
+   design is in [`flakes-design.md`](doc/goonix/flakes-design.md)), a
    content-addressed store
-   ([`content-addressing.md`](doc/goonix/content-addressing.md)).
+   ([`content-addressing.md`](doc/goonix/content-addressing.md)), and
+   substitutes taken file by file
+   ([`file-level-substitution.md`](doc/goonix/file-level-substitution.md)).
 
 ## Using it
 
