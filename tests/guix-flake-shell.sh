@@ -71,7 +71,8 @@ sed -e "s|@MARKER@|$marker|" > "$project/flake.scm" <<'EOF2'
                                 '(("FLAKE_SHELL" . "default")))))
             (other . ,(shell (packages (list (tool "flake-shell-other")))
                              (environment
-                              '(("FLAKE_SHELL" . "other"))))))))))
+                              '(("FLAKE_SHELL" . "other")
+                                ("FLAKE_QUOTED" . "a \"b\" $c `d` \\e"))))))))))
 EOF2
 git -C "$project" init -q
 git -C "$project" add flake.scm
@@ -82,6 +83,19 @@ show='echo "$FLAKE_SHELL"; ls "$GUIX_ENVIRONMENT/bin"'
 test "$(guix shell --bootstrap "$project#other" -- "$SHELL" -c "$show")" \
      = "other
 flake-shell-other"
+test ! -e "$marker"
+
+# '--search-paths' prints what the shell sets, its own variables included,
+# so that what reads it, such as direnv's 'use guix', gets the environment
+# of the shell.  Each value is taken as it is.
+guix shell --bootstrap "$project#other" --search-paths > "$project/paths"
+grep '^export FLAKE_SHELL="other"$' "$project/paths"
+variables='printf "%s|%s" "$FLAKE_SHELL" "$FLAKE_QUOTED"'
+test "$(. "$project/paths"; eval "$variables")" = 'other|a "b" $c `d` \e'
+test "$(. "$project/paths"; eval "$variables")" \
+     = "$(guix shell --bootstrap "$project#other" -- "$SHELL" -c "$variables")"
+(cd "$project"; guix shell --bootstrap . --search-paths) > "$project/paths"
+grep '^export FLAKE_SHELL="default"$' "$project/paths"
 test ! -e "$marker"
 
 # A directory alone names its default shell.

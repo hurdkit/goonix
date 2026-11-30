@@ -48,7 +48,8 @@
             flake-deploy
 
             resolve-flake-shell-reference
-            flake-default-shell-options))
+            flake-default-shell-options
+            show-environment-variables))
 
 ;;;
 ;;; Options.
@@ -327,6 +328,25 @@ without arguments enters."
     (append (or (flake-shell-options directory 'default opts #f #t)
                 (leave (G_ "'~a' has no shell named 'default'~%") file))
             opts)))
+
+(define (show-environment-variables variables)
+  "Display, for '--search-paths', the definitions of VARIABLES in Bash
+syntax: pairs of names and values that the shell sets, a flake shell's own
+and those of '--preserve=NAME=VALUE'.  The shell sets them before it adds
+the search paths, so they come first, and each value is quoted to be taken
+as it is."
+  (define (quoted value)
+    (string-concatenate
+     (map (lambda (char)
+            (if (memv char '(#\\ #\" #\$ #\`))
+                (string #\\ char)
+                (string char)))
+          (string->list value))))
+
+  (for-each (match-lambda
+              ((name . value)
+               (format #t "export ~a=\"~a\"~%" name (quoted value))))
+            variables))
 
 ;;;
 ;;; The command.
