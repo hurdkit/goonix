@@ -85,13 +85,20 @@ and the Guile that runs Guix can be mounted without the rest of the host."
     (let* ((port   (apply open-pipe* OPEN_READ %git "-C" directory arguments))
            (output (get-string-all port)))
       (and (zero? (close-pipe port)) output)))
+  (define (head)
+    ;; goonix: an unborn HEAD is an expected state, not a user-facing error.
+    (let* ((port   (parameterize ((current-error-port (%make-void-port "w")))
+                     (open-pipe* OPEN_READ %git "-C" directory
+                                 "rev-parse" "HEAD")))
+           (output (get-string-all port)))
+      (and (zero? (close-pipe port)) output)))
 
   (and (file-exists? (string-append directory "/.git"))
        (let ((changes (git "status" "--porcelain" "--untracked-files=no"
                            "--ignore-submodules=all" "--" ".")))
          (and changes
               (string-null? (string-trim-both changes))
-              (and=> (git "rev-parse" "HEAD") string-trim-right)))))
+              (and=> (head) string-trim-right)))))
 
 (define (tracked-files directory)
   "Return the names, relative to DIRECTORY, of the files below it that are in
