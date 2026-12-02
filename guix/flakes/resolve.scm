@@ -20,6 +20,7 @@
   #:use-module ((guix utils) #:select (cache-directory))
   #:use-module ((guix build utils) #:select (mkdir-p))
   #:use-module (gcrypt hash)
+  #:autoload   (git structs) (git-error-message)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (rnrs bytevectors)
@@ -194,6 +195,19 @@ the S-expression of the lock it carries, or #f."
   ;; there.
   (siblings  entry-siblings (default #f)))
 
+(define (call-with-locked-commit subject place commit update thunk)
+  "Call THUNK, which fetches COMMIT from PLACE, a URL or a directory, because
+the lock records it for SUBJECT.  When PLACE does not give it, say so: Git's
+own words, \"object not found\" for one, do not tell that the commit came
+from the lock.  UPDATE is the command that moves the lock."
+  (catch 'git-error
+    thunk
+    (lambda (key error)
+      (raise (formatted-message
+              (G_ "~a: '~a' does not give commit ~a, which the lock records \
+(Git: ~a); '~a' moves the lock to what is there")
+              subject place commit (git-error-message error) update)))))
+
 (define* (resolve-flake-lock directory
                              #:key previous (update '()) (overrides '()))
   "Return the lock of the flake in DIRECTORY.  PREVIOUS is the lock it had,
@@ -325,19 +339,33 @@ them.  OVERRIDES is an alist of names of inputs of the flake and the
               (G_ "input '~a' is a local path, '~a', in a flake that comes \
 from a repository")
               (flake-input-name input) (flake-input-path input))))
-    (let* ((commit (or (flake-input-commit input)
-                       (and old (lock-node-commit old))))
-           (tree   (case (flake-input-type input)
-                     ((git)
-                      (fetch-git-tree (flake-input-url input)
-                                      #:branch (flake-input-branch input)
-                                      #:tag (flake-input-tag input)
-                                      #:commit commit))
+    (let* ((locked (and old (not (flake-input-commit input))
+                        (not (flake-input-worktree? input))
+                        (lock-node-commit old)))
+           (commit (or (flake-input-commit input) locked))
+           (place  (case (flake-input-type input)
+                     ((git) (flake-input-url input))
                      ((local)
-                      (fetch-local-tree
-                       (absolute-path (flake-input-path input) base)
-                       #:commit commit
-                       #:worktree? (flake-input-worktree? input))))))
+                      (absolute-path (flake-input-path input) base))))
+           (get    (lambda ()
+                     (case (flake-input-type input)
+                       ((git)
+                        (fetch-git-tree place
+                                        #:branch (flake-input-branch input)
+                                        #:tag (flake-input-tag input)
+                                        #:commit commit))
+                       ((local)
+                        (fetch-local-tree
+                         place
+                         #:commit commit
+                         #:worktree? (flake-input-worktree? input))))))
+           (name   (symbol->string (flake-input-name input)))
+           (tree   (if locked
+                       (call-with-locked-commit
+                        (string-append "input '" name "'") place locked
+                        (string-append "guix flake update " name)
+                        get)
+                       (get))))
       (when (and old (lock-node-tree-hash old)
                  (not (equal? (tree-hash tree) (lock-node-tree-hash old))))
         (raise (formatted-message
@@ -826,15 +854,25 @@ DIRECTORY: its URL, or the absolute name of its directory."
   "Return the tree of NODE, a node of the lock of the flake in DIRECTORY, at
 the recorded commit.  Nothing is looked up on the network when the cache has
 that commit.  Raise an error if the files do not have the recorded hash."
-  (let ((tree (case (lock-node-type node)
-                ((git)
-                 (fetch-git-tree (lock-node-url node)
-                                 #:commit (lock-node-commit node)))
-                ((local)
-                 (fetch-local-tree
-                  (node-directory node directory)
-                  #:commit (lock-node-commit node)
-                  #:worktree? (lock-node-worktree? node))))))
+  (let* ((place (case (lock-node-type node)
+                  ((git) (lock-node-url node))
+                  ((local) (node-directory node directory))))
+         (get   (lambda ()
+                  (case (lock-node-type node)
+                    ((git)
+                     (fetch-git-tree place
+                                     #:commit (lock-node-commit node)))
+                    ((local)
+                     (fetch-local-tree
+                      place
+                      #:commit (lock-node-commit node)
+                      #:worktree? (lock-node-worktree? node))))))
+         (tree  (if (lock-node-worktree? node)
+                    (get)
+                    (call-with-locked-commit
+                     (string-append "'" (lock-node-id node) "'") place
+                     (lock-node-commit node) "guix flake update"
+                     get))))
     (unless (or (lock-node-worktree? node)
                 (equal? (tree-hash tree) (lock-node-tree-hash node)))
       (raise (formatted-message

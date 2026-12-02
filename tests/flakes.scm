@@ -21,7 +21,12 @@
   #:use-module (guix tests gnupg)
   #:use-module ((guix utils) #:select (call-with-temporary-directory))
   #:use-module ((guix build utils)
-                #:select (mkdir-p which with-directory-excursion))
+                #:select (delete-file-recursively
+                          mkdir-p which with-directory-excursion))
+  #:use-module ((guix diagnostics)
+                #:select (formatted-message?
+                          formatted-message-string
+                          formatted-message-arguments))
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (ice-9 popen)
@@ -361,6 +366,41 @@ which is made if need be; commit, and return the commit."
       (and (raises? (lock-node-tree (node-of (read-flake-lock file) 'dep)
                                     project))
            (raises? (lock-flake project))))))
+
+(test-assert "a locked commit that its place does not give is named, with the lock"
+  (with-workspace directory
+    (let* ((dep     (string-append directory "/dep"))
+           (commit  (commit! dep `("flake.scm" . ,(flake))))
+           (project (project! (string-append directory "/project")
+                              `(dep (local ,dep))))
+           (lock    (lock-flake project))
+           (says?   (lambda (thunk)
+                      ;; Whether THUNK raises a message with the commit, the
+                      ;; lock and the way out.
+                      (guard (c ((formatted-message? c)
+                                 (let ((text (apply format #f
+                                                    (formatted-message-string c)
+                                                    (formatted-message-arguments
+                                                     c))))
+                                   (and (string-contains text commit)
+                                        (string-contains text
+                                                         "the lock records")
+                                        (string-contains text
+                                                         "guix flake update")
+                                        #t))))
+                        (thunk)
+                        #f))))
+      ;; The control: the checkout has the commit.
+      (lock-node-tree (node-of lock 'dep) project)
+      ;; The same place with another history, and a cache that never saw
+      ;; the first: a checkout made elsewhere.
+      (delete-file-recursively dep)
+      (commit! dep `("flake.scm" . ,(flake)) '("other" . "history"))
+      (parameterize ((%repository-cache-directory
+                      (string-append directory "/another-cache")))
+        (and (says? (lambda ()
+                      (lock-node-tree (node-of lock 'dep) project)))
+             (says? (lambda () (lock-flake project))))))))
 
 (test-assert "two repositories are resolved independently"
   (with-workspace directory
