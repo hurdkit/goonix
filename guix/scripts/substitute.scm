@@ -721,7 +721,9 @@ This requires that, in the case that FROM is a directory, it is readable."
       (_ #f)))
 
   (define deduplicate?
-    (find-daemon-option "deduplicate"))
+    ;; goonix: the daemon sends textual "yes" or "no"; every string is true
+    ;; to 'if', so convert it before passing it to download-nar.
+    (string=? (or (find-daemon-option "deduplicate") "yes") "yes"))
 
   (define reply-port
     ;; Port used to reply to the daemon.

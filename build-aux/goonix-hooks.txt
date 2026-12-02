@@ -1,7 +1,7 @@
 # Upstream files that goonix changes, with the lines added and removed.
 # Checked by build-aux/check-goonix-hooks.sh; rewrite with --record.
 .gitignore 8 0
-Makefile.am 17 0
+Makefile.am 18 0
 build-aux/build-self.scm 23 2
 build-aux/pre-inst-env.in 3 0
 build-aux/test-env.in 50 8
@@ -23,7 +23,7 @@ guix/scripts/perform-download.scm 13 7
 guix/scripts/processes.scm 14 4
 guix/scripts/publish.scm 47 0
 guix/scripts/shell.scm 21 6
-guix/scripts/substitute.scm 29 7
+guix/scripts/substitute.scm 32 8
 guix/scripts/system.scm 13 1
 guix/store.scm 37 3
 m4/guix.m4 4 0
@@ -46,3 +46,4 @@ tests/channels.scm 9 1
 tests/import/egg.scm 6 0
 tests/import/opam.scm 4 0
 tests/publish.scm 7 0
+tests/substitute.scm 41 0

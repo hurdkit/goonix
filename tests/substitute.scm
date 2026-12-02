@@ -555,6 +555,47 @@ System: mips64el-linux\n")))
       (lambda ()
         (guix-substitute "--substitute")))))
 
+(test-equal "substitute, deduplicate=no is false" ; goonix: textual daemon options
+  '(#f "Substitutable data.")
+  (let ((script-module (resolve-module '(guix scripts substitute)))
+        (substitutes-module (resolve-module '(guix substitutes)))
+        (deduplicated? #f)
+        (destination (string-append (%store-prefix)
+                                    "/substitute-no-deduplication")))
+    (let ((find-option (module-ref script-module 'find-daemon-option))
+          (dump/deduplicate (module-ref substitutes-module
+                                       'dump-file/deduplicate)))
+      (dynamic-wind
+        (lambda ()
+          (module-set! script-module 'find-daemon-option
+                       (lambda (option)
+                         (if (string=? option "deduplicate")
+                             "no"
+                             (find-option option))))
+          (module-set! substitutes-module 'dump-file/deduplicate
+                       (lambda args
+                         (set! deduplicated? #t)
+                         (apply dump-file args))))
+        (lambda ()
+          (with-narinfo (string-append %narinfo "Signature: "
+                                       (signature-field %narinfo))
+            (dynamic-wind
+              (const #t)
+              (lambda ()
+                (request-substitution
+                 (string-append (%store-prefix)
+                                "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo")
+                 destination)
+                (list deduplicated?
+                      (call-with-input-file destination get-string-all)))
+              (lambda ()
+                (false-if-exception
+                 (delete-file-recursively destination))))))
+        (lambda ()
+          (module-set! script-module 'find-daemon-option find-option)
+          (module-set! substitutes-module 'dump-file/deduplicate
+                       dump/deduplicate))))))
+
 (test-equal "substitute, authorized key"
   '("Substitutable data." 1 #o444)
   (with-narinfo (string-append %narinfo "Signature: "
