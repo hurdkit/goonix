@@ -152,11 +152,12 @@ test "$(guix shell --bootstrap "$project" --root="$root" -- \
          "$shell" -c 'printf %s "$FLAKE_ROOT_ENVIRONMENT"')" = present
 test -L "$root"
 profile="$(readlink "$root")"
-guile -c '(use-modules (guix store) (guix store roots))
-(let ((root (car (command-line))) (profile (cadr (command-line))))
+FLAKE_TEST_ROOT="$root" FLAKE_TEST_PROFILE="$profile" \
+  guile -c '(use-modules (guix store) (guix store roots))
+(let ((root (getenv "FLAKE_TEST_ROOT"))
+      (profile (getenv "FLAKE_TEST_PROFILE")))
   (with-store store
-    (exit (if (member (cons root profile) (find-roots store)) 0 1))))' \
-  "$root" "$profile"
+    (exit (if (member (cons root profile) (find-roots store)) 0 1))))'
 
 # Guile's paths choose code too.  A 'guix' command that is wrapped exports
 # its own, as the one of this test does, and a program of the shell that
