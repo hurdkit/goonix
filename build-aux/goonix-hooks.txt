@@ -6,7 +6,7 @@ build-aux/build-self.scm 23 2
 build-aux/pre-inst-env.in 3 0
 build-aux/test-env.in 50 8
 config-daemon.ac 25 0
-gnu/build/image.scm 9 4
+gnu/build/image.scm 4 1
 gnu/local.mk 4 0
 guix/config.scm.in 4 0
 guix/derivations.scm 42 2
