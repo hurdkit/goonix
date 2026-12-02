@@ -175,14 +175,18 @@ with it `--option=NAME=VALUE` and `--override-input=NAME=SPEC`.
 
 A flake shell keeps the caller's session, but not what chooses the code
 that runs. Unless it is `--pure` or a `--container`, `guix shell
-DIRECTORY[#NAME]` does not pass on the caller's `LD_LIBRARY_PATH` and
-`PYTHONPATH`, and sets `NIX_STORE` to the store of this Guix, which its
-tools, such as the linker wrapper, read. The shell's `environment` decides
-otherwise for a variable it names: `("NAME" . "VALUE")` sets it, `("NAME"
-. #f)` unsets it, `("NAME" . #t)` keeps what the caller has. On the
-command line, `-E REGEXP` (`--preserve`) keeps the caller's value of a
-variable whose name matches. `guix shell` of packages, without a flake,
-passes everything on, as upstream.
+DIRECTORY[#NAME]` does not pass on the caller's `LD_LIBRARY_PATH`,
+`PYTHONPATH`, `GUILE_LOAD_PATH`, `GUILE_LOAD_COMPILED_PATH` and
+`GUILE_EXTENSIONS_PATH`, and sets `NIX_STORE` to the store of this Guix,
+which its tools, such as the linker wrapper, read. (A `guix` command that
+is wrapped exports Guile's paths for itself; a program of the shell that
+embeds Guile, such as gdb, would load the modules of that Guix.) What the
+shell's own profile adds to these variables is there as in any shell. The
+shell's `environment` decides otherwise for a variable it names: `("NAME"
+. "VALUE")` sets it, `("NAME" . #f)` unsets it, `("NAME" . #t)` keeps what
+the caller has. On the command line, `-E REGEXP` (`--preserve`) keeps the
+caller's value of a variable whose name matches. `guix shell` of packages,
+without a flake, passes everything on, as upstream.
 
 `guix shell DIRECTORY --search-paths` prints what the shell sets: `unset
 NAME` or `export NAME="VALUE"` for the variables above, those of its

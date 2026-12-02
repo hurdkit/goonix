@@ -327,9 +327,14 @@ unprivileged user namespaces~%")))
   ;; chooses the code that runs: an inherited LD_LIBRARY_PATH comes before
   ;; every RUNPATH, a PYTHONPATH before every module of the profile, and
   ;; NIX_STORE tells the tools of Guix, such as the linker wrapper, where the
-  ;; store is.
+  ;; store is.  Guile's paths are the modules and extensions of whoever
+  ;; exported them, which a 'guix' command that is wrapped does for itself:
+  ;; a program of the shell that embeds Guile, such as gdb, would load them.
   (list (cons "LD_LIBRARY_PATH" (const #f))
         (cons "PYTHONPATH" (const #f))
+        (cons "GUILE_LOAD_PATH" (const #f))
+        (cons "GUILE_LOAD_COMPILED_PATH" (const #f))
+        (cons "GUILE_EXTENSIONS_PATH" (const #f))
         (cons "NIX_STORE" %store-prefix)))
 
 (define (flake-shell-variables environment opts)

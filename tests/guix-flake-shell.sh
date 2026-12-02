@@ -144,6 +144,26 @@ test "$(callers guix shell --bootstrap guile-bootstrap -- \
 		"$shell" -c "$variables")" \
      = "/caller/lib|/caller/python|/caller/store|caller"
 
+# Guile's paths choose code too.  A 'guix' command that is wrapped exports
+# its own, as the one of this test does, and a program of the shell that
+# embeds Guile would load the modules of that Guix.
+guile_variables='printf "%s|%s|%s" "${GUILE_LOAD_PATH-unset}" \
+  "${GUILE_LOAD_COMPILED_PATH-unset}" "${GUILE_EXTENSIONS_PATH-unset}"'
+guile_callers ()
+{
+    env GUILE_EXTENSIONS_PATH=/caller/extensions "$@"
+}
+test "$(guile_callers guix shell --bootstrap "$project" -- \
+		      "$shell" -c "$guile_variables")" = "unset|unset|unset"
+test "$(guile_callers guix shell --bootstrap -E '^GUILE_EXTENSIONS_PATH$' \
+		      "$project" -- "$shell" -c "$guile_variables")" \
+     = "unset|unset|/caller/extensions"
+# A shell of packages has them all, as upstream.
+case "$(guile_callers guix shell --bootstrap guile-bootstrap -- \
+		      "$shell" -c "$guile_variables")" in
+    unset\|*|*\|unset\|*|*\|unset) false;;
+esac
+
 # A directory alone names its default shell.
 test "$(guix shell --bootstrap "$project" -- "$SHELL" -c "$show")" \
      = "default
