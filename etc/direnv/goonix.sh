@@ -30,8 +30,11 @@ use_goonix() {
     done
   } | sha256sum)
   key=${key%% *}
-  cache=$layout/goonix-$key.env
-  root=$layout/goonix-$key
+  local reference_key
+  reference_key=$(printf '%s' "$ref" | sha256sum)
+  reference_key=${reference_key%% *}
+  cache=$layout/goonix-$reference_key-$key.env
+  root=$layout/goonix-$reference_key-$key
 
   if [[ -r $cache && -L $root ]]; then
     profile=$(readlink -- "$root") || profile=
@@ -51,7 +54,8 @@ use_goonix() {
   mkdir -p -- "$layout"
   # A Nix caller's store would send goonix's linker wrapper to /nix/store.
   # The flake shell sets NIX_STORE itself; this unset only affects guix.
-  if ! out=$(env -u NIX_STORE guix shell "$ref" --root="$root" --search-paths); then    log_error "goonix: could not make the shell of $ref"
+  if ! out=$(env -u NIX_STORE guix shell "$ref" --root="$root" --search-paths); then
+    log_error "goonix: could not make the shell of $ref"
     return 1
   fi
   if [[ ! -L $root ]]; then
@@ -68,8 +72,9 @@ use_goonix() {
   fi
 
   # Entered shells set GUIX_ENVIRONMENT; --search-paths prints no such line.
-  # Supply the root that names that same profile.  Accept only the variable
-  # assignments guix documents, rather than evaluating arbitrary commands.
+  # Supply the root that names that same profile.  Reject error text or other
+  # output that is not an assignment.  Evaluation still expands the shell
+  # forms in values, such as ${PATH:+:}$PATH, exactly as 'use guix' does.
   local assignments=$out line valid=true
   while IFS= read -r line; do
     [[ $line =~ ^(unset\ [a-zA-Z_][a-zA-Z0-9_]*|export\ [a-zA-Z_][a-zA-Z0-9_]*=\".*\")$ ]] || valid=false
@@ -91,5 +96,15 @@ use_goonix() {
     return 1
   fi
   mv -f -- "$temporary" "$cache"
+
+  # Only a completed environment may replace older ones of this reference.
+  # Other references in the same .envrc keep their roots and caches.
+  local old
+  for old in "$layout/goonix-$reference_key"-*.env; do
+    [[ -e $old && $old != "$cache" ]] && rm -f -- "$old"
+  done
+  for old in "$layout/goonix-$reference_key"-*; do
+    [[ -L $old && $old != "$root" ]] && rm -f -- "$old"
+  done
   eval "$assignments"
 }

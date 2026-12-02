@@ -69,7 +69,7 @@ sed -e "s|@MARKER@|$marker|" > "$project/flake.scm" <<'EOF2'
     (shells (default . ,(shell (packages (list (tool "flake-shell-default")))
                                (environment
                                 '(("FLAKE_SHELL" . "default")
-                                  ("FOLLOWUPS_ROOT" . "present")))))
+                                  ("FLAKE_ROOT_ENVIRONMENT" . "present")))))
             (other . ,(shell (packages (list (tool "flake-shell-other")))
                              (environment
                               '(("FLAKE_SHELL" . "other")
@@ -148,7 +148,8 @@ test "$(callers guix shell --bootstrap guile-bootstrap -- \
 # A new root is registered on the first run of a flake shell.  Its profile
 # was built already, but entering it must still have a store connection.
 root="$project/profile-root"
-guix shell --bootstrap "$project" --root="$root" -- true
+test "$(guix shell --bootstrap "$project" --root="$root" -- \
+         "$shell" -c 'printf %s "$FLAKE_ROOT_ENVIRONMENT"')" = present
 test -L "$root"
 profile="$(readlink "$root")"
 guile -c '(use-modules (guix store) (guix store roots))
@@ -156,8 +157,6 @@ guile -c '(use-modules (guix store) (guix store roots))
   (with-store store
     (exit (if (member (cons root profile) (find-roots store)) 0 1))))' \
   "$root" "$profile"
-test "$(guix shell --bootstrap "$project" -- \
-         "$shell" -c 'printf %s "$FOLLOWUPS_ROOT"')" = present
 
 # Guile's paths choose code too.  A 'guix' command that is wrapped exports
 # its own, as the one of this test does, and a program of the shell that

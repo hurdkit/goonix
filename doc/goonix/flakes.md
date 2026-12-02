@@ -205,7 +205,15 @@ keeps their environment in `.direnv` under a key made from the reference
 and those files, and uses it only while its profile exists. The profile is
 registered as a collector root through the key's symlink;
 `GUIX_ENVIRONMENT` names that symlink, as in an entered shell. A failed
-`guix` call is reported and no new environment is cached.
+`guix` call is reported and no new environment is cached. After a successful
+refresh, older cache files and roots of that reference are removed; another
+reference used by the same `.envrc` keeps its own.
+
+A newer `guix` command, or a local input that changed without a new
+`guix.lock`, does not change this key. To force a new shell, remove the
+reference's cache file and root link under `.direnv` and run `direnv reload`;
+`direnv reload` after a watched file changes also makes the function run,
+but the content key must change for a new shell to be made.
 
 For `guix system`, `guix home` and `guix deploy` the evaluator runs the
 command itself, with the output in the place of the file, as far as the

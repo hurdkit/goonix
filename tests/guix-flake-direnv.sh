@@ -88,6 +88,9 @@ test_cache_and_isolation ()
     mkdir -p "$directory"
     make_fake_guix "$directory"
     printf '(flake)\n' > "$directory/flake.scm"
+    mkdir -p "$directory/other"
+    printf '(flake)\n' > "$directory/other/flake.scm"
+    printf 'lock\n' > "$directory/other/guix.lock"
     printf 'lock\n' > "$directory/guix.lock"
     printf 'local\n' > "$directory/flake.local.scm"
     export GOONIX_TEST_PROJECT="$directory"
@@ -136,12 +139,22 @@ test_cache_and_isolation ()
     test "$(grep -c '^call ' "$GOONIX_TEST_LOG")" -eq 2
     mv "$directory/profile-away" "$directory/profile-one"
 
-    # A changed input selects another cache and root.
-    printf 'changed\n' >> "$directory/flake.scm"
-    use_goonix
-    test "$(grep -c '^call ' "$GOONIX_TEST_LOG")" -eq 3
+    # A changed input replaces this reference's old cache and root.  Another
+    # reference in the same .envrc has its own namespace and is kept.
+    local old_root
+    old_root=$(find .direnv -type l -name 'goonix-*' | head -1)
+    use_goonix ./other#special
     test "$(find .direnv -name 'goonix-*.env' | wc -l)" -eq 2
     test "$(find .direnv -type l -name 'goonix-*' | wc -l)" -eq 2
+    local other_root=$GUIX_ENVIRONMENT
+    printf 'changed\n' >> "$directory/flake.scm"
+    use_goonix
+    test "$(grep -c '^call ' "$GOONIX_TEST_LOG")" -eq 4
+    test "$(find .direnv -name 'goonix-*.env' | wc -l)" -eq 2
+    test "$(find .direnv -type l -name 'goonix-*' | wc -l)" -eq 2
+    test ! -e "$old_root"
+    test -L "$other_root"
+    test -r "${other_root}.env"
 }
 
 test_failure_and_alternate_ref ()
