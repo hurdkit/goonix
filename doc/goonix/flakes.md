@@ -193,7 +193,19 @@ NAME` or `export NAME="VALUE"` for the variables above, those of its
 `environment` and of `--preserve=NAME=VALUE`, each value quoted to be
 taken as it is, then the search paths of its profile, in the order the
 shell applies them. What evaluates that output, such as direnv's `use
-guix`, gets the environment of the shell.
+guix`, gets the environment of the shell. It does not print
+`GUIX_ENVIRONMENT`; the direnv function below sets it from the root it
+makes.
+
+For direnv, source `etc/direnv/goonix.sh` from `~/.direnvrc` and write `use
+goonix [DIRECTORY[#SHELL]]` in `.envrc`. The function enters that flake's
+shell with `guix shell REF --search-paths`, without passing on a caller's
+`NIX_STORE`. It watches `flake.scm`, `guix.lock` and `flake.local.scm`,
+keeps their environment in `.direnv` under a key made from the reference
+and those files, and uses it only while its profile exists. The profile is
+registered as a collector root through the key's symlink;
+`GUIX_ENVIRONMENT` names that symlink, as in an entered shell. A failed
+`guix` call is reported and no new environment is cached.
 
 For `guix system`, `guix home` and `guix deploy` the evaluator runs the
 command itself, with the output in the place of the file, as far as the

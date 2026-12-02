@@ -1,7 +1,7 @@
 # Upstream files that goonix changes, with the lines added and removed.
 # Checked by build-aux/check-goonix-hooks.sh; rewrite with --record.
 .gitignore 8 0
-Makefile.am 15 0
+Makefile.am 17 0
 build-aux/build-self.scm 23 2
 build-aux/pre-inst-env.in 3 0
 build-aux/test-env.in 50 8
