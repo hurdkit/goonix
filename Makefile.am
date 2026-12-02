@@ -642,6 +642,9 @@ SCM_TESTS =					\
   tests/uuid.scm				\
   tests/workers.scm
 
+# goonix: the root image's store database.
+SCM_TESTS += tests/image-size.scm
+
 if HAVE_GUILE_LIB
 SCM_TESTS += tests/import/go.scm
 else

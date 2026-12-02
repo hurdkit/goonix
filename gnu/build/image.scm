@@ -70,10 +70,15 @@
   "Given the ROOT directory, evaluate and return its size.  As this doesn't
 take the partition metadata size into account, take a MARGIN.  As this in
 turn doesn't take any constant overhead into account, force a 1-MiB minimum."
-  (max (ash 1 20)
-       ;; without inexact->exact, 'guess can result in an error like that:
-       ;; "Wrong type (expecting exact integer): 7179941140.0".
-       (inexact->exact (round (* (+ 1. margin) (file-size root))))))
+  ;; goonix: reserve fixed file-system overhead for the store database too.
+  (let ((database (string-append root "/var/guix/db/db.sqlite")))
+    (max (ash 1 20)
+         ;; without inexact->exact, 'guess can result in an error like that:
+         ;; "Wrong type (expecting exact integer): 7179941140.0".
+         (inexact->exact
+          (round (* (+ 1. margin)
+                    (+ (file-size root)
+                       (if (file-exists? database) (* 4 (ash 1 20)) 0))))))))
 
 (define* (make-btrfs-image partition target root)
   "Handle the creation of BTRFS partition images. See
