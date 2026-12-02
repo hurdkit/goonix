@@ -14,6 +14,7 @@
   #:use-module (guix flakes resolve)
   #:use-module (guix flakes syntax)
   #:use-module (guix flakes evaluate)
+  #:use-module (guix flakes support)
   #:use-module ((guix pure-eval) #:select (pure-eval-supported? call-with-evaluator))
   #:use-module ((guix scripts flake) #:select (flake-package-derivation))
   #:use-module ((guix git) #:select (%repository-cache-directory))

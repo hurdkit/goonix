@@ -200,7 +200,8 @@ not change it."
   (define selected
     ;; Each file, and the directories that lead to it.  All of them must be
     ;; directories of the tree itself: a symbolic link among them would
-    ;; lead elsewhere.
+    ;; lead elsewhere.  A pair's cdr is true only for a selected directory,
+    ;; not for a directory that merely leads to a named file.
     (append-map
      (lambda (file)
        (let loop ((parts (components file)) (directory source) (result '()))
@@ -209,7 +210,10 @@ not change it."
             (let ((name (string-append directory "/" last)))
               (unless (false-if-exception (lstat name))
                 (error "source-set: no such file in the tree" file))
-              (cons name result)))
+              (cons (cons name
+                          (eq? 'directory
+                               (stat:type (lstat name))))
+                    result)))
            ((head . tail)
             (let ((name (string-append directory "/" head)))
               (unless (eq? 'directory
@@ -217,19 +221,21 @@ not change it."
                                   stat:type))
                 (error "source-set: reached through something that is not \
 a directory of the tree" file))
-              (loop tail name (cons name result)))))))
+              (loop tail name (cons (cons name #f) result)))))))
      files))
 
   (define (below-selected? file)
-    ;; A selected directory is taken whole.
-    (any (lambda (name)
-           (string-prefix? (string-append name "/") file))
+    ;; A selected directory is taken whole; a directory that only leads to a
+    ;; named file is not.
+    (any (lambda (entry)
+           (and (cdr entry)
+                (string-prefix? (string-append (car entry) "/") file)))
          selected))
 
   (with-store store
     (add-to-store store "source-set" #t "sha256" source
                   #:select? (lambda (file stat)
-                              (or (member file selected)
+                              (or (assoc file selected)
                                   (below-selected? file))))))
 
 ;; What 'guix shell' enters.
