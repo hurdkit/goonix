@@ -209,13 +209,15 @@ from the lock.  UPDATE is the command that moves the lock."
               subject place commit (git-error-message error) update)))))
 
 (define* (resolve-flake-lock directory
-                             #:key previous (update '()) (overrides '()))
+                             #:key previous (update '()) (overrides '())
+                             (refresh '()))
   "Return the lock of the flake in DIRECTORY.  PREVIOUS is the lock it had,
 or #f: an input whose declaration still matches keeps its commit, and its
 tree must still have the recorded hash.  UPDATE is #t, to ignore PREVIOUS, or
 a list of names of inputs of the flake to resolve anew, with everything below
 them.  OVERRIDES is an alist of names of inputs of the flake and the
-<flake-input> that replaces the source of each."
+<flake-input> that replaces the source of each.  REFRESH names root inputs
+whose old node and tree hash must not constrain a command-line override."
   (define root (canonicalize-path directory))
 
   (define nodes (make-hash-table))                ;ID -> <lock-node>
@@ -329,9 +331,10 @@ them.  OVERRIDES is an alist of names of inputs of the flake and the
           (as (or (flake-input-as input) (lock-edge-as edge)))
           (same-as #f))))))
 
-  (define (fetch input base old)
+  (define (fetch input base old fresh?)
     ;; Fetch INPUT, declared by a flake in BASE, at the commit of OLD if
-    ;; there is one, and return the tree.
+    ;; there is one, and return the tree.  A fresh override does not use
+    ;; the old commit or its tree hash.
     (when (and (eq? 'local (flake-input-type input)) (not base))
       ;; Whoever publishes a flake does not get to name directories of the
       ;; machine that uses it.
@@ -339,7 +342,7 @@ them.  OVERRIDES is an alist of names of inputs of the flake and the
               (G_ "input '~a' is a local path, '~a', in a flake that comes \
 from a repository")
               (flake-input-name input) (flake-input-path input))))
-    (let* ((locked (and old (not (flake-input-commit input))
+    (let* ((locked (and old (not fresh?) (not (flake-input-commit input))
                         (not (flake-input-worktree? input))
                         (lock-node-commit old)))
            (commit (or (flake-input-commit input) locked))
@@ -366,7 +369,7 @@ from a repository")
                         (string-append "guix flake update " name)
                         get)
                        (get))))
-      (when (and old (lock-node-tree-hash old)
+      (when (and old (not fresh?) (lock-node-tree-hash old)
                  (not (equal? (tree-hash tree) (lock-node-tree-hash old))))
         (raise (formatted-message
                 (G_ "input '~a': the files of commit ~a do not have the \
@@ -419,7 +422,7 @@ hash that the lock records")
            (lock-edge (inherit (copy-edge edge)) (kind 'pinned)))
          (flake-lock-inputs other)))
 
-  (define (fetch-entry declared decision old ancestors pinned?)
+  (define (fetch-entry declared decision old ancestors pinned? fresh?)
     ;; Return the entry of DECLARED, an input that DECISION, from the flake
     ;; that uses the tree it is declared in, lets stand (#f), points at a
     ;; node (to ID KIND TARGET), or replaces (replace INPUT BASE KIND
@@ -437,7 +440,7 @@ hash that the lock records")
                          'same-as (flake-input-same-as input))
                  (values input kind target)))
             ((old)  (and old (same-declaration? input base old) old))
-            ((tree) (fetch input base old))
+            ((tree) (fetch input base old fresh?))
             ((what inputs carried) (tree-declarations tree))
             ((key)  (cons (input-origin input base) (tree-commit tree))))
          (match (assoc key ancestors)
@@ -504,7 +507,8 @@ source")
                  (options (flake-input-options declared)))))
 
   (define* (resolve-inputs inputs base old-edges decide ancestors pinned?
-                           #:key (keep-old? (const #t)) (known! (const #t)))
+                           #:key (keep-old? (const #t)) (known! (const #t))
+                           (fresh '()))
     ;; Resolve INPUTS, the inputs of one flake in BASE, and return its
     ;; edges.  OLD-EDGES are the edges the previous lock has for that
     ;; flake; KEEP-OLD? tells, for a name, whether to look there.  DECIDE
@@ -528,7 +532,8 @@ source")
                                         ,(if pinned? 'pinned 'direct)
                                         #f #f))
                           (old-node (flake-input-name input))
-                          ancestors pinned?))
+                          ancestors pinned?
+                          (memq (flake-input-name input) fresh)))
            inputs))
 
     (define siblings                              ;name -> ID
@@ -660,6 +665,7 @@ which is not an input of the flake that says so")
             declared root
             (if previous (flake-lock-inputs previous) '())
             root-decision '() #f
+            #:fresh refresh
             #:keep-old? (lambda (name)
                           (not (or (eq? update #t) (memq name updated))))
             ;; What is below the inputs of the flake follows them by
@@ -790,6 +796,7 @@ UPDATE?, resolve the redirected inputs again."
   (let* ((directory (canonicalize-path directory))
          (file      (lock-file directory))
          (committed (and (file-exists? file) (read-flake-lock file)))
+         (command-line overrides)
          (overrides (append overrides
                             (remove (match-lambda
                                       ((name . _) (assq name overrides)))
@@ -814,12 +821,16 @@ nor overridden; run 'guix flake lock'")
                                         "/flake-locks/"
                                         (overrides-key directory
                                                        overrides))))
-             (if (and (file-exists? cached) (not update?))
+             (if (and (file-exists? cached) (not update?)
+                      ;; A command-line override resolves its place again;
+                      ;; only flake.local.scm's cached answer is reusable.
+                      (null? command-line))
                  (read-flake-lock cached)
                  (let ((lock (resolve-flake-lock
                               directory
                               #:previous committed
-                              #:overrides overrides)))
+                              #:overrides overrides
+                              #:refresh (map car command-line))))
                    (mkdir-p (dirname cached))
                    (write-flake-lock lock cached)
                    lock))))

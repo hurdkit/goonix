@@ -800,6 +800,31 @@ which is made if need be; commit, and return the commit."
                      #:overrides
                      `((absent . ,(parse-input-override 'absent local)))))))))
 
+(test-assert "a command-line override resolves its place again"
+  (with-workspace directory
+    (let* ((dep     (string-append directory "/dep"))
+           (other   (string-append directory "/other"))
+           (project (string-append directory "/project"))
+           (text    "(flake (format 1) (inputs) (outputs (lambda (in) '())))")
+           (first-dep (commit! dep `("flake.scm" . ,text)))
+           (first-other (commit! other `("flake.scm" . ,text)))
+           (lock-file (string-append project "/guix.lock"))
+           (override (list (cons 'dep (parse-input-override 'dep dep))))
+           (resolve (lambda ()
+                      (effective-flake-lock project #:overrides override)))
+           (commit-of (lambda (lock name)
+                        (lock-node-commit (node-of lock name)))))
+      (lock-flake (project! project `(dep (local ,dep)) `(other (local ,other))))
+      (let ((before (contents lock-file)))
+        (and (string=? first-dep (commit-of (effective-flake-lock project) 'dep))
+             (let ((new-dep (commit! dep '("new-file" . "a later commit"))))
+               (let ((lock (resolve)))
+                 (and (string=? new-dep (commit-of lock 'dep))
+                      (string=? first-other (commit-of lock 'other))
+                      (string=? before (contents lock-file))
+                      ;; A second call must not return the old cached answer.
+                      (string=? new-dep (commit-of (resolve) 'dep))))))))))
+
 (test-assert "an override stands for its input's place in guix.lock, and no other"
   (with-workspace directory
     (let* ((one      (string-append directory "/one"))

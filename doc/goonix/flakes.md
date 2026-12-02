@@ -173,6 +173,12 @@ shell`, ...) graft, unless given `--no-grafts`.
 `guix run` take `DIRECTORY#NAME` where they take a file or a package, and
 with it `--option=NAME=VALUE` and `--override-input=NAME=SPEC`.
 
+A command-line override resolves its input's place again, even when that is
+the place named by `guix.lock`. Inputs without a command-line override keep
+their locked commits. The override's effective lock may be cached, but a new
+command-line run never reuses that answer, and `guix.lock` is never rewritten
+by the override.
+
 A flake shell keeps the caller's session, but not what chooses the code
 that runs. Unless it is `--pure` or a `--container`, `guix shell
 DIRECTORY[#NAME]` does not pass on the caller's `LD_LIBRARY_PATH`,
