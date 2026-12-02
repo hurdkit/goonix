@@ -1199,8 +1199,9 @@ command-line option processing with 'parse-command-line'."
          (environment-variables  (pick-all opts 'environment-variables)))
 
     (define store-needed?
-      ;; Whether connecting to the daemon is needed.
-      (or container? (not profile)))
+      ;; Whether connecting to the daemon is needed.  A profile-only flake
+      ;; shell still registers a requested root through the daemon.
+      (or container? (not profile) (assoc-ref opts 'gc-root))) ;goonix: flake roots
 
     (define-syntax-rule (with-store/maybe store exp ...)
       ;; Evaluate EXP... with STORE bound to a connection, unless

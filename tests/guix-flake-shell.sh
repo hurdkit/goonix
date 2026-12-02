@@ -68,7 +68,8 @@ sed -e "s|@MARKER@|$marker|" > "$project/flake.scm" <<'EOF2'
   `((packages (tool . ,(tool "flake-shell-tool")))
     (shells (default . ,(shell (packages (list (tool "flake-shell-default")))
                                (environment
-                                '(("FLAKE_SHELL" . "default")))))
+                                '(("FLAKE_SHELL" . "default")
+                                  ("FOLLOWUPS_ROOT" . "present")))))
             (other . ,(shell (packages (list (tool "flake-shell-other")))
                              (environment
                               '(("FLAKE_SHELL" . "other")
@@ -143,6 +144,20 @@ grep '^unset PYTHONPATH$' "$project/paths"
 test "$(callers guix shell --bootstrap guile-bootstrap -- \
 		"$shell" -c "$variables")" \
      = "/caller/lib|/caller/python|/caller/store|caller"
+
+# A new root is registered on the first run of a flake shell.  Its profile
+# was built already, but entering it must still have a store connection.
+root="$project/profile-root"
+guix shell --bootstrap "$project" --root="$root" -- true
+test -L "$root"
+profile="$(readlink "$root")"
+guile -c '(use-modules (guix store) (guix store roots))
+(let ((root (car (command-line))) (profile (cadr (command-line))))
+  (with-store store
+    (exit (if (member (cons root profile) (find-roots store)) 0 1))))' \
+  "$root" "$profile"
+test "$(guix shell --bootstrap "$project" -- \
+         "$shell" -c 'printf %s "$FOLLOWUPS_ROOT"')" = present
 
 # Guile's paths choose code too.  A 'guix' command that is wrapped exports
 # its own, as the one of this test does, and a program of the shell that
