@@ -464,6 +464,31 @@ body, after the definitions the tests share."
         (list (string=? first second)
               (string=? first (sample)))))))
 
+(test-assert "a source set includes a named directory but not a file's siblings"
+  (with-workspace directory
+    (let ((tree (string-append directory "/tree")))
+      (for-each (lambda (name)
+                  (write-file (string-append tree "/" name) name))
+                '("a/b" "a/c" "a/d/e" "dir/one" "dir/sub/two"
+                  "dir-other/three" "outside"))
+      (let* ((context (make-context "x86_64-linux" #f '() tree #f '()))
+             (file-set (source-set context "a/b"))
+             (directory-set (source-set context "dir"))
+             (shared-set (source-set context "a/b" "a/d/e")))
+        (define (has? item name)
+          (file-exists? (string-append item "/" name)))
+        (and (has? file-set "a/b")
+             (not (has? file-set "a/c"))
+             (not (has? file-set "a/d/e"))
+             (not (has? file-set "outside"))
+             (has? directory-set "dir/one")
+             (has? directory-set "dir/sub/two")
+             (not (has? directory-set "dir-other/three"))
+             (not (has? directory-set "a/b"))
+             (has? shared-set "a/b")
+             (has? shared-set "a/d/e")
+             (not (has? shared-set "a/c")))))))
+
 (test-assert "a source set does not reach through a symbolic link"
   (with-workspace directory
     (let ((project (string-append directory "/project"))
