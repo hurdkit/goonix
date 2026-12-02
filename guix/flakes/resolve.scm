@@ -896,11 +896,12 @@ flake in DIRECTORY, whose checkout is not what the lock uses."
 as they are, with changes that are not committed")
                                        (lock-node-id node) path)))
                          ((not (equal? head (lock-node-commit node)))
-                          (format #f (G_ "~a: '~a' is at ~a; the lock uses \
+                          (and head
+                               (format #f (G_ "~a: '~a' is at ~a; the lock uses \
 ~a")
-                                  (lock-node-id node) path
-                                  (string-take head 7)
-                                  (string-take (lock-node-commit node) 7)))
+                                       (lock-node-id node) path
+                                       (string-take head 7)
+                                       (string-take (lock-node-commit node) 7))))
                          (changes?
                           (format #f (G_ "~a: '~a' has changes that are not \
 committed and not used")

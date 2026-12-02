@@ -220,3 +220,60 @@ test ! -e "$marker"
 # With a command, nothing is loaded implicitly, as upstream.
 test "$(cd "$project"; guix shell --bootstrap -- "$SHELL" -c 'echo "<$FLAKE_SHELL>"')" \
      = "<>"
+
+# A local input can have an unborn HEAD while its locked commit is present.
+# The notice must not call string-take on #f, and Git's fatal HEAD diagnostic
+# must not escape either command.
+input="$project/local-input"
+mkdir -p "$input"
+cat > "$input/flake.scm" <<'EOF2'
+(flake
+ (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial)
+               (gnu packages bootstrap))
+  `((packages (default . ,(package
+                           (name "local-input") (version "0") (source #f)
+                           (build-system trivial-build-system)
+                           (arguments
+                            (list #:guile %bootstrap-guile
+                                  #:builder
+                                  #~(call-with-output-file #$output
+                                      (lambda (port) (display "local" port)))))
+                           (home-page #f) (synopsis #f) (description #f)
+                           (license #f))))))))
+EOF2
+git -C "$input" init -q
+git -C "$input" add flake.scm
+git -C "$input" -c user.name=test -c user.email=test@example.org \
+    commit -q -m 'the commit kept by the lock'
+locked_commit=$(git -C "$input" rev-parse HEAD)
+# The input's declaration is deliberately local, not a Git URL.
+cat > "$project/with-local-input.scm" <<EOF2
+(flake
+ (format 1)
+ (inputs (local (local "$input")))
+ (outputs (lambda (in)
+  (use-modules (guix))
+  \`((packages (default . ,(input-output in 'local 'packages 'default)))))))
+EOF2
+# Use a separate flake directory so the existing shell project's lock remains
+# untouched by this test.
+local_project="$project/local-project"
+mkdir -p "$local_project"
+cp "$project/with-local-input.scm" "$local_project/flake.scm"
+guix flake lock --directory="$local_project" >/dev/null
+# An unborn branch leaves the old commit in the object database but no HEAD.
+git -C "$input" symbolic-ref HEAD refs/heads/does-not-exist
+for command in "guix shell --bootstrap $local_project -- true" \
+               "guix flake show --directory=$local_project"; do
+  if ! eval "$command" > "$project/missing-head.out" 2> "$project/missing-head.err"
+  then
+    cat "$project/missing-head.out" "$project/missing-head.err"
+    false
+  fi
+  ! grep -qE 'fatal: ambiguous argument|Backtrace:|string-take|substring' \
+    "$project/missing-head.out" "$project/missing-head.err"
+done
+# The lock still names the commit that the unborn HEAD cannot name.
+grep -F "$locked_commit" "$local_project/guix.lock"
