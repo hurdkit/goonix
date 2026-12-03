@@ -184,6 +184,29 @@
     (delete-paths store (list root-out))
     #f))
 
+;; A bare build item is sent by operation 9 (build-things), without the
+;; single-path validation of operation 10.  Refuse the malformed name itself,
+;; rather than handing it to the substituter and reporting the helper's EOF.
+(define bad-path "this string is not a store file name")
+;; Exercise the actual failure: with substitutes off, the daemon would reject
+;; the missing item before it could hand the malformed name to a substituter.
+(set-build-options store #:use-substitutes? #t)
+(record "invalid-build-path-refused"
+  (guard (c ((store-protocol-error? c)
+             (format #t "  invalid path error: ~a~%"
+                     (store-protocol-error-message c))
+             (string-contains (store-protocol-error-message c) bad-path))
+            (else (format #t "  invalid path error: ~a~%" c) #f))
+    (build-derivations store (list bad-path))
+    #f))
+
+(set-build-options store #:use-substitutes? #f)
+(record "connection-after-invalid-build-path"
+  (guard (c (else (format #t "  connection error: ~a~%" c) #f))
+    (let ((item (add-text-to-store store "valid-after-invalid-path"
+                                   "connection still usable\n" '())))
+      (valid-path? store item))))
+
 (close-connection store)
 (let ((failed (filter (lambda (p) (not (cdr p))) results)))
   (format #t "SUMMARY: ~a/~a passed~%" (- (length results) (length failed)) (length results))
