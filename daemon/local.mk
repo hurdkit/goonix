@@ -115,6 +115,7 @@ EXTRA_DIST += \
   daemon/src/Goonix/Build/CaDecision.hs daemon/src/Goonix/Build/Runtime.hs \
   daemon/src/Goonix/Build/Graph.hs daemon/src/Goonix/Build/Scheduler.hs \
   daemon/test/scheduler/Main.hs \
+  daemon/test/shared-scheduler/Main.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
   daemon/test/ca-decision/Main.hs \

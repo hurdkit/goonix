@@ -102,6 +102,18 @@ executable goonix-wire-proxy
         stm >=2.5 && <2.6,
         guix-daemon-hs
 
+test-suite shared-scheduler-properties
+    import: warnings
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test/shared-scheduler
+    main-is: Main.hs
+    build-depends:
+        base,
+        bytestring,
+        containers,
+        stm,
+        guix-daemon-hs
+
 test-suite scheduler-properties
     import: warnings
     type: exitcode-stdio-1.0

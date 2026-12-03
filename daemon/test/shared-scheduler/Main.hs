@@ -7,10 +7,11 @@
 -- cause one build (the second attaches to the first's goal).
 module Main (main) where
 
-import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, newMVar, modifyMVar_, readMVar)
-import Control.Exception (SomeException, throwIO, try)
-import Control.Monad (forM, forM_, replicateM, unless, void)
+import Control.Concurrent.STM (atomically, retry)
+import Control.Exception (SomeException, throwIO, try, finally, mask, mask_)
+import Control.Monad (forM, forM_, forever, replicateM, unless, void)
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (newIORef, atomicModifyIORef', readIORef)
 import Goonix.Build.Shared
@@ -108,6 +109,51 @@ main = do
   withGoal shared4 "late.drv" (atomicModifyIORef' lateBuilds (\n -> (n + 1, ())))
   lateCount <- readIORef lateBuilds
   check "client after goal end re-runs the (valid) build" (lateCount == 2)
+
+  -- A cancelled worker must not complete a later goal of the same name.
+  -- The first client's worker is held in teardown after its goal is detached.
+  -- A second client then owns a fresh goal; the old worker must not wake it
+  -- with ThreadKilled or remove that goal from the map.
+  shared5 <- newShared 4
+  started1 <- newEmptyMVar
+  tearingDown <- newEmptyMVar
+  teardownRelease <- newEmptyMVar
+  started2 <- newEmptyMVar
+  release2 <- newEmptyMVar
+  client2Result <- newEmptyMVar
+  secondBuilds <- newIORef (0 :: Int)
+  let build1 = mask $ \restore -> do
+        putMVar started1 ()
+        restore (forever (threadDelay 1000000)) `finally`
+          (putMVar tearingDown () >> takeMVar teardownRelease)
+      runFirst = mask_ $ withGoal shared5 "cancelled.drv" build1
+      build2 = do
+        atomicModifyIORef' secondBuilds (\n -> (n + 1, ()))
+        putMVar started2 ()
+        takeMVar release2
+      waitWorkers n = atomically $ do
+        workers <- goalWorkers shared5
+        unless (workers == n) retry
+  firstClient <- forkIO runFirst
+  takeMVar started1
+  killThread firstClient
+  takeMVar tearingDown
+  _ <- forkIO $ do
+    result <- try (withGoal shared5 "cancelled.drv" build2)
+    putMVar client2Result (result :: Either SomeException ())
+  takeMVar started2
+  putMVar teardownRelease ()
+  -- One worker has ended; the second is still waiting for its own build.
+  waitWorkers 1
+  putStrLn "replacement goal is still running after old worker completion"
+  putMVar release2 ()
+  result2 <- takeMVar client2Result
+  putStrLn ("cancelled first worker, second client result: " ++
+            either (\e -> "Left " ++ show e) (const "Right") result2)
+  check "cancelled worker does not fail the next client's goal" (isRight result2)
+  waitWorkers 0
+  secondCount <- readIORef secondBuilds
+  check "the replacement goal's build runs once" (secondCount == 1)
 
   putStrLn "shared scheduler properties: PASS"
   where
