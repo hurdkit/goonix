@@ -68,7 +68,12 @@ namespace {
 
 using Bytes = std::string;
 
-constexpr size_t maxPlanSize = 1024 * 1024;
+/* goonix: an ordinary build with many source paths can exceed one MiB.
+   Each source bind mount carries two length-prefixed paths and a read-only
+   flag, before the builder, arguments and environment are counted.  Four MiB
+   is a total-input sanity bound, not a relaxation of any parser or sandbox
+   restriction: every field is still checked against the remaining bytes. */
+constexpr size_t maxPlanSize = 4 * 1024 * 1024;
 constexpr uint32_t noFd = UINT32_MAX;
 
 constexpr uint32_t setIdsFlag = 1;
