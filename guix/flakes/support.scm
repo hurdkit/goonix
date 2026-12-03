@@ -246,8 +246,8 @@ a directory of the tree" file))
   (environment shell-environment (default '())))
 
 (define* (shell->manifest object #:optional (system (%current-system)))
-  "Return the manifest of OBJECT: a shell, a manifest, or a package, which
-stands for the shell that holds this one package."
+  "Return the manifest of OBJECT: a shell, a manifest, a package, or an
+input handle, which stands for the shell that holds this one item."
   (match object
     ((? shell? shell)
      (concatenate-manifests
@@ -257,7 +257,9 @@ stands for the shell that holds this one package."
                  (shell-inputs-from shell)))))
     ((? manifest? manifest) manifest)
     ((? package? package) (packages->manifest (list package)))
-    (_ (error "not a shell, a manifest or a package" object))))
+    ((? input-handle? handle)
+     (manifest (list (input-handle->manifest-entry handle))))
+    (_ (error "not a shell, a manifest, a package or an input handle" object))))
 
 ;; One entry of the 'overrides' output: wherever ORIGINAL is lowered,
 ;; REPLACEMENT is lowered in its place.

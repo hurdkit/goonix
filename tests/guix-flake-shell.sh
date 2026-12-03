@@ -244,8 +244,11 @@ cat > "$input/flake.scm" <<'EOF2'
                            (arguments
                             (list #:guile %bootstrap-guile
                                   #:builder
-                                  #~(call-with-output-file #$output
-                                      (lambda (port) (display "local" port)))))
+                                  #~(begin
+                                      (mkdir #$output)
+                                      (call-with-output-file
+                                          (string-append #$output "/local")
+                                        (lambda (port) (display "local" port))))))
                            (home-page #f) (synopsis #f) (description #f)
                            (license #f))))))))
 EOF2

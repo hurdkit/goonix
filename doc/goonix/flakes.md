@@ -80,7 +80,7 @@ alist of names and values. Its body may begin with `(use-modules ...)`.
 | Kind | Value | Used by |
 |---|---|---|
 | `packages` | a package or another file-like object | `guix build DIR#NAME`, `guix shell DIR#NAME` |
-| `shells` | a shell, a manifest or a package | `guix shell` (`default`), `guix shell DIR#NAME` |
+| `shells` | a shell, a manifest, a package or a handle to an output of a flake input | `guix shell` (`default`), `guix shell DIR#NAME` |
 | `systems`, `images` | an operating system, an image | `guix system ACTION DIR#NAME` |
 | `homes` | a home environment | `guix home ACTION DIR#NAME` |
 | `machines` | a machine or a list of machines | `guix deploy DIR#NAME` |
