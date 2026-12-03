@@ -5,12 +5,14 @@ module Main (main) where
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
 import Control.Monad (forM_, unless)
+import qualified Data.ByteString.Char8 as C
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Goonix.Build.Scheduler
-import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduledShared)
+import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduledShared, runScheduledCounted)
+import Goonix.Build.Scheduler.Differential (differentialTests)
 import System.Timeout (timeout)
 
 assert :: String -> Bool -> IO ()
@@ -27,6 +29,7 @@ running state = Map.size (Map.filter ((== Running) . status) (jobs state))
 
 main :: IO ()
 main = do
+  differentialTests
   let initial = chain 1 True
       (one, actions1) = step Tick initial
   assert "one initial start" (actions1 == [Start "one"])
@@ -37,6 +40,13 @@ main = do
       blocked = failed
   assert "failure blocks dependent" (status (jobs blocked Map.! "three") == Blocked)
   assert "failure is reported" (Fail "three" `elem` actions3)
+  putStrLn ("failure counter delta: " ++ show (work failed - work two))
+  assert "failure counter includes reverse edges and dependency scans"
+    (work failed - work two == 5)
+  let (blockedTwice, moreFailures) = step Tick blocked
+  assert "failure blocks transitive dependent on the next pass"
+    (status (jobs blockedTwice Map.! "four") == Blocked && Fail "four" `elem` moreFailures)
+  assert "unrelated blocked failure does not repeat direct report" (moreFailures == [Fail "four"])
   let independent = either error id (addJob "independent" BuildJob [] (initialState 1 Nothing True))
       (withoutSlots, noStart) = step Tick independent
   assert "job runs" (noStart == [Start "independent"])
@@ -58,6 +68,19 @@ main = do
   assert "new dependency starts" (inputStarts == [Start "input"])
   let (topWaiting, topStarts) = step (Completed "input") inputRunning
   assert "continuation starts only after dependency" (topStarts == [Start "top"])
+  -- A dependent on several sources resumes only after the final completion.
+  let many = either error id $ do
+        withSources <- addDependencyJobsWithKinds [("left", DownloadJob), ("right", DownloadJob)]
+          (initialState 1 (Just 1) True)
+        addJob "many.drv" BuildJob ["left", "right"] withSources
+      (manyRunning, manyStarts) = step Tick many
+      (afterLeft, leftStarts) = step (Completed "left") manyRunning
+      (afterRight, rightStarts) = step (Completed "right") afterLeft
+  assert "first source starts without its dependent" (manyStarts == [Start "left"])
+  assert "second source starts while dependent still waits" (leftStarts == [Start "right"])
+  assert "last source resumes dependent" (rightStarts == [Start "many.drv"])
+  let (manyDone, noMore) = step (Completed "many.drv") afterRight
+  assert "all jobs settle" (null noMore && unfinishedJobs manyDone == 0)
   -- A graph is an auxiliary dependency, not the completion of its CA goal.
   -- Mirror Runtime: NeedsDependencies first, then add the graph job, Tick,
   -- Completed graph.  The original CA job must run again and only then finish.
@@ -300,4 +323,37 @@ main = do
   assert "plain sharing runs the graph then uses its answer"
     (plainOrder == ["plain.drv", plainGraph, "plain.drv"])
   assert "plain sharing discovers no input or download" (plainJobs == ["plain.drv", plainGraph])
+  -- One real input-addressed request: the parent first discovers the output
+  -- goal, then all N already-valid source goals, then resumes to build.  This
+  -- is not N independent jobs.  Doubling a linear request must not multiply
+  -- scheduling work quadratically or cubically.  The 2.5 allowance is 2 for
+  -- the doubled input plus half a request for its fixed discovery phases.
+  smallWork <- sourceRequestWork 800
+  largeWork <- sourceRequestWork 1600
+  putStrLn ("source request work: n=800 " ++ show smallWork
+    ++ "; n=1600 " ++ show largeWork)
+  assert "source request scheduling stays linear"
+    (largeWork <= 5 * smallWork `div` 2)
   putStrLn "scheduler properties: PASS"
+
+sourceRequestWork :: Int -> IO Integer
+sourceRequestWork n = do
+  phase <- newIORef (0 :: Int)
+  let source i = C.pack ("source-" ++ show i)
+      output = "output\0download"
+      parent = "parent.drv"
+      discover name _ kind = pure JobSpec
+        { jobId = name, jobWanted = Set.empty, jobKind = kind
+        , jobRun = \_ _ -> if name == parent
+            then do
+              current <- atomicModifyIORef' phase (\p -> (p + 1, p))
+              pure $ case current of
+                0 -> Need [(output, Set.empty, DownloadJob)]
+                1 -> Need [(source i, Set.empty, DownloadJob) | i <- [1 .. n]]
+                2 -> Done
+                _ -> error "parent ran after completion"
+            else pure Done
+        }
+  initial <- discover parent Set.empty BuildJob
+  runScheduledCounted Nothing 1 (Just 1) True discover [initial]
+    (threadDelay 3600000000)

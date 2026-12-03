@@ -9,6 +9,7 @@ module Goonix.Build.Runtime
   , runScheduled
   , runScheduledWithCancel
   , runScheduledShared
+  , runScheduledCounted
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, killThread)
@@ -20,7 +21,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step)
+import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
 import Goonix.Build.Shared (Shared, acquireSlot, releaseSlot)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 
@@ -56,14 +57,22 @@ runScheduled slots downloadSlots keepGoing discover initialSpecs = runScheduledW
 runScheduledWithCancel :: Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
 runScheduledWithCancel = runScheduledShared Nothing
 runScheduledShared :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
-runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs cancel = do
+runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs cancel =
+  runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel >> pure ()
+
+-- | The deterministic count of pure scheduler work for a completed request.
+-- Production callers discard it; the pure suite uses it to reject growth from
+-- repeatedly rescanning every known job for each source completion.
+runScheduledCounted :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
+runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel = do
   state <- foldM add (initialState (max 0 slots) downloadSlots keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
-  dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
+  finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
     `finally` killThread watcher
+  pure (work finalState)
   where
     add state spec = either (throwIO . storeError) pure (addJob (jobId spec) (jobKind spec) [] state)
 
@@ -78,29 +87,30 @@ runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs ca
       event <- atomically $ do
         stopped <- readTVar (rtCancelled runtime)
         active <- readTVar (rtActive runtime)
-        let unfinished = Map.filter (\job -> status job == Waiting || status job == Running) (jobs next)
         if stopped
           then pure Cancelled
-          else if Map.null unfinished && Map.null active
+          else if unfinishedJobs next == 0 && Map.null active
             then pure Finished
             else do
               queued <- tryReadTQueue (rtQueue runtime)
               case queued of
                 Just result -> pure (Progress result)
-                Nothing | Map.null active -> pure (Stalled (Map.keys unfinished))
+                Nothing | Map.null active -> pure (Stalled
+                  [name | (name, job) <- Map.toList (jobs next),
+                    status job == Waiting || status job == Running])
                 Nothing -> retry
       case event of
         Cancelled -> do
           uninterruptibleMask_ (cancelActive runtime)
           throwIO (storeError "client disconnected during build")
-        Finished -> finish runtime
+        Finished -> finish runtime next
         Progress result -> handleResult runtime next result >>= dispatch runtime
         Stalled waiting -> throwIO (storeError ("build cannot continue; waiting jobs: " <> C.unpack (C.intercalate ", " waiting)))
 
-    finish runtime = do
+    finish runtime state = do
       failures <- Map.elems <$> atomically (readTVar (rtFailures runtime))
       case failures of
-        [] -> pure ()
+        [] -> pure state
         exception:_ -> throwIO (if rtKeepGoing runtime then keepGoingError exception else originalError exception)
 
     handleResult runtime state (Result name result) = do

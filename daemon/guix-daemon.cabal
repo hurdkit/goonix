@@ -107,6 +107,9 @@ test-suite scheduler-properties
     type: exitcode-stdio-1.0
     hs-source-dirs: test/scheduler
     main-is: Main.hs
+    other-modules:
+        Goonix.Build.Scheduler.Model
+        Goonix.Build.Scheduler.Differential
     build-depends:
         base,
         bytestring,

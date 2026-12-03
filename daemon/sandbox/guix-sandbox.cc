@@ -69,15 +69,16 @@ namespace {
 using Bytes = std::string;
 
 /* The daemon alone supplies this regular file.  Bound the buffer read before
-   parsing garbage, not the build's sandbox privileges.  A store item name has
-   no length check in checkStoreName; the 255-byte filename-component ceiling
-   gives a 299-byte path including /gnu/store/, its hash and dash.  Each mount
-   has two length-prefixed paths and a read-only flag: at most 610 bytes.
-   One hundred thousand closure items cost 61,000,000 bytes, far beyond a
-   realistic system closure; allow 6,108,864 bytes for all other fields and
-   round 67,108,864 up to 64 MiB.  readPlan owns one Bytes buffer until
-   parsing returns; parsed strings then live in Plan until run exits or exec
-   replaces the helper.  Every field remains bounded by the remaining input. */
+   parsing garbage, not the build's sandbox privileges.  With the default
+   /gnu/store directory (the store directory is configurable), the 255-byte
+   filename-component ceiling covers hash, dash and name together, so a store
+   path has at most 266 bytes including the directory and slash.  Each mount
+   has two length-prefixed paths and a read-only flag: at most 544 bytes.
+   One hundred thousand records cost 54,400,000 bytes; the next power of two
+   is 64 MiB and leaves the remainder for all other fields.  readPlan owns one
+   Bytes buffer until parsing returns; parsed strings then live in Plan until
+   run exits or exec replaces the helper.  Every field remains bounded by the
+   remaining input. */
 constexpr size_t maxPlanSize = 64 * 1024 * 1024;
 constexpr uint32_t noFd = UINT32_MAX;
 

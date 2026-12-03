@@ -114,7 +114,10 @@ EXTRA_DIST += \
   daemon/test/record-signature/Main.hs \
   daemon/src/Goonix/Build/CaDecision.hs daemon/src/Goonix/Build/Runtime.hs \
   daemon/src/Goonix/Build/Graph.hs daemon/src/Goonix/Build/Scheduler.hs \
-  daemon/test/scheduler/Main.hs daemon/test/ca-decision/Main.hs \
+  daemon/test/scheduler/Main.hs \
+  daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
+  daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
+  daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \
   daemon/test/rewrite-mode/Main.hs daemon/test/rewrite-mode.sh \
