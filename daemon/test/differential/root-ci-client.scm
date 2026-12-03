@@ -209,6 +209,60 @@
                                    "connection still usable\n" '())))
       (valid-path? store item))))
 
+;; A large but ordinary closure must build.  Each source has a distinct,
+;; fixed-width name.  Its bind mount has two length-prefixed copies of its
+;; path and a four-byte read-only flag in a GSP0002 plan, so these mounts
+;; alone prove that the plan exceeds the old limit, before counting the
+;; builder, its closure, arguments, environment, or the other plan fields.
+(define old-plan-limit (* 1024 1024))
+(define (large-plan-source-name n)
+  (format #f "root-ci-large-plan-source-~5,'0d" n))
+(define first-large-plan-source
+  (add-text-to-store store (large-plan-source-name 0) "0\n"))
+(define source-mount-wire-bytes
+  (+ 12 (* 2 (string-length (string->utf8 first-large-plan-source)))))
+(define large-plan-source-count
+  ;; At least twenty percent over the old limit, derived from the actual
+  ;; store-path length rather than from a fixed number of sources.
+  (+ 1 (quotient (* 6 old-plan-limit) (* 5 source-mount-wire-bytes))))
+(define large-plan-sources
+  (cons first-large-plan-source
+        (map (lambda (n)
+               (add-text-to-store store (large-plan-source-name n)
+                                  (string-append (number->string n) "\n")))
+             (iota (- large-plan-source-count 1) 1))))
+(define large-plan-mount-lower-bound
+  (* large-plan-source-count source-mount-wire-bytes))
+(format #t "  large-sandbox-plan: sources=~a source-mount-wire-bytes=~a ~
+lower-bound=~a old-limit=~a~%"
+        large-plan-source-count source-mount-wire-bytes
+        large-plan-mount-lower-bound old-plan-limit)
+(record "large-sandbox-plan-build"
+  (guard (c (else (format #t "  large-sandbox-plan error: ~a~%" c) #f))
+    (let* ((drv (derivation store "pr6-large-sandbox-plan" bash
+                            '("-c" "printf large-plan-built > $out")
+                            #:sources large-plan-sources))
+           (out (derivation->output-path drv))
+           (built? (build-derivations store (list drv))))
+      (unless built?
+        (let ((log (false-if-exception
+                    (derivation-log-file (derivation-file-name drv)))))
+          (format #t "  large-sandbox-plan build log: ~a~%" log)
+          (when (and log (file-exists? log))
+            (cond
+             ((string-suffix? ".gz" log)
+              (false-if-exception
+               (call-with-decompressed-port 'gzip (open-file log "r0b")
+                 (lambda (input) (display (get-string-all input))))))
+             ;; The root-ci driver retains a bzip2 log in its job archive.
+             ((string-suffix? ".bz2" log) #f)
+             (else (display (call-with-input-file log get-string-all)))))))
+      (and built?
+           (file-exists? out)
+           (valid-path? store out)
+           (equal? "large-plan-built"
+                   (call-with-input-file out get-string-all))))))
+
 (close-connection store)
 (let ((failed (filter (lambda (p) (not (cdr p))) results)))
   (format #t "SUMMARY: ~a/~a passed~%" (- (length results) (length failed)) (length results))
