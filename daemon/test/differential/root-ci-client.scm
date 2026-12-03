@@ -224,7 +224,6 @@
              (format #t "  large-sandbox-plan error: ~a~%" c)
              #f))
     (let* ((start (get-internal-real-time))
-           (store (open-connection))
            (old-plan-limit (* 1024 1024))
            (source-name (lambda (n)
                           (format #f "root-ci-large-plan-source-~5,'0d" n)))
