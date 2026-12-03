@@ -1368,6 +1368,174 @@ to be built, while a stand-in takes the place of each."
   (->bool (member (derivation-file-name plain)
                   (map derivation-input-path (derivation-inputs grafted)))))
 
+(define (call-with-output-handle-graft-fixture proc)
+  "Call PROC with a handle whose replaceable dependency has a lib output."
+  (with-workspace directory
+    (let ((input (string-append directory "/output-input"))
+          (root (string-append directory "/output-root")))
+      (flake! input '()
+              "(define (tool-with-lib name text)
+  (package
+    (inherit (tool name text))
+    (outputs '(\"out\" \"lib\"))
+    (arguments
+     (substitute-keyword-arguments (package-arguments (tool name text))
+       ((#:builder builder)
+        #~(begin
+            (call-with-output-file #$output
+              (lambda (port) (display #$text port)))
+            (call-with-output-file #$output:lib
+              (lambda (port) (display #$text port))))))))
+(define original (tool-with-lib \"output-original\" \"original\"))
+(define replacement-package
+  (tool-with-lib \"output-replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))"
+              "`((packages (dependency . ,dependency)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! root `((inputs (input (git ,input))))
+              "(define dependency
+  (input-output in 'input 'packages 'dependency))
+(define consumer
+  (tool \"output-consumer\" #~(string-append #$dependency:lib \"/consumer\")
+  #:inputs (list dependency)))"
+              "`((packages (consumer . ,consumer)))")
+      (lock! root)
+      (proc root
+            (evaluate-flake %store input 'packages 'original #:graft? #f)
+            (evaluate-flake %store input 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a handle graft covers a consumer's non-default output"
+  (list #t #t)
+  (call-with-output-handle-graft-fixture
+   (lambda (root original replacement-drv)
+     (let* ((plain (evaluate-flake %store root 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store root 'packages 'consumer
+                                     #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original) (origin-output "lib")
+                            (replacement replacement-drv)
+                            (replacement-output "lib")))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       ;; The grafted output is not realised; inspect its derivation inputs.
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name replacement-drv) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted))))))))
+
+(define (call-with-nested-handle-graft-fixture proc)
+  "Call PROC with a handle below a package in the consuming flake."
+  (with-workspace directory
+    (let ((input (string-append directory "/nested-input"))
+          (root (string-append directory "/nested-root")))
+      (flake! input '()
+              "(define original (tool \"nested-original\" \"original\"))
+(define replacement-package (tool \"nested-replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))"
+              "`((packages (dependency . ,dependency)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! root `((inputs (input (git ,input))))
+              "(define dependency
+  (input-output in 'input 'packages 'dependency))
+(define intermediate
+  (tool \"nested-intermediate\" #~(string-append #$dependency \"/intermediate\")
+  #:inputs (list dependency)))
+(define consumer
+  (tool \"nested-consumer\" #~(string-append #$intermediate \"/consumer\")
+  #:inputs (list intermediate)))"
+              "`((packages (intermediate . ,intermediate)
+                           (consumer . ,consumer)))")
+      (lock! root)
+      (proc root
+            (evaluate-flake %store input 'packages 'original #:graft? #f)
+            (evaluate-flake %store input 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a handle below a same-flake package contributes its grafts"
+  (list #t #t)
+  (call-with-nested-handle-graft-fixture
+   (lambda (root original replacement-drv)
+     (let* ((plain (evaluate-flake %store root 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store root 'packages 'consumer
+                                     #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original)
+                            (replacement replacement-drv)))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name replacement-drv) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted))))))))
+
+(define (call-with-three-flake-fixture proc)
+  "Call PROC with C's original/replacement derivations and A's consumer."
+  (with-workspace directory
+    (let ((c (string-append directory "/c"))
+          (b (string-append directory "/b"))
+          (a (string-append directory "/a")))
+      (flake! c '()
+              "(define original (tool \"chain-original\" \"original\"))
+(define replacement-package (tool \"chain-replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))"
+              "`((packages (dependency . ,dependency)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! b `((inputs (c (git ,c))))
+              "(define dependency
+  (input-output in 'c 'packages 'dependency))
+(define provided
+  (tool \"chain-provided\" #~(string-append #$dependency \"/provided\")
+  #:inputs (list dependency)))"
+              "`((packages (provided . ,provided)))")
+      (flake! a `((inputs (b (git ,b))))
+              "(define provided
+  (input-output in 'b 'packages 'provided))
+(define consumer
+  (tool \"chain-consumer\" #~(string-append #$provided \"/consumer\")
+  #:inputs (list provided)))"
+              "`((packages (consumer . ,consumer)))")
+      (lock! a)
+      (proc a
+            (evaluate-flake %store c 'packages 'original #:graft? #f)
+            (evaluate-flake %store c 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a chain of flakes retains the deepest input's replacement"
+  (list #t #t)
+  (call-with-three-flake-fixture
+   (lambda (a original replacement-drv)
+     (let* ((plain (evaluate-flake %store a 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store a 'packages 'consumer
+                                     #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original)
+                            (replacement replacement-drv)))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name replacement-drv) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted))))))))
+
 (test-equal "a plain package's input-addressed derivation is unchanged by the hook"
   #t
   (let* ((package (local-package
