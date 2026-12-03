@@ -218,7 +218,7 @@
 (record "large-sandbox-plan-build"
   (guard (c (else
              (when (store-protocol-error? c)
-               ;; root-ci.sh retains both streams of this client in client.log.
+               ;; root-ci.sh retains both streams of this client in its log.
                (format #t "  large-sandbox-plan protocol error: ~a~%"
                        (store-protocol-error-message c)))
              (format #t "  large-sandbox-plan error: ~a~%" c)
