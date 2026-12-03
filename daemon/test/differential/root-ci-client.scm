@@ -25,7 +25,9 @@
 (define results '())
 (define (record name ok)
   (set! results (cons (cons name ok) results))
-  (format #t "~a: ~a~%" name (if ok "PASS" "FAIL")))
+  (format #t "~a: ~a~%" name (if ok "PASS" "FAIL"))
+  ;; A timeout must not discard every completed result in stdio's buffer.
+  (force-output))
 
 (define url-fetch* (store-lower url-fetch))
 
