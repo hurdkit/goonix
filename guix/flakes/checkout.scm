@@ -100,7 +100,7 @@ checked out.  PATH may be a directory inside a checkout."
                            (G_ "local input '~a' is not in a Git checkout")
                            path)))))
     (let-values (((_ head reference) (repository-info top)))
-      (unless head
+      (unless (or commit head)
         (raise (formatted-message
                 (G_ "the checkout '~a' has no commit yet") top)))
       (if worktree?
