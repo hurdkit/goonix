@@ -126,53 +126,55 @@ releaseSlot shared = atomically $
 -- client: the daemon-owned worker may outlive the client that started it.
 withGoal :: Shared -> ByteString -> IO () -> IO ()
 withGoal shared derivation build = do
-  (waiter, start) <- atomically $ do
+  (waiter, goal, start) <- atomically $ do
     goals <- readTVar (sharedGoals shared)
     case Map.lookup derivation goals of
       Just goal -> do
         done <- readTVar (goalDone goal)
         case done of
           -- The goal already ended: re-run the build (a valid-output recheck).
-          Just _ -> pure (Nothing, False)
+          Just _ -> pure (Nothing, goal, False)
           Nothing -> do
             w <- attach goal
             started <- readTVar (goalStarted goal)
-            pure (Just w, not started)
+            pure (Just w, goal, not started)
       Nothing -> do
         goal <- Goal <$> newTVar [] <*> newTVar Nothing <*> newTVar False <*> newTVar Nothing
         writeTVar (sharedGoals shared) (Map.insert derivation goal goals)
         w <- attach goal
-        pure (Just w, True)
+        pure (Just w, goal, True)
   case waiter of
     Nothing -> build
     Just w -> do
-      when start (startGoal shared derivation build)
+      when start (startGoal shared derivation goal build)
       -- Wait for the goal; if this client is cancelled (disconnect), detach.
       -- When the last interested client detaches, kill the daemon-owned worker.
-      r <- atomically (readTMVar w) `onException` detach w
+      r <- atomically (readTMVar w) `onException` detach goal w
       finish start r
   where
     attach goal = do
       waiter <- newEmptyTMVar
       modifyTVar' (goalWaiters goal) (waiter :)
       pure waiter
-    detach w = do
+    detach goal w = do
       toKill <- atomically $ do
         goals <- readTVar (sharedGoals shared)
         case Map.lookup derivation goals of
           Nothing -> pure Nothing
-          Just goal -> do
-            waiters <- readTVar (goalWaiters goal)
-            let remaining = filter (/= w) waiters
-            writeTVar (goalWaiters goal) remaining
-            -- When no client is still interested, kill the worker and drop the
-            -- goal: a single client's disconnect still kills its build.
-            if null remaining
-              then do
-                worker <- readTVar (goalWorker goal)
-                writeTVar (sharedGoals shared) (Map.delete derivation goals)
-                pure worker
-              else pure Nothing
+          Just current
+            | goalDone current == goalDone goal -> do
+                waiters <- readTVar (goalWaiters goal)
+                let remaining = filter (/= w) waiters
+                writeTVar (goalWaiters goal) remaining
+                -- Remove only this client's goal. A later goal with the same
+                -- derivation name must survive an earlier client's cleanup.
+                if null remaining
+                  then do
+                    worker <- readTVar (goalWorker goal)
+                    writeTVar (sharedGoals shared) (Map.delete derivation goals)
+                    pure worker
+                  else pure Nothing
+            | otherwise -> pure Nothing
       forM_ toKill killThread
     -- Share only SUCCESS.  The starter ran the build with its own settings, so
     -- it gets the goal's failure.  A WAITER whose goal failed runs its own
@@ -189,16 +191,18 @@ withGoal shared derivation build = do
 -- records the result, notifies every waiter and removes the goal.  It is not
 -- tied to any client's thread, so a client disconnect does not kill it while
 -- other clients are still interested.
-startGoal :: Shared -> ByteString -> IO () -> IO ()
-startGoal shared derivation build = do
+startGoal :: Shared -> ByteString -> Goal -> IO () -> IO ()
+startGoal shared derivation goal build = do
   fork <- atomically $ do
     goals <- readTVar (sharedGoals shared)
     case Map.lookup derivation goals of
-      Just goal -> do
-        started <- readTVar (goalStarted goal)
-        if started then pure False else do
-          writeTVar (goalStarted goal) True
-          pure True
+      Just current
+        | goalDone current == goalDone goal -> do
+            started <- readTVar (goalStarted goal)
+            if started then pure False else do
+              writeTVar (goalStarted goal) True
+              pure True
+        | otherwise -> pure False
       Nothing -> pure False
   when fork $ do
     let ended = atomically (modifyTVar' (sharedWorkers shared) (subtract 1))
@@ -208,12 +212,15 @@ startGoal shared derivation build = do
           atomically $ do
             goals <- readTVar (sharedGoals shared)
             case Map.lookup derivation goals of
-              Just goal -> do
-                writeTVar (goalDone goal) (Just result)
-                waiters <- readTVar (goalWaiters goal)
-                mapM_ (\w -> putTMVar w result) waiters
+              Just current
+                | goalDone current == goalDone goal -> do
+                    writeTVar (goalDone goal) (Just result)
+                    waiters <- readTVar (goalWaiters goal)
+                    mapM_ (\w -> putTMVar w result) waiters
+                    -- Complete and remove only the goal this worker started.
+                    writeTVar (sharedGoals shared) (Map.delete derivation goals)
+                | otherwise -> pure ()
               Nothing -> pure ()
-          atomically $ modifyTVar' (sharedGoals shared) (Map.delete derivation)
     -- The worker is counted until it has ended.  It starts masked, so that a
     -- kill sent before it has run a single step still passes through `ended'.
     worker <- mask_ $ do
@@ -222,5 +229,8 @@ startGoal shared derivation build = do
     atomically $ do
       goals <- readTVar (sharedGoals shared)
       case Map.lookup derivation goals of
-        Just goal -> writeTVar (goalWorker goal) (Just worker)
+        Just current
+          | goalDone current == goalDone goal ->
+              writeTVar (goalWorker goal) (Just worker)
+          | otherwise -> pure ()
         Nothing -> pure ()
