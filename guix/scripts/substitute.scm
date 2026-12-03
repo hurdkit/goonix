@@ -723,7 +723,7 @@ This requires that, in the case that FROM is a directory, it is readable."
   (define deduplicate?
     ;; goonix: the daemon sends textual "yes" or "no".  Only "yes" is true;
     ;; an absent option retains the false value used outside the daemon.
-    (string=? (find-daemon-option "deduplicate") "yes"))
+    (equal? (find-daemon-option "deduplicate") "yes"))
 
   (define reply-port
     ;; Port used to reply to the daemon.
