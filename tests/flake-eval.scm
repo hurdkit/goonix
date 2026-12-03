@@ -21,7 +21,11 @@
   #:use-module (guix store)
   #:use-module ((guix config) #:select (%guile))
   #:use-module (guix derivations)
+  #:use-module (guix gexp)
+  #:use-module ((guix grafts) #:select (graft graft-derivation))
   #:use-module (guix packages)
+  #:use-module ((guix profiles) #:select (profile-manifest manifest-entries
+                                           manifest-entry-item))
   #:use-module ((guix secrets age) #:select (generate-x25519-identity
                                              x25519-identity-public
                                              encrypt-age
@@ -40,6 +44,7 @@
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-26)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
 
@@ -118,7 +123,8 @@ below it."
 (define %tool
   ;; A package that builds with the bootstrap Guile alone.  Its builder
   ;; writes TEXT, a gexp, to its output.
-  "(define* (tool name text #:key (inputs '()) (source #f))
+  "(define* (tool name text #:key (inputs '()) (propagated-inputs '())
+                                (source #f))
      (package
        (name name) (version \"0\") (source source)
        (build-system trivial-build-system)
@@ -128,6 +134,7 @@ below it."
               #~(call-with-output-file #$output
                   (lambda (port) (display #$text port)))))
        (inputs inputs)
+       (propagated-inputs propagated-inputs)
        (home-page #f) (synopsis #f) (description #f) (license #f)))")
 
 (define (flake-text fields . body)
@@ -161,6 +168,11 @@ body, after the definitions the tests share."
   "Build DERIVATION and return the text of its output."
   (build-derivations %store (list derivation))
   (contents (output-name derivation)))
+
+(define (built-output derivation)
+  "Build DERIVATION and return its output file name."
+  (build-derivations %store (list derivation))
+  (output-name derivation))
 
 
 (test-assert "secret references give the same derivation with any identity"
@@ -669,6 +681,149 @@ NAME holds the file name of the child's package."
 (define (child-of derivation)
   "Return the text of the child that the parent DERIVATION was built with."
   (contents (built derivation)))
+
+(define (call-with-handle-graft-fixture proc)
+  "Call PROC with the flakes and the input's four relevant derivations.
+The input package propagates a dependency with a replacement, so cumulative
+grafting must rewrite both the direct input reference and that dependency."
+  (with-workspace directory
+    (let* ((input (string-append directory "/input"))
+           (root  (string-append directory "/root")))
+      (flake! input '()
+              "(define original (tool \"original\" \"original\"))
+(define replacement-package (tool \"replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))
+(define provided (tool \"provided\" dependency
+  #:propagated-inputs (list dependency)))"
+              ;; All exported package objects use the ordinary 'packages'
+              ;; handle path, including the dependency with a replacement.
+              "`((packages (provided . ,provided) (original . ,original)
+                           (replacement . ,replacement-package)
+                           (dependency . ,dependency)))")
+      (flake! root `((inputs (input (git ,input))))
+              "(use-modules (guix profiles))
+(define provided
+  (input-output in 'input 'packages 'provided))
+(define dependency
+  (input-output in 'input 'packages 'dependency))
+(define consumer
+  (tool \"consumer\" #~(string-append #$provided \" \" #$dependency)
+  #:inputs (list provided)))"
+              "`((packages (consumer . ,consumer))
+  (shells (default . ,(manifest
+    (list (input-handle->manifest-entry provided))))))")
+      (lock! root)
+      (let ((input-of (lambda (name graft?)
+                        (evaluate-flake %store input 'packages name
+                                        #:graft? graft?))))
+        (proc input root
+              (input-of 'provided #f) (input-of 'provided #t)
+              (input-of 'original #f) (input-of 'replacement #f))))))
+
+(test-equal "the input fixture has a real replacement graft"
+  (list #f #t #t)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     ;; Only the ungrafted input is built.  Compare .drv file names with
+     ;; .drv file names; a grafted output is not built.
+     (let ((closure (requisites %store (list (built-output plain-input)))))
+       (list (string=? (derivation-file-name plain-input)
+                       (derivation-file-name grafted-input))
+             (->bool (find (cut string=? (derivation-file-name replacement-drv) <>)
+                           (map derivation-input-path
+                                (derivation-inputs grafted-input))))
+             (->bool (find (cut string=? (derivation->output-path original) <>)
+                           closure)))))))
+
+(test-equal "a grafting command grafts over the same consumer base"
+  (list #t #t #t)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((plain (evaluate-flake %store root 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store root 'packages 'consumer
+                                     #:graft? #t))
+            (base-inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original)
+                            (replacement replacement-drv)))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       (list (not (string=? (derivation-file-name plain)
+                            (derivation-file-name grafted)))
+             (->bool (member (derivation-file-name plain) base-inputs))
+             (string=? (derivation-file-name expected)
+                       (derivation-file-name grafted)))))))
+
+(test-equal "a handle in a consumer base names the ungrafted input"
+  (list #t #f)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((plain (evaluate-flake %store root 'packages 'consumer
+                                   #:graft? #f))
+            (names (map derivation-input-path (derivation-inputs plain))))
+       (list (->bool (find (cut string=? (derivation-file-name plain-input) <>) names))
+             (find (cut string=? (derivation-file-name grafted-input) <>)
+                   names))))))
+
+(test-equal "a grafted consumer references the handle's grafted input"
+  (list #t #t)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((consumer (evaluate-flake %store root 'packages 'consumer
+                                      #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs consumer)))
+            (expected
+             (graft-derivation %store
+               (evaluate-flake %store root 'packages 'consumer #:graft? #f)
+               (list (graft (origin original)
+                            (replacement replacement-drv)))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       ;; Compare .drv identities; never build the grafted consumer.
+       (list (string=? (derivation-file-name expected)
+                       (derivation-file-name consumer))
+             (->bool (member (derivation-file-name grafted-input)
+                             (map derivation-input-path
+                                  (derivation-inputs expected)))))))))
+
+(test-equal "an ungrafted consumer keeps the original input closure"
+  (list #t #f #t #f)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((consumer (evaluate-flake %store root 'packages 'consumer
+                                      #:graft? #f))
+            (out (built-output consumer))
+            (refs (references %store out))
+            (closure (requisites %store (list out))))
+       (list (->bool (find (cut string=? (derivation->output-path plain-input) <>) refs))
+             (find (cut string=? (derivation->output-path grafted-input) <>) refs)
+             (->bool (find (cut string=? (derivation->output-path original) <>) closure))
+             (find (cut string=? (derivation->output-path replacement-drv) <>) closure))))))
+
+(define (derivation-builder-source derivation)
+  "Return DERIVATION's builder script, not its interpreter or .drv text."
+  (match (filter (cut string-suffix? "-builder" <>)
+                 (derivation-sources derivation))
+    ((source) source)
+    (sources (error "expected one derivation builder source" sources))))
+
+(test-assert "a manifest entry of a handle keeps its grafted input"
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((profile (evaluate-flake-shell %store root 'default
+                                           #:graft? #t #:bootstrap? #t))
+            (text (contents (derivation-builder-source profile)))
+            (expected (derivation->output-path grafted-input)))
+       ;; Bootstrap shell lowering has no profile hooks or locale inputs.
+       ;; Read its separate builder source without building the profile.
+       (string-contains text expected)))))
 
 (test-equal "an input that is a flake is evaluated with its own inputs"
   "1"
