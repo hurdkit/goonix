@@ -28,6 +28,8 @@
   #:use-module (guix config)
   #:use-module (guix base32)
   #:use-module ((guix store) #:select (%store-prefix))
+  #:autoload (guix tests substitute-deduplicate) ; goonix: real daemon-option test
+                          (check-no-deduplication)
   #:use-module ((guix ui) #:select (guix-warning-port))
   #:use-module ((guix utils)
                 #:select (call-with-temporary-directory
@@ -556,83 +558,8 @@ System: mips64el-linux\n")))
         (guix-substitute "--substitute")))))
 
 (test-equal "substitute, deduplicate=no is false" ; goonix: textual daemon options
-  (list #f (make-string 8192 #\d) 0)
-  (let* ((store (%store-prefix))
-         (item (string-append store
-                              "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo"))
-         ;; At %DEDUPLICATION-MINIMUM-SIZE, not below it: small files never
-         ;; acquire a .links entry even when deduplication is enabled.
-         (contents (make-string 8192 #\d))
-         (nar-hash (plain-file-nar-sha256 contents))
-         (link (string-append store "/.links/"
-                              (bytevector->nix-base32-string nar-hash)))
-         (destination (string-append store
-                                     "/substitute-no-deduplication")))
-    (call-with-temporary-directory
-     (lambda (directory)
-       (let* ((source (string-append directory "/example.out"))
-              (nar (string-append directory "/example.nar"))
-              (url (string-append "file://" directory)))
-         (call-with-output-file source
-           (cut display contents <>))
-         (call-with-output-file nar
-           (cut write-file source <>))
-         (let* ((narinfo
-                 (format #f "StorePath: ~a
-URL: example.nar
-Compression: none
-NarHash: sha256:~a
-NarSize: ~a
-References:
-Deriver: cccccccccccccccccccccccccccccccc-foo.drv
-System: mips64el-linux
-"
-                         item (bytevector->nix-base32-string nar-hash)
-                         (stat:size (stat nar))))
-                (signed (string-append narinfo "Signature: "
-                                       (signature-field narinfo) "\n"))
-                (old-options (getenv "_NIX_OPTIONS")))
-           (dynamic-wind
-             (lambda ()
-               (false-if-exception (delete-file-recursively destination))
-               (false-if-exception (delete-file link))
-               (call-with-output-file (string-append directory
-                                                     "/nix-cache-info")
-                 (lambda (port)
-                   (format port "StoreDir: ~a\nWantMassQuery: 0\n" store)))
-               (call-with-output-file
-                   (string-append directory
-                                  "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo")
-                 (cut display signed <>))
-               ;; The daemon's option parser is a top-level delay, forced by
-               ;; module initialization.  It must be set in a new process, not
-               ;; replaced as a private binding in this loaded test process.
-               (setenv "_NIX_OPTIONS"
-                       (string-append "substitute-urls=" url "\n"
-                                      "deduplicate=no\n")))
-             (lambda ()
-               (let* ((port (open-pipe* OPEN_BOTH "guix" "substitute"
-                                        "--substitute"))
-                      (reply (begin
-                               (format port "substitute ~a ~a\n"
-                                       item destination)
-                               (force-output port)
-                               (get-string-all port)))
-                      (status (status:exit-val (close-pipe port))))
-                 ;; The first field shows the intended RED: old code treats
-                 ;; "no" as true and makes this link.  The other fields
-                 ;; distinguish that from a failed or partial restoration.
-                 (list (file-exists? link)
-                       (if (file-exists? destination)
-                           (call-with-input-file destination get-string-all)
-                           reply)
-                       status)))
-             (lambda ()
-               (if old-options
-                   (setenv "_NIX_OPTIONS" old-options)
-                   (unsetenv "_NIX_OPTIONS"))
-               (false-if-exception (delete-file-recursively destination))
-               (false-if-exception (delete-file link))))))))))
+  (list #t #f (make-string 8192 #\d) 0)
+  (check-no-deduplication signature-field))
 
 (test-equal "substitute, authorized key"
   '("Substitutable data." 1 #o444)

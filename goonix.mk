@@ -17,6 +17,7 @@ MODULES +=					\
   guix/ca/adopt.scm				\
   guix/ca/opaque.scm				\
   guix/ca/files.scm				\
+  guix/tests/substitute-deduplicate.scm		\
   guix/download-cache.scm			\
   guix/download-cache/git.scm			\
   guix/daemon-sessions.scm			\

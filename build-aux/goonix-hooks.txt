@@ -47,4 +47,4 @@ tests/channels.scm 9 1
 tests/import/egg.scm 6 0
 tests/import/opam.scm 4 0
 tests/publish.scm 7 0
-tests/substitute.scm 41 0
+tests/substitute.scm 6 0
