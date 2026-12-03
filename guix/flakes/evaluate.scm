@@ -331,9 +331,9 @@ its Guix is."
         (raise (formatted-message (G_ "'~a' is not a flake input") name)))
       (match (results (evaluate-instance session
                                          (edge-instance session edge)
-                                         `(output ,kind ,output)))
-        ((('output _ _ derivation metadata))
-         `(handle ,derivation ,metadata)))))
+                                         `(handle ,kind ,output)))
+        ((('output+base _ _ derivation base grafts metadata))
+         `(handle ,derivation ,base ,grafts ,metadata)))))
 
   (send request)
   (let loop ((answers '()))
@@ -356,7 +356,7 @@ its Guix is."
 from it says it is ~a")
                  version reported)))
        (loop (cons answer answers)))
-      ((and answer ((or 'output 'entry 'absent) . _))
+      ((and answer ((or 'output 'output+base 'entry 'absent) . _))
        (loop (cons answer answers)))
       (answer
        (raise (formatted-message
@@ -456,12 +456,61 @@ identifies the Guix that would evaluate it."
 (define (cache-file key)
   (string-append (cache-directory #:ensure? #f) "/flake-evaluations/" key))
 
+(define (graft-description-derivations grafts)
+  ;; Return the derivation files of each complete leaf graft description.
+  ;; Return #f for a malformed description instead of ignoring it.
+  (and (list? grafts)
+       (let loop ((grafts grafts) (result '()))
+         (match grafts
+           (() (reverse result))
+           (((origin origin-output replacement replacement-output) . rest)
+            (and (string? origin) (string? origin-output)
+                 (string? replacement) (string? replacement-output)
+                 (loop rest (cons replacement (cons origin result)))))
+           (_ #f)))))
+
+(define (handle-answer-derivations answer)
+  ;; Return every derivation file an input handle needs, including the
+  ;; derivations of its propagated package dependencies and their leaf grafts.
+  ;; Return #f if any description is malformed.
+  (define (propagated inputs)
+    (and (list? inputs)
+         (let loop ((inputs inputs))
+           (match inputs
+             (() '())
+             (((name (? string? selected) (? string? base) grafts
+                     (? string? output)) . rest)
+              (and (string? name)
+                   (let ((descriptions (graft-description-derivations grafts))
+                         (rest (propagated rest)))
+                     (and descriptions rest
+                          (append (list selected base) descriptions rest)))))
+             (_ #f)))))
+  (match answer
+    (('output+base _ _ (? string? derivation) (? string? base) grafts metadata)
+     (and (list? metadata)
+          (let ((descriptions (graft-description-derivations grafts))
+                (nested (propagated
+                         (or (assq-ref metadata 'propagated-inputs) '()))))
+            (and descriptions nested
+                 (append (list derivation base) descriptions nested)))))
+    (_ #f)))
+
 (define (valid-answers? store answers)
   ;; Whether the derivations that ANSWERS name are still there.
   (every (match-lambda
            (('output kind name (? string? derivation) metadata)
             (and (derivation-path? derivation)
                  (valid-path? store derivation)))
+           ((and answer ('output+base _ _ (? string? derivation)
+                         (? string? base) (? list? grafts) metadata))
+            (let ((derivations (handle-answer-derivations answer)))
+              (and derivations
+                   (every (lambda (derivation)
+                            (and (string? derivation)
+                                 (derivation-path? derivation)
+                                 (valid-path? store derivation)))
+                          derivations))))
            (('derivations . names)
             (every (lambda (name)
                      (and (string? name) (derivation-path? name)
@@ -500,6 +549,10 @@ identifies the Guix that would evaluate it."
     (for-each (match-lambda
                 (('output kind name derivation metadata)
                  (root! (list derivation)
+                        (string-append file "-" (symbol->string kind)
+                                       "-" (symbol->string name))))
+                ((and answer ('output+base kind name . _))
+                 (root! (delete-duplicates (handle-answer-derivations answer))
                         (string-append file "-" (symbol->string kind)
                                        "-" (symbol->string name))))
                 (('derivations . names)

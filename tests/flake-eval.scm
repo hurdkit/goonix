@@ -825,6 +825,47 @@ grafting must rewrite both the direct input reference and that dependency."
        ;; Read its separate builder source without building the profile.
        (string-contains text expected)))))
 
+(test-equal "cached handle answers retain their base and leaf graft derivations"
+  (list #t #t #t #t #t #t)
+  (call-with-handle-graft-fixture
+   (lambda (input root plain-input grafted-input original replacement-drv)
+     (let* ((plain-before (evaluate-flake %store root 'packages 'consumer
+                                         #:graft? #f))
+           (lower (lambda ()
+                    (evaluate-flake %store root 'packages 'consumer
+                                    #:graft? #t)))
+            (first (lower))
+            (starts (evaluator-starts))
+            (second (lower))
+            (same-process (= starts (evaluator-starts))))
+       ;; Force the next lookup through the on-disk evaluation cache.  Its
+       ;; handle response must retain the same derivations and graft inputs.
+       (hash-clear! %evaluations)
+       (let* ((third (lower))
+              ;; Measure the third lookup before evaluating the profile:
+              ;; evaluate-flake-shell starts an evaluator of its own when its
+              ;; evaluation is not cached, as seen at the base and the fix.
+              (starts-after-cache (evaluator-starts))
+              (profile (evaluate-flake-shell %store root 'default
+                                             #:graft? #t #:bootstrap? #t))
+              (profile-text (contents (derivation-builder-source profile)))
+              (graft-inputs (map derivation-input-path
+                                 (derivation-inputs first))))
+         (list same-process
+               (not (equal? (derivation-file-name plain-before)
+                            (derivation-file-name first)))
+               (equal? (derivation-file-name first)
+                       (derivation-file-name second))
+               (equal? (derivation-file-name first)
+                       (derivation-file-name third))
+               (= starts starts-after-cache)
+               ;; No grafted output or profile is realised in this check.
+               (and (member (derivation-file-name grafted-input) graft-inputs)
+                    (string-contains profile-text
+                                     (derivation->output-path grafted-input))
+                    (not (string-contains profile-text
+                                          (derivation->output-path original))))))))))
+
 (test-equal "an input that is a flake is evaluated with its own inputs"
   "1"
   (with-workspace directory

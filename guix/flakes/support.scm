@@ -39,6 +39,7 @@
             override override? override-original override-replacement
 
             input-handle? input-handle-derivation input-handle-metadata
+            input-handle-grafts
             input-handle->manifest-entry
 
             make-context %ask-host))
@@ -124,19 +125,24 @@
   (match (input context name)
     ((_ as tree) tree)))
 
-;; An output of another flake.  Only its derivation and what a consumer
-;; needs to know about it cross from that flake's evaluator to this one.
+;; An output of another flake.  The evaluator sends both the command's
+;; selected derivation and the ungrafted base, together with leaf grafts that
+;; a consuming package must apply to its result.
 (define-record-type <input-handle>
-  (make-input-handle derivation metadata)
+  (make-input-handle derivation base metadata grafts)
   input-handle?
-  (derivation input-handle-derivation)            ;file name
-  (metadata   input-handle-metadata))             ;alist
+  (derivation input-handle-derivation)            ;selected file name
+  (base       input-handle-base)                  ;ungrafted file name
+  (metadata   input-handle-metadata)              ;alist
+  (grafts     input-handle-grafts))               ;leaf graft descriptions
 
 (define-gexp-compiler input-handle-compiler <input-handle>
   compiler => (lambda (handle system target)
                 (with-monad %store-monad
                   (return (read-derivation-from-file
-                           (input-handle-derivation handle)))))
+                           (if (%graft?)
+                               (input-handle-derivation handle)
+                               (input-handle-base handle))))))
   expander => (lambda (handle derivation output)
                 (derivation->output-path derivation output)))
 
@@ -146,8 +152,8 @@ That flake is evaluated in a process of its own, with its own inputs."
   (match (input context name)
     ((_ 'flake tree)
      (match ((%ask-host) `(input-output ,name ,kind ,output))
-       (('handle derivation metadata)
-        (make-input-handle derivation metadata))
+       (('handle derivation base grafts metadata)
+        (make-input-handle derivation base metadata grafts))
        (answer (error "the host gave no handle" name kind output answer))))
     (_ (error "not a flake input; use (as flake), or 'input-source'" name))))
 
@@ -164,10 +170,10 @@ and the propagated inputs that its flake reported."
                          (or (assq-ref metadata 'search-paths) '())))
       (dependencies
        (map (match-lambda
-              ((name derivation output)
+              ((name derivation base grafts output)
                (manifest-entry
                  (name name) (version "0") (output output)
-                 (item (make-input-handle derivation '())))))
+                 (item (make-input-handle derivation base '() grafts)))))
             (or (assq-ref metadata 'propagated-inputs) '()))))))
 
 (define (self context)

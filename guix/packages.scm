@@ -158,6 +158,7 @@
             package-cross-derivation
             package-output
             package-grafts
+            extra-package-grafts                   ;goonix: input-handle grafts
             package-patched-vulnerabilities
             package-with-patches
             package-with-extra-patches
@@ -1990,6 +1991,20 @@ to (see 'graft-derivation'.)"
     (return (delete-duplicates
              (append native-grafts target-grafts)))))
 
+(define extra-package-grafts
+  ;; goonix: flake evaluation supplies grafts carried by input handles.
+  ;; The empty default leaves package-grafts* and IA derivations unchanged.
+  (make-parameter
+   (lambda (package bag)
+     (with-monad %store-monad
+       (return '())))))
+
+(define (bag-grafts+extra package bag)
+  ;; goonix: the ordinary bag grafts plus those carried by input handles.
+  (mlet %store-monad ((ordinary (bag-grafts bag))
+                      (extra ((extra-package-grafts) package bag)))
+    (return (delete-duplicates (append ordinary extra)))))
+
 (define* (package-grafts* package
                           #:optional (system (%current-system))
                           #:key target)
@@ -1997,7 +2012,7 @@ to (see 'graft-derivation'.)"
 TARGET."
   (let* ((package (or (package-replacement package) package))
          (bag     (package->bag package system target)))
-    (bag-grafts bag)))
+    (bag-grafts+extra package bag))) ;goonix: include input-handle grafts
 
 (define package-grafts
   (store-lower package-grafts*))
@@ -2122,7 +2137,7 @@ This is an internal procedure."
                                                       #:graft? graft?))
                                 (drv (bag->derivation bag package)))
              (if graft?
-                 (>>= (bag-grafts bag)
+                 (>>= (bag-grafts+extra package bag) ;goonix: handle grafts
                       (match-lambda
                         (()
                          (return drv))
@@ -2135,6 +2150,8 @@ This is an internal procedure."
                                               #:guile guile)))))
                  (return drv)))
            package system #f graft?
+           ;goonix: dynamic input-handle graft source
+           (extra-package-grafts)
            ((module-ref (resolve-module '(guix ca policy)) 'package-addressing-key)) ;goonix: current policy and origins
            (package-override-key)))               ;goonix: overrides in effect
 
@@ -2147,7 +2164,7 @@ system identifying string)."
                                                       #:graft? graft?))
                                 (drv (bag->derivation bag package)))
              (if graft?
-                 (>>= (bag-grafts bag)
+                 (>>= (bag-grafts+extra package bag) ;goonix: handle grafts
                       (match-lambda
                         (()
                          (return drv))
@@ -2160,6 +2177,8 @@ system identifying string)."
                                               #:guile guile)))))
                  (return drv)))
            package system target graft?
+           ;goonix: dynamic input-handle graft source
+           (extra-package-grafts)
            ((module-ref (resolve-module '(guix ca policy)) 'package-addressing-key)) ;goonix: current policy and origins
            (package-override-key)))               ;goonix: overrides in effect
 

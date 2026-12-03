@@ -14,7 +14,7 @@ guix/gexp.scm 60 10
 guix/git.scm 21 8
 guix/grafts.scm 23 8
 guix/inferior.scm 6 1
-guix/packages.scm 26 2
+guix/packages.scm 48 5
 guix/remote-procedures.scm 30 0
 guix/scripts/build.scm 26 2
 guix/scripts/deploy.scm 4 1

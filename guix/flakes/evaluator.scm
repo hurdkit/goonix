@@ -15,12 +15,18 @@
   #:use-module (guix packages)
   #:use-module (guix search-paths)
   #:use-module (guix derivations)
+  #:use-module ((guix grafts) #:select (graft-origin graft-origin-output
+                                         graft-replacement
+                                         graft-replacement-output))
   #:use-module (guix gexp)
   #:use-module (guix monads)
   #:use-module ((guix profiles)
                 #:select (profile-derivation %default-profile-hooks))
   #:use-module ((guix utils) #:select (%current-system
                                        %current-target-system))
+  #:autoload (guix build-system) (bag-build-inputs bag-host-inputs
+                                  bag-target-inputs bag-arguments)
+  #:autoload (guix grafts) (graft)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:export (run-flake-evaluator
@@ -117,42 +123,119 @@ Resolve the predicate in its own module, where its macro expands to a procedure.
        (and=> (optional-binding module predicate)
               (lambda (procedure) (procedure object)))))
 
+(define gexp-references
+  ;; This is a record accessor macro in Guix's non-exported gexp interface.
+  ;; Evaluate it in its defining module to obtain the callable procedure.
+  (let ((binding (module-ref (resolve-module '(guix gexp)) 'gexp-references)))
+    (if (macro? binding)
+        (eval 'gexp-references (resolve-module '(guix gexp)))
+        binding)))
+
+(define (bag-handle-grafts bag)
+  "Return the leaf grafts of handles directly used by BAG.
+Nested package inputs already contribute their grafts through bag-grafts;
+handles are not packages, so their leaf grafts must be added explicitly."
+  (define (walk object result)
+    (cond ((input-handle? object)
+           (append (input-handle-grafts object) result))
+          ((gexp-input? object)
+           (walk (gexp-input-thing object) result))
+          ((gexp? object)
+           (fold walk result (gexp-references object)))
+          ((pair? object)
+           (walk (car object) (walk (cdr object) result)))
+          (else result)))
+  (let* ((inputs (append (bag-build-inputs bag)
+                         (bag-host-inputs bag)
+                         (bag-target-inputs bag)))
+         (arguments (bag-arguments bag))
+         (descriptions (fold walk (fold walk '() inputs) arguments)))
+    (delete-duplicates
+     (map (match-lambda
+            ((origin origin-output replacement replacement-output)
+             (graft
+               (origin (read-derivation-from-file origin))
+               (origin-output origin-output)
+               (replacement (read-derivation-from-file replacement))
+               (replacement-output replacement-output))))
+          descriptions))))
+
+(define (handle-package-grafts package bag)
+  (with-monad %store-monad
+    (return (bag-handle-grafts bag))))
+
 (define (lower store object name system target)
   "Return the derivation of OBJECT, the output NAME of a flake.  A shell is
 the profile that 'guix shell' makes of it."
   (define (is? module predicate)
     (record-object? object module predicate))
 
-  (run-with-store store
-    (cond ((derivation? object)
-           (with-monad %store-monad (return object)))
-          ((shell? object)
-           (with-monad %store-monad
-             (return (shell-profile store object system #f))))
-          ((is? '(gnu system) 'operating-system?)
-           ((module-ref (resolve-module '(gnu system))
-                        'operating-system-derivation)
-            object))
-          ((is? '(gnu image) 'image?)
-           (lower-object ((module-ref (resolve-module '(gnu system image))
-                                      'system-image)
-                          object)))
-          ((is? '(gnu home) 'home-environment?)
-           ((module-ref (resolve-module '(gnu home))
-                        'home-environment-derivation)
-            object))
-          ((gexp? object)
-           (gexp->derivation name object #:system system #:target target))
-          ((or (package? object) (file-like? object)
-               (input-handle? object))
-           (lower-object object system #:target target))
-          (else
-           (error "this output is not something that can be built"
-                  name object)))
-    #:system system #:target target))
+  (parameterize ((extra-package-grafts handle-package-grafts))
+    (run-with-store store
+      (cond ((derivation? object)
+             (with-monad %store-monad (return object)))
+            ((shell? object)
+             (with-monad %store-monad
+               (return (shell-profile store object system #f))))
+            ((is? '(gnu system) 'operating-system?)
+             ((module-ref (resolve-module '(gnu system))
+                          'operating-system-derivation)
+              object))
+            ((is? '(gnu image) 'image?)
+             (lower-object ((module-ref (resolve-module '(gnu system image))
+                                        'system-image)
+                            object)))
+            ((is? '(gnu home) 'home-environment?)
+             ((module-ref (resolve-module '(gnu home))
+                          'home-environment-derivation)
+              object))
+            ((gexp? object)
+             (gexp->derivation name object #:system system #:target target))
+            ((or (package? object) (file-like? object)
+                 (input-handle? object))
+             (lower-object object system #:target target))
+            (else
+             (error "this output is not something that can be built"
+                    name object)))
+      #:system system #:target target)))
 
-(define (metadata store object system target)
-  "Return what a consumer of OBJECT in another process needs to know."
+(define (leaf-grafts store package system target)
+  "Return PACKAGE's leaf grafts as derivation/output file-name tuples.
+Collect them without grafting so no replacement is already grafted."
+  (define (description graft)
+    (let ((origin (graft-origin graft))
+          (replacement (graft-replacement graft)))
+      (list (derivation-file-name origin)
+            (graft-origin-output graft)
+            (derivation-file-name
+             (run-with-store store
+               (lower-object replacement system #:target target)))
+            (graft-replacement-output graft))))
+  (parameterize ((%graft? #f))
+    (let ((replacement (package-replacement package)))
+      (append
+       (if replacement
+           (list
+            (list
+             (derivation-file-name
+              (if target
+                  (package-cross-derivation store package target system
+                                            #:graft? #f)
+                  (package-derivation store package system #:graft? #f)))
+             "out"
+             (derivation-file-name
+              (if target
+                  (package-cross-derivation store replacement target system
+                                            #:graft? #f)
+                  (package-derivation store replacement system #:graft? #f)))
+             "out"))
+           '())
+       (map description
+            (package-grafts store package system #:target target))))))
+
+(define* (metadata store object system target #:key (handles? #f))
+  "Return what a consumer of OBJECT in another process needs to know.
+With HANDLES?, propagated inputs include base derivations and leaf grafts."
   (cond ((package? object)
          `((name . ,(package-name object))
            (version . ,(package-version object))
@@ -163,12 +246,19 @@ the profile that 'guix shell' makes of it."
             . ,(filter-map
                 (match-lambda
                   ((label (? package? input) . rest)
-                   (list (package-name input)
-                         (derivation-file-name
-                          (lower store input label system target))
-                         (match rest
-                           ((output) output)
-                           (() "out"))))
+                   (let ((selected (lower store input label system target))
+                         (output (match rest
+                                   ((output) output)
+                                   (() "out"))))
+                     (if handles?
+                         (let ((base (parameterize ((%graft? #f))
+                                       (lower store input label system target)))
+                               (grafts (leaf-grafts store input system target)))
+                           (list (package-name input)
+                                 (derivation-file-name selected)
+                                 (derivation-file-name base) grafts output))
+                         (list (package-name input)
+                               (derivation-file-name selected) output))))
                   (_ #f))
                 (package-propagated-inputs object)))))
         ((shell? object)
@@ -360,17 +450,30 @@ host says next."
                      (%graft? graft?))
         (call-with-overrides overrides
           (lambda ()
+            (define (lowered kind name object)
+              (derivation-file-name
+               (if (eq? kind 'shells)
+                   (shell-profile store object system #f)
+                   (lower store object (symbol->string name)
+                          system target))))
+
             (define (send-output kind name object)
               ;; What is in 'shells' is what 'guix shell' enters: a shell,
               ;; a manifest or a package stands for its profile, made as
               ;; 'guix shell' makes it, with collisions allowed.
-              (send `(output ,kind ,name
-                             ,(derivation-file-name
-                               (if (eq? kind 'shells)
-                                   (shell-profile store object system #f)
-                                   (lower store object (symbol->string name)
-                                          system target)))
+              (send `(output ,kind ,name ,(lowered kind name object)
                              ,(metadata store object system target))))
+
+            (define (send-handle kind name object)
+              (let ((selected (lowered kind name object))
+                    (base (parameterize ((%graft? #f))
+                            (lowered kind name object)))
+                    (grafts (if (package? object)
+                                (leaf-grafts store object system target)
+                                '())))
+                (send `(output+base ,kind ,name ,selected ,base ,grafts
+                                    ,(metadata store object system target
+                                               #:handles? #t)))))
 
             (define (kind-of kinds name)
               ;; The first of KINDS that has an output called NAME.
@@ -385,6 +488,8 @@ host says next."
             (match (assq-ref request 'want)
               (('output (? symbol? kind) name)
                (send-output kind name (output-of (list kind) name)))
+              (('handle (? symbol? kind) name)
+               (send-handle kind name (output-of (list kind) name)))
               (('output (? list? kinds) name)
                (send-output (kind-of kinds name) name
                             (output-of kinds name)))
