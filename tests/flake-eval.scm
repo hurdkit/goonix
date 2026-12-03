@@ -21,11 +21,13 @@
   #:use-module (guix store)
   #:use-module ((guix config) #:select (%guile))
   #:use-module (guix derivations)
+  #:use-module (guix monads)
   #:use-module (guix gexp)
   #:use-module ((guix grafts) #:select (graft graft-derivation))
   #:use-module (guix packages)
   #:use-module ((guix profiles) #:select (profile-manifest manifest-entries
-                                           manifest-entry-item))
+                                           manifest-entry-item
+                                           manifest-entry-dependencies))
   #:use-module ((guix secrets age) #:select (generate-x25519-identity
                                              x25519-identity-public
                                              encrypt-age
@@ -1340,5 +1342,48 @@ to be built, while a stand-in takes the place of each."
   (record-predicate-works?
    (eval '(home-environment) (resolve-module '(gnu home)))
    '(gnu home) 'home-environment?))
+
+(test-equal "handle cache validation rejects malformed propagated inputs"
+  (list #t #f #f #f #f #f)
+  (let ((valid (module-ref (resolve-module (quote (guix flakes evaluate)))
+                           (quote handle-answer-derivations)))
+        (answer (lambda (inputs)
+                  `(output+base packages child
+                                "/gnu/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-child.drv"
+                                "/gnu/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-child.drv"
+                                ()
+                                ((propagated-inputs . ,inputs)))))
+        (good (quote (("dep" "selected" "base" () "out")))))
+    (list (not (not (valid (answer good))))
+          (not (not (valid (answer (quote (("dep" "selected" "base" () #f)))))))
+          (not (not (valid (answer (quote (("dep" "selected" "base" (("bad" "out")) "out")))))))
+          (not (not (valid (answer (quote (("dep" #f #f () "out")))))))
+          (not (not (valid (answer (quote (("dep" "selected" "base" () "out") . bad))))))
+          (not (not (valid (quote (output+base packages child "selected" "base" #f
+                                             ((propagated-inputs . ()))))))))))
+
+
+(define (same-consumer-base? plain grafted)
+  "Whether GRAFTED applies a graft directly to the unchanged PLAIN base."
+  (->bool (member (derivation-file-name plain)
+                  (map derivation-input-path (derivation-inputs grafted)))))
+
+(test-equal "a plain package's input-addressed derivation is unchanged by the hook"
+  #t
+  (let* ((package (local-package
+                   "(define plain (tool \"plain-hook\" \"plain\"))"
+                   'plain))
+         (before (package-derivation %store package #:graft? #f))
+         (hook (lambda (package bag)
+                 (with-monad %store-monad (return '())))))
+    (let ((hook-variable (module-variable (resolve-module '(guix packages))
+                                          'extra-package-grafts)))
+      (and hook-variable
+           (with-store store
+             (let ((after (parameterize (((variable-ref hook-variable) hook))
+                            (package-derivation store package #:graft? #f))))
+               (string=? (derivation-file-name before)
+                         (derivation-file-name after))))))))
+
 
 (test-end "flake-eval")

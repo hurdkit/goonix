@@ -42,6 +42,7 @@
             %locked-guix-directory
             evaluator-sources
             evaluator-starts
+            handle-answer-derivations            ;goonix: cache validation test
             %evaluations))
 
 ;;; Commentary:
