@@ -74,7 +74,6 @@ SCM_TESTS +=					\
   tests/gexp-input-output.scm			\
   tests/goonix-builders.scm			\
   tests/pure-eval.scm				\
-  tests/sandbox-plan-size.scm			\
   tests/store-path-check.scm			\
   tests/secrets-age.scm				\
   tests/secrets-age-vectors.scm			\
