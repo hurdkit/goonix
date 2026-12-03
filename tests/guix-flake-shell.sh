@@ -225,8 +225,13 @@ test "$(cd "$project"; guix shell --bootstrap -- "$SHELL" -c 'echo "<$FLAKE_SHEL
 # A local input can have an unborn HEAD while its locked commit is present.
 # The notice must not call string-take on #f, and Git's fatal HEAD diagnostic
 # must not escape either command.
-input="$project/local-input"
-mkdir -p "$input"
+# A local project imports only its own tracked files.  Keep these fixtures
+# outside $project: nesting an untracked directory or a repository inside its
+# Git work tree would make an empty pure-eval-project.
+input="$PWD/t-guix-flake-shell-local-input-$$"
+local_project="$PWD/t-guix-flake-shell-local-project-$$"
+trap 'rm -rf "$configdir" "$project" "$input" "$local_project"' EXIT
+mkdir -p "$input" "$local_project"
 cat > "$input/flake.scm" <<'EOF2'
 (flake
  (format 1)
@@ -250,7 +255,7 @@ git -C "$input" -c user.name=test -c user.email=test@example.org \
     commit -q -m 'the commit kept by the lock'
 locked_commit=$(git -C "$input" rev-parse HEAD)
 # The input's declaration is deliberately local, not a Git URL.
-cat > "$project/with-local-input.scm" <<EOF2
+cat > "$local_project/flake.scm" <<EOF2
 (flake
  (format 1)
  (inputs (local (local "$input")))
@@ -258,12 +263,10 @@ cat > "$project/with-local-input.scm" <<EOF2
   (use-modules (guix))
   \`((packages (default . ,(input-output in 'local 'packages 'default)))))))
 EOF2
-# Use a separate flake directory so the existing shell project's lock remains
-# untouched by this test.
-local_project="$project/local-project"
-mkdir -p "$local_project"
-cp "$project/with-local-input.scm" "$local_project/flake.scm"
+git -C "$local_project" init -q
+git -C "$local_project" add flake.scm
 guix flake lock --directory="$local_project" >/dev/null
+git -C "$local_project" add guix.lock
 # An unborn branch leaves the old commit in the object database but no HEAD.
 git -C "$input" symbolic-ref HEAD refs/heads/does-not-exist
 for command in "guix shell --bootstrap $local_project -- true" \
