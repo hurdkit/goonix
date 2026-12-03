@@ -434,6 +434,12 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     mode <- if clientVersion .&. 0xff >= 15 then readIntSocket client else pure 0
     settings <- readIORef settingsRef
     when (mode == 1 && not (trusted settings)) (throwIO (storeError "repairing is a privileged operation"))
+    -- goonix: buildThings separates an output name from its optional
+    -- derivation/output suffix.  Validate the path before either becomes a
+    -- job: an output job would otherwise hand an arbitrary string to the
+    -- substituter, whose EOF is then reported as the client's error.  This is
+    -- a StoreError, so handleConnection sends it and serves the next request.
+    mapM_ (\thing -> assertStorePathStrict store (B.takeWhile (/= 33) thing)) things
     buildThingsWithCancel config rootFd store settings (buildTrace settings session client) things (if mode == 1 then Repair else if mode == 2 then Check else Normal) (waitForDisconnect client)
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
