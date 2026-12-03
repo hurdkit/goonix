@@ -68,12 +68,17 @@ namespace {
 
 using Bytes = std::string;
 
-/* goonix: an ordinary build with many source paths can exceed one MiB.
-   Each source bind mount carries two length-prefixed paths and a read-only
-   flag, before the builder, arguments and environment are counted.  Four MiB
-   is a total-input sanity bound, not a relaxation of any parser or sandbox
-   restriction: every field is still checked against the remaining bytes. */
-constexpr size_t maxPlanSize = 4 * 1024 * 1024;
+/* The daemon alone supplies this regular file.  Bound the buffer read before
+   parsing garbage, not the build's sandbox privileges.  A store item name has
+   no length check in checkStoreName; the 255-byte filename-component ceiling
+   gives a 299-byte path including /gnu/store/, its hash and dash.  Each mount
+   has two length-prefixed paths and a read-only flag: at most 610 bytes.
+   One hundred thousand closure items cost 61,000,000 bytes, far beyond a
+   realistic system closure; allow 6,108,864 bytes for all other fields and
+   round 67,108,864 up to 64 MiB.  readPlan owns one Bytes buffer until
+   parsing returns; parsed strings then live in Plan until run exits or exec
+   replaces the helper.  Every field remains bounded by the remaining input. */
+constexpr size_t maxPlanSize = 64 * 1024 * 1024;
 constexpr uint32_t noFd = UINT32_MAX;
 
 constexpr uint32_t setIdsFlag = 1;
@@ -331,7 +336,7 @@ Bytes readPlan(const char * path)
     if (fstat(fd.get(), &st) == -1) sysError("examining plan");
     if (!S_ISREG(st.st_mode)) throw Error("plan is not a regular file");
     if (st.st_size < 0 || uint64_t(st.st_size) > maxPlanSize)
-        throw Error("plan exceeds size limit");
+        throw Error("plan exceeds size limit (" + std::to_string(maxPlanSize) + " bytes)");
     Bytes input(size_t(st.st_size), '\0');
     readFull(fd.get(), reinterpret_cast<unsigned char *>(input.data()), input.size());
     unsigned char extra;
