@@ -187,7 +187,9 @@
 ;; A bare build item is sent by operation 9 (build-things), without the
 ;; single-path validation of operation 10.  Refuse the malformed name itself,
 ;; rather than handing it to the substituter and reporting the helper's EOF.
-(define bad-path "this string is not a store file name")
+;; store-path? is deliberately only a prefix check: this is a string that
+;; 'guix build /gnu/store/garbled' keeps in its items and sends to operation 9.
+(define bad-path (string-append (%store-prefix) "/garbled"))
 ;; Exercise the actual failure: with substitutes off, the daemon would reject
 ;; the missing item before it could hand the malformed name to a substituter.
 (set-build-options store #:use-substitutes? #t)
