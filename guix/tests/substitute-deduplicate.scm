@@ -10,6 +10,7 @@
   #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (guix serialization)
   #:use-module (rnrs io ports)
+  #:use-module (ice-9 binary-ports)
   #:export (check-no-deduplication))
 
 (define (plain-file-nar-sha256 string)
