@@ -25,7 +25,8 @@
   #:use-module ((guix utils) #:select (%current-system
                                        %current-target-system))
   #:autoload (guix build-system) (bag-build-inputs bag-host-inputs
-                                  bag-target-inputs bag-arguments)
+                                  bag-target-inputs bag-arguments
+                                  bag-system bag-target)
   #:autoload (guix grafts) (graft)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
@@ -132,37 +133,69 @@ Resolve the predicate in its own module, where its macro expands to a procedure.
         binding)))
 
 (define (bag-handle-grafts bag)
-  "Return the leaf grafts of handles directly used by BAG.
-Nested package inputs already contribute their grafts through bag-grafts;
-handles are not packages, so their leaf grafts must be added explicitly."
-  (define (walk object result)
-    (cond ((input-handle? object)
-           (append (input-handle-grafts object) result))
-          ((gexp-input? object)
-           (walk (gexp-input-thing object) result))
-          ((gexp? object)
-           (fold walk result (gexp-references object)))
-          ((pair? object)
-           (walk (car object) (walk (cdr object) result)))
-          (else result)))
-  (let* ((inputs (append (bag-build-inputs bag)
-                         (bag-host-inputs bag)
-                         (bag-target-inputs bag)))
-         (arguments (bag-arguments bag))
-         (descriptions (fold walk (fold walk '() inputs) arguments)))
-    (delete-duplicates
-     (map (match-lambda
-            ((origin origin-output replacement replacement-output)
-             (graft
-               (origin (read-derivation-from-file origin))
-               (origin-output origin-output)
-               (replacement (read-derivation-from-file replacement))
-               (replacement-output replacement-output))))
-          descriptions))))
+  "Return the leaf grafts of handles used by BAG and its package dependencies.
+Ordinary package grafts already follow package dependencies.  Handles are not
+packages, so collect their leaf grafts at each bag in that same traversal."
+  (define (direct-descriptions bag)
+    (define (walk object output result)
+      (cond ((input-handle? object)
+             (append
+              (map (match-lambda
+                      ((origin _ replacement _)
+                       (list origin output replacement output)))
+                   (input-handle-grafts object))
+              result))
+            ((gexp-input? object)
+             (walk (gexp-input-thing object)
+                   (gexp-input-output object) result))
+            ((gexp? object)
+             (fold (lambda (reference result)
+                     (walk reference output result))
+                   result (gexp-references object)))
+            ((pair? object)
+             (walk (car object) output
+                   (walk (cdr object) output result)))
+            (else result)))
+    (let ((inputs (append (bag-build-inputs bag)
+                          (bag-host-inputs bag)
+                          (bag-target-inputs bag))))
+      (fold (lambda (object result)
+              (walk object "out" result))
+            (fold (lambda (object result)
+                    (walk object "out" result))
+                  '() inputs)
+            (bag-arguments bag))))
+
+  (define (nested-descriptions native?)
+    (fold-bag-dependencies
+     (lambda (package output descriptions)
+       (let ((nested (package->bag package (bag-system bag)
+                                   (and (bag-target bag) (not native?))
+                                   #:graft? #f)))
+         (append (direct-descriptions nested) descriptions)))
+     '() bag #:native? native?))
+
+  (with-monad %store-monad
+    (let ((descriptions
+           (if (bag-target bag)
+               (append (direct-descriptions bag)
+                       (nested-descriptions #f)
+                       (nested-descriptions #t))
+               (append (direct-descriptions bag)
+                       (nested-descriptions #t)))))
+      (return
+       (delete-duplicates
+        (map (match-lambda
+                ((origin origin-output replacement replacement-output)
+                 (graft
+                   (origin (read-derivation-from-file origin))
+                   (origin-output origin-output)
+                   (replacement (read-derivation-from-file replacement))
+                   (replacement-output replacement-output))))
+             descriptions))))))
 
 (define (handle-package-grafts package bag)
-  (with-monad %store-monad
-    (return (bag-handle-grafts bag))))
+  (bag-handle-grafts bag))
 
 (define (lower store object name system target)
   "Return the derivation of OBJECT, the output NAME of a flake.  A shell is
@@ -231,7 +264,9 @@ Collect them without grafting so no replacement is already grafted."
              "out"))
            '())
        (map description
-            (package-grafts store package system #:target target))))))
+            (run-with-store store
+              (bag-handle-grafts
+               (package->bag package system target #:graft? #f))))))))
 
 (define* (metadata store object system target #:key (handles? #f))
   "Return what a consumer of OBJECT in another process needs to know.

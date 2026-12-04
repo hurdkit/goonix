@@ -158,6 +158,7 @@
             package-cross-derivation
             package-output
             package-grafts
+            fold-bag-dependencies                  ;goonix: input-handle graft traversal
             extra-package-grafts                   ;goonix: input-handle grafts
             package-patched-vulnerabilities
             package-with-patches

@@ -1502,6 +1502,7 @@ to be built, while a stand-in takes the place of each."
   (tool \"chain-provided\" #~(string-append #$dependency \"/provided\")
   #:inputs (list dependency)))"
               "`((packages (provided . ,provided)))")
+      (lock! b)
       (flake! a `((inputs (b (git ,b))))
               "(define provided
   (input-output in 'b 'packages 'provided))
