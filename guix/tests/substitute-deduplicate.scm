@@ -9,8 +9,10 @@
   #:use-module ((guix utils) #:select (call-with-temporary-directory))
   #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (guix serialization)
+  #:use-module (rnrs bytevectors)
   #:use-module (rnrs io ports)
   #:use-module (ice-9 binary-ports)
+  #:use-module (srfi srfi-26)
   #:export (check-no-deduplication))
 
 (define (plain-file-nar-sha256 string)
