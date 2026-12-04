@@ -151,6 +151,7 @@ EXTRA_DIST += \
   daemon/test/wire-proxy/Main.hs daemon/test/wire-proxy/run.sh \
   daemon/test/wire-proxy/inventory.scm daemon/test/check-build-flags.scm \
   daemon/test/formats/Main.hs daemon/test/properties/Main.hs \
+  daemon/test/archive-import/Main.hs \
   daemon/test/readonly/RawClient.hs daemon/test/readonly/Activate.hs \
   daemon/test/differential/prepare-write-fixture.sh \
   daemon/test/differential/write.sh \
