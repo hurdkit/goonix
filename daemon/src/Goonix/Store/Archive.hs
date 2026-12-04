@@ -101,11 +101,15 @@ importPathsFrom store readMore = do
   state <- newIORef B.empty
   let ensure count = do
         bytes <- readIORef state
-        if B.length bytes >= count then pure bytes else do
-          more <- readMore
-          when (B.null more) (throwIO (storeError "truncated archive"))
-          writeIORef state (bytes <> more)
-          ensure count
+        if B.length bytes >= count then pure bytes else
+          let collect extra buffered = do
+                if buffered >= count
+                  then pure (B.concat (bytes : reverse extra))
+                  else do
+                    more <- readMore
+                    when (B.null more) (throwIO (storeError "truncated archive"))
+                    collect (more : extra) (buffered + B.length more)
+          in collect [] (B.length bytes)
       consume count = do
         bytes <- ensure count
         let (wanted, rest) = B.splitAt count bytes
@@ -177,15 +181,15 @@ type ReadString = IO ByteString
 
 importFromSource :: Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
 importFromSource store consume integer string strings = do
-  captured <- newIORef B.empty
+  captured <- newIORef ([] :: [ByteString])
   let capture count = do
         bytes <- consume count
-        modifyIORef' captured (<> bytes)
+        modifyIORef' captured (bytes :)
         pure bytes
       narInteger = readInteger capture
       narString = readString capture narInteger
   (_, tree) <- readNar capture narString
-  nar <- readIORef captured
+  nar <- B.concat . reverse <$> readIORef captured
   magic <- integer
   path <- string
   references <- strings
