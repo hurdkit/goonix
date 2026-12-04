@@ -1531,6 +1531,9 @@ to be built, while a stand-in takes the place of each."
                                    #:graft? #f))
             (grafted (evaluate-flake %store a 'packages 'consumer
                                      #:graft? #t))
+            (provided-grafted
+             (evaluate-flake %store (string-append (dirname a) "/b")
+                             'packages 'provided #:graft? #t))
             (inputs (map derivation-input-path (derivation-inputs grafted)))
             (expected
              (graft-derivation %store plain
@@ -1540,8 +1543,10 @@ to be built, while a stand-in takes the place of each."
                          ((module-ref (resolve-module '(guix packages))
                                       'guile-for-grafts))
                          #:graft? #f))))
+       ;; Cumulative grafting applies the replacement to B's provided
+       ;; package; the replacement need not be a direct input of A's result.
        (list (same-consumer-base? plain grafted)
-             (and (member (derivation-file-name replacement-drv) inputs)
+             (and (member (derivation-file-name provided-grafted) inputs)
                   (string=? (derivation-file-name expected)
                             (derivation-file-name grafted))))))))
 
