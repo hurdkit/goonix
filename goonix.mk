@@ -71,6 +71,7 @@ SCM_TESTS +=					\
   tests/flakes.scm				\
   tests/flake-eval.scm				\
   tests/flake-actions.scm			\
+  tests/flake-grid.scm				\
   tests/gexp-input-output.scm			\
   tests/goonix-builders.scm			\
   tests/pure-eval.scm				\
