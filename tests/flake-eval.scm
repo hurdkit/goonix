@@ -1385,7 +1385,7 @@ to be built, while a stand-in takes the place of each."
             (call-with-output-file #$output
               (lambda (port) (display #$text port)))
             (call-with-output-file #$output:lib
-              (lambda (port) (display #$text port))))))))
+              (lambda (port) (display #$text port)))))))))
 (define original (tool-with-lib \"output-original\" \"original\"))
 (define replacement-package
   (tool-with-lib \"output-replacement\" \"replacement\"))
