@@ -117,9 +117,16 @@ System: mips64el-linux
                  (list (and (string-prefix? "success " reply)
                             (string-contains reply "\n"))
                        (file-exists? link)
-                       (if (file-exists? destination)
-                           (call-with-input-file destination get-string-all)
-                           reply)
+                       ;; Keep the logged value bounded and independent of
+                       ;; the child's interleaved progress diagnostics.  The
+                       ;; byte count still proves the complete restore.
+                       (and (file-exists? destination)
+                            (call-with-input-file destination
+                              (lambda (port)
+                                (let ((text (get-string-all port)))
+                                  (and (= (string-length text)
+                                          (string-length contents))
+                                       (string=? text contents))))))
                        status)))
              (lambda ()
                (if old-options
