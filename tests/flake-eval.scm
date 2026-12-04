@@ -1686,6 +1686,81 @@ to be built, while a stand-in takes the place of each."
                   (string=? (derivation-file-name expected)
                             (derivation-file-name grafted))))))))
 
+(define (call-with-deep-output-handle-fixture proc)
+  "Call PROC with a lib replacement below a handled package's local input."
+  (with-workspace directory
+    (let ((b (string-append directory "/deep-output-b"))
+          (a (string-append directory "/deep-output-a")))
+      (flake! b '()
+              "(define (two-output-tool name text)
+  (package
+    (inherit (tool name text))
+    (outputs '(\"out\" \"lib\"))
+    (arguments
+     (substitute-keyword-arguments (package-arguments (tool name text))
+       ((#:builder builder)
+        #~(begin
+            (call-with-output-file #$output
+              (lambda (port) (display #$text port)))
+            (call-with-output-file #$output:lib
+              (lambda (port) (display #$text port)))))))))
+(define original (two-output-tool \"deep-original\" \"original\"))
+(define replacement-package
+  (two-output-tool \"deep-replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))
+(define provided
+  (tool \"deep-provided\" #~(string-append #$dependency:lib \"/provided\")
+  #:inputs (list (list \"dependency\" dependency \"lib\"))))"
+              "`((packages (provided . ,provided)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! a `((inputs (b (git ,b))))
+              "(define provided
+  (input-output in 'b 'packages 'provided))
+(define consumer
+  (tool \"deep-consumer\" #~(string-append #$provided \"/consumer\")
+  #:inputs (list provided)))"
+              "`((packages (consumer . ,consumer)))")
+      (lock! b)
+      (lock! a)
+      (proc a b
+            (evaluate-flake %store b 'packages 'original #:graft? #f)
+            (evaluate-flake %store b 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a handle preserves a deep graft's own outputs"
+  (list #t #t #t)
+  (call-with-deep-output-handle-fixture
+   (lambda (a b original replacement-drv)
+     (let* ((plain (evaluate-flake %store a 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store a 'packages 'consumer
+                                     #:graft? #t))
+            (provided-grafted
+             (evaluate-flake %store b 'packages 'provided #:graft? #t))
+            (original-lib (derivation->output-path original "lib"))
+            (original-out (derivation->output-path original "out"))
+            (replacement-lib (derivation->output-path replacement-drv "lib"))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original) (origin-output "lib")
+                            (replacement replacement-drv)
+                            (replacement-output "lib")))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       ;; P's ordinary dependency D contributes a lib graft, while A refers
+       ;; to P's out.  The deep graft must not be rewritten to D's out.  The
+       ;; third value proves the fixture has distinct output store paths.
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name provided-grafted) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted)))
+             (and (not (string=? original-lib original-out))
+                  (string? replacement-lib)))))))
+
 (define (call-with-local-replacement-handle-fixture proc)
   "Call PROC with B's provided package depending on a local replacement."
   (with-workspace directory
