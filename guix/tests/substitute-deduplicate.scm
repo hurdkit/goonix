@@ -115,7 +115,7 @@ System: mips64el-linux
                  ;; "no" as true and makes this link.  The reply, contents and
                  ;; status distinguish that from a failed restoration.
                  (list (and (string-prefix? "success " reply)
-                            (string-contains reply "\n"))
+                            (not (not (string-contains reply "\n"))))
                        (file-exists? link)
                        ;; Keep the logged value bounded and independent of
                        ;; the child's interleaved progress diagnostics.  The
