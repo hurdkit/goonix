@@ -243,7 +243,10 @@ Collect them without grafting so no replacement is already grafted."
              (run-with-store store
                (lower-object replacement system #:target target)))
             (graft-replacement-output graft))))
-  (parameterize ((%graft? #f))
+  (parameterize ((%graft? #f)
+                 ;; As in lower: include handles reached below ordinary
+                 ;; package inputs, with their own origins and outputs.
+                 (extra-package-grafts handle-package-grafts))
     (let ((replacement (package-replacement package)))
       (append
        (if replacement
@@ -262,10 +265,11 @@ Collect them without grafting so no replacement is already grafted."
                   (package-derivation store replacement system #:graft? #f)))
              "out"))
            '())
+       ;; package-grafts supplies bag-grafts in this providing evaluator as
+       ;; well as nested handle grafts.  Deep ordinary replacements therefore
+       ;; survive serialization instead of being reduced to handle leaves.
        (map description
-            (run-with-store store
-              (bag-handle-grafts
-               (package->bag package system target #:graft? #f))))))))
+            (package-grafts store package system #:target target))))))
 
 (define* (metadata store object system target #:key (handles? #f))
   "Return what a consumer of OBJECT in another process needs to know.
