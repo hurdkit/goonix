@@ -1550,6 +1550,67 @@ to be built, while a stand-in takes the place of each."
                   (string=? (derivation-file-name expected)
                             (derivation-file-name grafted))))))))
 
+(define (call-with-replaced-handle-fixture proc)
+  "Call PROC with A's consumer of B's handle to C's replaced package."
+  (with-workspace directory
+    (let ((c (string-append directory "/replaced-c"))
+          (b (string-append directory "/replaced-b"))
+          (a (string-append directory "/replaced-a")))
+      (flake! c '()
+              "(define original (tool \"handled-original\" \"original\"))
+(define replacement-package
+  (tool \"handled-replacement\" \"replacement\"))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))"
+              "`((packages (dependency . ,dependency)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! b `((inputs (c (git ,c))))
+              "(define dependency
+  (input-output in 'c 'packages 'dependency))
+(define provided
+  (tool \"handled-provided\" #~(string-append #$dependency \"/provided\")
+  #:inputs (list dependency)))"
+              "`((packages (provided . ,provided)))")
+      (lock! b)
+      (flake! a `((inputs (b (git ,b))))
+              "(define provided
+  (input-output in 'b 'packages 'provided))
+(define consumer
+  (tool \"handled-consumer\" #~(string-append #$provided \"/consumer\")
+  #:inputs (list provided)))"
+              "`((packages (consumer . ,consumer)))")
+      (lock! a)
+      (proc a b
+            (evaluate-flake %store c 'packages 'original #:graft? #f)
+            (evaluate-flake %store c 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a handle retains its package's ordinary replacement graft"
+  (list #t #t)
+  (call-with-replaced-handle-fixture
+   (lambda (a b original replacement-drv)
+     (let* ((plain (evaluate-flake %store a 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store a 'packages 'consumer
+                                     #:graft? #t))
+            (provided-grafted
+             (evaluate-flake %store b 'packages 'provided #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original)
+                            (replacement replacement-drv)))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       ;; C's ordinary replacement must be serialized through B's handle to
+       ;; A; the applicable cumulative dependency is B's grafted provided.
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name provided-grafted) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted))))))))
+
 (test-equal "a plain package's input-addressed derivation is unchanged by the hook"
   #t
   (let* ((package (local-package
