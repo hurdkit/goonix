@@ -1611,6 +1611,81 @@ to be built, while a stand-in takes the place of each."
                   (string=? (derivation-file-name expected)
                             (derivation-file-name grafted))))))))
 
+(define (call-with-package-output-handle-fixture proc)
+  "Call PROC with a replacement below a handle used as a lib package input."
+  (with-workspace directory
+    (let ((input (string-append directory "/package-output-input"))
+          (root (string-append directory "/package-output-root")))
+      (flake! input '()
+              "(define original
+  (package
+    (inherit (tool \"package-output-original\" \"original\"))
+    (outputs '(\"out\" \"lib\"))
+    (arguments
+     (substitute-keyword-arguments
+      (package-arguments (tool \"package-output-original\" \"original\"))
+      ((#:builder builder)
+       #~(begin
+           (call-with-output-file #$output
+             (lambda (port) (display \"original\" port)))
+           (call-with-output-file #$output:lib
+             (lambda (port) (display \"original\" port)))))))))
+(define replacement-package
+  (package
+    (inherit (tool \"package-output-replacement\" \"replacement\"))
+    (outputs '(\"out\" \"lib\"))
+    (arguments
+     (substitute-keyword-arguments
+      (package-arguments (tool \"package-output-replacement\" \"replacement\"))
+      ((#:builder builder)
+       #~(begin
+           (call-with-output-file #$output
+             (lambda (port) (display \"replacement\" port)))
+           (call-with-output-file #$output:lib
+             (lambda (port) (display \"replacement\" port)))))))))
+(define dependency
+  (package (inherit original) (replacement replacement-package)))"
+              "`((packages (dependency . ,dependency)
+                           (original . ,original)
+                           (replacement . ,replacement-package)))")
+      (flake! root `((inputs (input (git ,input))))
+              "(define dependency
+  (input-output in 'input 'packages 'dependency))
+(define consumer
+  (tool \"package-output-consumer\"
+  #~(string-append #$dependency:lib \"/consumer\")
+  #:inputs (list (list \"handled\" dependency \"lib\"))))"
+              "`((packages (consumer . ,consumer)))")
+      (lock! root)
+      (proc root
+            (evaluate-flake %store input 'packages 'original #:graft? #f)
+            (evaluate-flake %store input 'packages 'replacement #:graft? #f)))))
+
+(test-equal "a package input tuple retains its handle graft outputs"
+  (list #t #t)
+  (call-with-package-output-handle-fixture
+   (lambda (root original replacement-drv)
+     (let* ((plain (evaluate-flake %store root 'packages 'consumer
+                                   #:graft? #f))
+            (grafted (evaluate-flake %store root 'packages 'consumer
+                                     #:graft? #t))
+            (inputs (map derivation-input-path (derivation-inputs grafted)))
+            (expected
+             (graft-derivation %store plain
+               (list (graft (origin original) (origin-output "lib")
+                            (replacement replacement-drv)
+                            (replacement-output "lib")))
+               #:guile (package-derivation %store
+                         ((module-ref (resolve-module '(guix packages))
+                                      'guile-for-grafts))
+                         #:graft? #f))))
+       ;; expand-input gives this explicit (LABEL HANDLE OUTPUT) tuple its
+       ;; own output.  The graft must retain it for origin and replacement.
+       (list (same-consumer-base? plain grafted)
+             (and (member (derivation-file-name replacement-drv) inputs)
+                  (string=? (derivation-file-name expected)
+                            (derivation-file-name grafted))))))))
+
 (define (call-with-local-replacement-handle-fixture proc)
   "Call PROC with B's provided package depending on a local replacement."
   (with-workspace directory
