@@ -137,24 +137,40 @@ Ordinary package grafts already follow package dependencies.  Handles are not
 packages, so collect their leaf grafts at each bag in that same traversal."
   (define (direct-descriptions bag)
     (define (walk object output result)
-      (cond ((input-handle? object)
-             (append
-              (map (match-lambda
-                      ((origin _ replacement _)
-                       (list origin output replacement output)))
-                   (input-handle-grafts object))
-              result))
-            ((gexp-input? object)
-             (walk (gexp-input-thing object)
-                   (gexp-input-output object) result))
-            ((gexp? object)
-             (fold (lambda (reference result)
-                     (walk reference output result))
-                   result (gexp-references object)))
-            ((pair? object)
-             (walk (car object) output
-                   (walk (cdr object) output result)))
-            (else result)))
+      (match object
+        ;; Match expand-input's explicit package input shape before the
+        ;; generic pair walk.  Otherwise its lib output is lost and treated
+        ;; as out.
+        (((? string?) thing (? string? input-output))
+         (walk thing input-output result))
+        (_
+         (cond ((input-handle? object)
+                (append
+                 (map (match-lambda
+                         ((origin origin-output replacement replacement-output)
+                          (if (and (string=? origin (input-handle-base object))
+                                   (string=? origin-output "out")
+                                   (string=? replacement-output "out"))
+                              ;; input-graft constructs the package's own
+                              ;; replacement with the referring output.
+                              (list origin output replacement output)
+                              ;; A deeper graft retains its own two outputs,
+                              ;; just as fold-bag-dependencies supplies them.
+                              (list origin origin-output
+                                    replacement replacement-output))))
+                      (input-handle-grafts object))
+                 result))
+               ((gexp-input? object)
+                (walk (gexp-input-thing object)
+                      (gexp-input-output object) result))
+               ((gexp? object)
+                (fold (lambda (reference result)
+                        (walk reference output result))
+                      result (gexp-references object)))
+               ((pair? object)
+                (walk (car object) output
+                      (walk (cdr object) output result)))
+               (else result)))))
     (let ((inputs (append (bag-build-inputs bag)
                           (bag-host-inputs bag)
                           (bag-target-inputs bag))))

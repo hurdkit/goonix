@@ -38,8 +38,8 @@
 
             override override? override-original override-replacement
 
-            input-handle? input-handle-derivation input-handle-metadata
-            input-handle-grafts
+            input-handle? input-handle-derivation input-handle-base
+            input-handle-metadata input-handle-grafts
             input-handle->manifest-entry
 
             make-context %ask-host))
