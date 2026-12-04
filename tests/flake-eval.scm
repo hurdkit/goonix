@@ -1467,6 +1467,10 @@ to be built, while a stand-in takes the place of each."
                                    #:graft? #f))
             (grafted (evaluate-flake %store root 'packages 'consumer
                                      #:graft? #t))
+            (intermediate-plain
+             (evaluate-flake %store root 'packages 'intermediate #:graft? #f))
+            (intermediate-grafted
+             (evaluate-flake %store root 'packages 'intermediate #:graft? #t))
             (inputs (map derivation-input-path (derivation-inputs grafted)))
             (expected
              (graft-derivation %store plain
@@ -1476,8 +1480,12 @@ to be built, while a stand-in takes the place of each."
                          ((module-ref (resolve-module '(guix packages))
                                       'guile-for-grafts))
                          #:graft? #f))))
+       ;; The applicable dependency is already a grafted intermediate.  The
+       ;; replacement derivation itself need not be a direct consumer input.
        (list (same-consumer-base? plain grafted)
-             (and (member (derivation-file-name replacement-drv) inputs)
+             (and (member (derivation-file-name intermediate-grafted) inputs)
+                  (not (string=? (derivation-file-name intermediate-plain)
+                                 (derivation-file-name intermediate-grafted)))
                   (string=? (derivation-file-name expected)
                             (derivation-file-name grafted))))))))
 
