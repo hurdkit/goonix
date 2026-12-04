@@ -39,17 +39,19 @@ common="-std=c++20 -I$root/../nix -I$root/../nix/libutil"
     "$root/test/vectors/inspect-item.cc" "$root/../nix/libutil/util.cc" \
     "$root/../nix/libutil/affinity.cc"
 
-# Link only the baseline C++ libraries.  This oracle reads copied vector
-# files and does not instantiate a store or connect to a daemon.
-# goonix: globals.cc needs the same configured path macros as libstore.
-common="$common -DNIX_STORE_DIR=\\\"/gnu/store\\\" -DNIX_STATE_DIR=\\\"/var/guix\\\" -DNIX_LOG_DIR=\\\"/var/log/guix\\\" -DGUIX_CONFIGURATION_DIRECTORY=\\\"/etc/guix\\\" -DNIX_BIN_DIR=\\\"/usr/bin\\\""
+# goonix: derivations.cc and store-api.cc refer to the local store, so this
+# oracle links the configured store library instead of single sources.  It
+# reads copied vector files and does not open a store or connect to a daemon.
+for library in libstore.a libutil.a; do
+    test -f "$root/../$library" || {
+        echo "build $library first, see daemon/test/vectors/README.md" >&2
+        exit 2
+    }
+done
 "$cxx" $common -I"$root/../nix/libstore" \
     "$root/test/vectors/hash-derivations.cc" \
-    "$root/../nix/libstore/derivations.cc" "$root/../nix/libstore/globals.cc" \
-    "$root/../nix/libstore/store-api.cc" \
-    "$root/../nix/libutil/hash.cc" "$root/../nix/libutil/serialise.cc" \
-    "$root/../nix/libutil/archive.cc" "$root/../nix/libutil/util.cc" "$root/../nix/libutil/affinity.cc" \
-    -lgcrypt -o "$out/bin/hash-derivations"
+    "$root/../libstore.a" "$root/../libutil.a" \
+    -lz -lsqlite3 -lgcrypt -lbz2 -o "$out/bin/hash-derivations"
 
 "$out/bin/hash-nar" "$store" "$out/nar-hashes.tsv"
 "$out/bin/hash-derivations" "$out/derivations" "$out/derivation-hashes.tsv"

@@ -6,6 +6,14 @@ writing to that store:
 
   nix develop . -c sh daemon/test/vectors/generate.sh STORE OUTPUT GHC
 
+The derivation hasher links the C++ store library.  It is built only in
+a tree configured for the C++ daemon, so build it first from the
+repository root, with the tree's other configure options as usual:
+
+  nix develop . -c ./configure --disable-haskell-daemon
+  nix develop . -c make nix/libstore/schema.sql.hh
+  nix develop . -c make libstore.a libutil.a
+
 OUTPUT must not exist.  It receives a copy of every `.drv`, streaming C++
 SHA-256 hashes and lengths for every non-derivation store item, C++ derivation
 modulo hashes for every copied `.drv`, and a bounded sample of complete
@@ -14,7 +22,9 @@ C++-generated NARs.  The sample is capped at
 directory, empty-file, empty-directory and large-file nodes.  A manifest
 and SHA256 checksum manifest are included.  Daemon lock and chroot state
 are excluded; they are not store items.  STORE is read-only input and
-must not be collected or modified.
+must not be collected or modified.  format-vectors reads the items again
+at /gnu/store, so STORE is the store at that path, or a copy mounted
+there for the test.
 
 The NAR dumper is linked from the baseline's own `archive.cc`,
 `serialise.cc`, `util.cc` and `affinity.cc`.  The vectors are evidence for
