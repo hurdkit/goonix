@@ -125,12 +125,11 @@ Resolve the predicate in its own module, where its macro expands to a procedure.
               (lambda (procedure) (procedure object)))))
 
 (define gexp-references
-  ;; This is a record accessor macro in Guix's non-exported gexp interface.
-  ;; Evaluate it in its defining module to obtain the callable procedure.
-  (let ((binding (module-ref (resolve-module '(guix gexp)) 'gexp-references)))
-    (if (macro? binding)
-        (eval 'gexp-references (resolve-module '(guix gexp)))
-        binding)))
+  ;; gexp-references is a private record-accessor macro in (guix gexp).
+  ;; Call it through a procedure so its macro binding is expanded in its
+  ;; defining module, not by the flake evaluator's compiler.
+  (lambda (g)
+    ((@@ (guix gexp) gexp-references) g)))
 
 (define (bag-handle-grafts bag)
   "Return the leaf grafts of handles used by BAG and its package dependencies.
