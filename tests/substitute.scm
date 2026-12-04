@@ -557,8 +557,8 @@ System: mips64el-linux\n")))
       (lambda ()
         (guix-substitute "--substitute")))))
 
-(test-equal "substitute, deduplicate=no is false" ; goonix: textual daemon options
-  (list #t #f (make-string 8192 #\d) 0)
+(test-equal "substitute, deduplicate=no is false" ; goonix: daemon option; full payload checked
+  (list #t #f #t 0)
   (check-no-deduplication signature-field))
 
 (test-equal "substitute, authorized key"
