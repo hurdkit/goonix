@@ -15,6 +15,13 @@
   #:use-module (srfi srfi-26)
   #:export (check-no-deduplication))
 
+(define (shell-quote string)
+  ;; Quote one argument for the POSIX shell, including temporary paths
+  ;; containing whitespace or other shell metacharacters.
+  (string-append "'"
+                 (string-join (string-split string #\') "'\\''")
+                 "'"))
+
 (define (plain-file-nar-sha256 string)
   (sha256 (call-with-output-bytevector
            (lambda (port)
@@ -93,12 +100,13 @@ System: mips64el-linux
                       ;; A fresh substituter defaults to daemon reply fd 4;
                       ;; the test's #f parameter is only for in-process calls.
                       ;; The command file closes its stdin after one request.
-                      ;; Quote fixture paths rather than interpolating them
-                      ;; into an unquoted shell redirection.
+                      ;; Quote fixture paths for POSIX sh. Scheme's ~s is
+                      ;; not shell quoting and makes redirection operands
+                      ;; invalid even for ordinary temporary paths.
                       (command
-                       (format #f "guix substitute --substitute < ~s 4> ~s"
-                               (string-append directory "/command")
-                               reply-file))
+                       (format #f "guix substitute --substitute < ~a 4> ~a"
+                               (shell-quote (string-append directory "/command"))
+                               (shell-quote reply-file)))
                       (status (status:exit-val (system* "sh" "-c" command)))
                       (reply (if (file-exists? reply-file)
                                  (call-with-input-file reply-file get-string-all)
