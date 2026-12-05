@@ -408,6 +408,15 @@ place LAYOUT puts it."
     (thunk)
     #f))
 
+;; G1's original fix prints the variables a shell sets.  Keep #f unset in
+;; G6's fixture, which tests the later code-paths behavior as well.
+(define %search-paths-flake
+  "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  `((shells (default . ,(shell (packages '())
+     (environment '((\"GRID_SET\" . \"from-the-flake\")
+                    (\"GRID_QUOTED\" . \"a \\\"b\\\" $c `d` \\\\e\"))))))))))")
 (define %environment-flake
   "(flake (format 1)
  (outputs (lambda (in)
@@ -429,6 +438,9 @@ place LAYOUT puts it."
 (define (make-flake directory text)
   (commit! directory `("flake.scm" . ,text))
   directory)
+
+(define (make-search-paths-flake directory)
+  (make-flake directory %search-paths-flake))
 
 (define (make-environment-flake directory)
   (make-flake directory %environment-flake))
@@ -500,7 +512,7 @@ Restore the previous environment, including absent variables, afterwards."
 
 (focused-case "G1"
   (with-workspace directory
-    (let ((project (make-environment-flake
+    (let ((project (make-search-paths-flake
                     (string-append directory "/project"))))
       (with-caller-environment '(("GRID_DROP" . "caller"))
         (call-with-command-output
@@ -508,8 +520,7 @@ Restore the previous environment, including absent variables, afterwards."
            (guix-shell "--bootstrap" project "--search-paths"))
          (lambda (output)
            (and (string-contains output "export GRID_SET=\"from-the-flake\"")
-                (string-contains output "export GRID_QUOTED=")
-                (string-contains output "unset GRID_DROP"))))))))
+                (string-contains output "export GRID_QUOTED="))))))))
 
 (focused-case "G6"
   (with-workspace directory
