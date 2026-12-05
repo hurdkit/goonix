@@ -19,6 +19,7 @@
   #:use-module (guix store)
   #:use-module (guix derivations)
   #:use-module (guix packages)
+  #:use-module ((guix scripts shell) #:select (guix-shell))
   #:use-module (guix tests)
   #:use-module (guix tests git)
   #:use-module ((guix utils) #:select (call-with-temporary-directory
@@ -397,37 +398,71 @@ place LAYOUT puts it."
     (thunk)
     #f))
 
-(focused-case "G1"
-  (let* ((show-environment-variables
-          (module-ref (resolve-interface '(guix scripts flake))
-                      'show-environment-variables))
-         (text (call-with-output-string
-                (lambda (port)
+(define %environment-flake
+  "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  `((shells (default . ,(shell (packages '())
+     (environment '((\"GRID_SET\" . \"from-the-flake\")
+                    (\"GRID_QUOTED\" . \"a \\\"b\\\" $c `d` \\\\e\")
+                    (\"GRID_DROP\" . #f)
+                    (\"GRID_KEEP\" . #t))))))))))")
+
+(define (make-environment-flake directory)
+  (commit! directory `("flake.scm" . ,%environment-flake))
+  directory)
+
+(define (call-with-command-output command proc)
+  "Call COMMAND, an exported command procedure, with captured stdout.
+A command's successful exit is a return with no extra value; nonzero exits
+are errors.  Return PROC applied to the output."
+  (call-with-temporary-directory
+    (lambda (directory)
+      (let ((file (string-append directory "/output")))
+        (call-with-output-file file
+          (lambda (port)
+            (let ((saved (dup 1)))
+              (dynamic-wind
+                (lambda ()
+                  (dup2 (fileno port) 1))
+                (lambda ()
                   (parameterize ((current-output-port port))
-                    (show-environment-variables
-                     '(("GRID_SET" . "a value with $ and \"")
-                       ("GRID_DROP" . #f))))))))
-    (and (string-contains text "export GRID_SET=\"a value with \\$ and \\\"\"")
-         (string-contains text "unset GRID_DROP"))))
+                    (catch 'quit
+                      (lambda ()
+                        (command))
+                      (lambda (key . args)
+                        (unless (or (null? args) (zero? (car args)))
+                          (apply throw key args))))))
+                (lambda ()
+                  (force-output port)
+                  (dup2 saved 1)
+                  (close-fdes saved))))))
+        (proc (contents file))))))
+
+(focused-case "G1"
+  (with-workspace directory
+    (let ((project (make-environment-flake
+                    (string-append directory "/project"))))
+      (call-with-command-output
+       (lambda ()
+         (guix-shell "--bootstrap" project "--search-paths"))
+       (lambda (output)
+         (and (string-contains output "export GRID_SET=\"from-the-flake\"")
+              (string-contains output "export GRID_QUOTED=")
+              (string-contains output "unset GRID_DROP")))))))
 
 (focused-case "G6"
-  (let* ((flake-shell-variables
-          (module-ref (resolve-module '(guix scripts flake))
-                      'flake-shell-variables))
-         (variables (flake-shell-variables '() '())))
-    (and (assoc "LD_LIBRARY_PATH" variables)
-         (not (assoc-ref variables "LD_LIBRARY_PATH"))
-         (not (assoc-ref variables "PYTHONPATH"))
-         (string=? (%store-prefix) (assoc-ref variables "NIX_STORE"))
-         ;; An explicit environment field wins for that variable; the
-         ;; other code paths are still removed.
-         (equal? "/caller"
-                 (assoc-ref (flake-shell-variables
-                             '(("LD_LIBRARY_PATH" . "/caller")) '())
-                            "LD_LIBRARY_PATH"))
-         (not (assoc-ref (flake-shell-variables
-                          '(("LD_LIBRARY_PATH" . "/caller")) '())
-                         "PYTHONPATH")))))
+  (with-workspace directory
+    (let ((project (make-environment-flake
+                    (string-append directory "/project"))))
+      (call-with-command-output
+       (lambda ()
+         (guix-shell "--bootstrap" project "--"
+                     "/bin/sh" "-c"
+                     "printf '%s|%s|%s|%s' \"${LD_LIBRARY_PATH-unset}\" \"${PYTHONPATH-unset}\" \"${NIX_STORE-unset}\" \"${GRID_DROP-unset}\""))
+       (lambda (output)
+         (string= (string-append "unset|unset|" (%store-prefix) "|unset")
+                  (string-trim-right output char-whitespace?)))))))
 
 (focused-case "G7"
   (let* ((flake-shell-variables
