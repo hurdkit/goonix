@@ -474,7 +474,10 @@ Restore the previous environment, including absent variables, afterwards."
   (call-with-caller-environment pairs (lambda () body ...)))
 
 (define %shell-variables-command
-  "printf '%s|%s|%s|%s|%s' \"${LD_LIBRARY_PATH-unset}\" \"${PYTHONPATH-unset}\" \"${NIX_STORE-unset}\" \"${GRID_DROP-unset}\" \"${GRID_KEEP-unset}\"")
+  "printf '%s|%s|%s|%s' \"${LD_LIBRARY_PATH-unset}\" \"${PYTHONPATH-unset}\" \"${NIX_STORE-unset}\" \"${GRID_DROP-unset}\"")
+
+(define %shell-keep-variables-command
+  "printf '%s|%s|%s|%s' \"${LD_LIBRARY_PATH-unset}\" \"${PYTHONPATH-unset}\" \"${NIX_STORE-unset}\" \"${GRID_KEEP-unset}\"")
 
 (define %guile-variables-command
   "printf '%s|%s|%s' \"${GUILE_LOAD_PATH-unset}\" \"${GUILE_LOAD_COMPILED_PATH-unset}\" \"${GUILE_EXTENSIONS_PATH-unset}\"")
@@ -494,32 +497,56 @@ Restore the previous environment, including absent variables, afterwards."
 
 (focused-case "G6"
   (with-workspace directory
-    (let ((project (make-caller-environment-flake
+    (let ((project (make-environment-flake
                     (string-append directory "/project"))))
       (with-caller-environment
           '(("LD_LIBRARY_PATH" . "/caller/lib")
             ("PYTHONPATH" . "/caller/python")
             ("NIX_STORE" . "/caller/store")
-            ("GRID_DROP" . "caller")
-            ("GRID_KEEP" . "caller"))
-        (and
-         (call-with-command-output
-          (lambda ()
-            (guix-shell "--bootstrap" project "--"
-                        "/bin/sh" "-c" %shell-variables-command))
-          (lambda (output)
-            (string= (string-append "unset|unset|" ((@ (guix store) %store-prefix))
-                                    "|unset|caller")
-                     (string-trim-right output char-whitespace?))))
-         (call-with-command-output
-          (lambda ()
-            (guix-shell "--bootstrap" "-E" "^LD_LIBRARY_PATH$" project "--"
-                        "/bin/sh" "-c" %shell-variables-command))
-          (lambda (output)
-            (string= (string-append "/caller/lib|unset|"
-                                    ((@ (guix store) %store-prefix))
-                                    "|unset|caller")
-                     (string-trim-right output char-whitespace?)))))))))
+            ("GRID_DROP" . "caller"))
+        (call-with-command-output
+         (lambda ()
+           (guix-shell "--bootstrap" project "--"
+                       "/bin/sh" "-c" %shell-variables-command))
+         (lambda (output)
+           (string= (string-append "unset|unset|" ((@ (guix store) %store-prefix))
+                                   "|unset")
+                    (string-trim-right output char-whitespace?))))))))
+
+(focused-case "G6-environment-keep"
+  (with-workspace directory
+    (let ((project (make-caller-environment-flake
+                    (string-append directory "/project"))))
+      (with-caller-environment
+          '(("GRID_KEEP" . "caller"))
+        (call-with-command-output
+         (lambda ()
+           (guix-shell "--bootstrap" project "--"
+                       "/bin/sh" "-c" %shell-keep-variables-command))
+         (lambda (output)
+           (string= (string-append "unset|unset|"
+                                   ((@ (guix store) %store-prefix))
+                                   "|caller")
+                    (string-trim-right output char-whitespace?))))))))
+
+(focused-case "G6-preserve"
+  (with-workspace directory
+    (let ((project (make-environment-flake
+                    (string-append directory "/project"))))
+      (with-caller-environment
+          '(("LD_LIBRARY_PATH" . "/caller/lib")
+            ("PYTHONPATH" . "/caller/python")
+            ("NIX_STORE" . "/caller/store")
+            ("GRID_DROP" . "caller"))
+        (call-with-command-output
+         (lambda ()
+           (guix-shell "--bootstrap" "-E" "^LD_LIBRARY_PATH$" project "--"
+                       "/bin/sh" "-c" %shell-variables-command))
+         (lambda (output)
+           (string= (string-append "/caller/lib|unset|"
+                                   ((@ (guix store) %store-prefix))
+                                   "|unset")
+                    (string-trim-right output char-whitespace?))))))))
 
 (focused-case "G7"
   (with-workspace directory
