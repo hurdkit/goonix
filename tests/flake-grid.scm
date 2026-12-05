@@ -451,12 +451,18 @@ are errors.  Return PROC applied to the output."
                   (dup2 (fileno port) 1))
                 (lambda ()
                   (parameterize ((current-output-port port))
-                    (catch 'quit
+                    (catch #t
                       (lambda ()
-                        (command))
+                        (catch 'quit
+                          (lambda ()
+                            (command))
+                          (lambda (key . args)
+                            (unless (or (null? args) (zero? (car args)))
+                              (apply throw key args)))))
                       (lambda (key . args)
-                        (unless (or (null? args) (zero? (car args)))
-                          (apply throw key args))))))
+                        (format (current-error-port) "command error: ~s ~s~%"
+                                key args)
+                        (apply throw key args)))))
                 (lambda ()
                   (force-output port)
                   (dup2 saved 1)
@@ -651,12 +657,12 @@ Restore the previous environment, including absent variables, afterwards."
  (outputs (lambda (in)
   `((packages (default . ,(input-output in 'dep 'packages 'default)))))))" dep))
       (lock-and-record! project)
-      (let-values (((profile environment)
-                    (evaluate-flake-shell %store project 'default
-                                          #:bootstrap? #t)))
-        (build-derivations %store (list profile))
-        (file-exists? (string-append (derivation->output-path profile)
-                                     "/marker"))))))
+      (call-with-command-output
+       (lambda ()
+         (guix-shell "--bootstrap" project "--"
+                     "/bin/sh" "-c"
+                     "test \"$(cat \"$GUIX_ENVIRONMENT/marker\")\" = grid"))
+       (lambda (output) #t)))))
 
 (define %grid-tool-definition
   "(define (tool name text)
