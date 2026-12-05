@@ -72,6 +72,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run sqlite-contention bash "$here/sqlite-contention.sh" "$root"
   run socket-idle bash "$here/socket-idle.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
+  run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
   run wait-stack bash "$here/wait-stack.sh" "$root"
   run offload-idle bash "$here/offload-idle.sh" "$root"
   run offload-eof bash "$here/offload-eof.sh" "$root"

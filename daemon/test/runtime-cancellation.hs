@@ -8,11 +8,13 @@ import Control.Concurrent
 import Control.Exception
 import Control.Monad (forever, unless)
 import qualified Data.ByteString.Char8 as C
+import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Data.Set as Set
 import Goonix.Build.Runtime
 import Goonix.Build.Scheduler
 import Goonix.Store.ReadOnly
 import System.Exit (die)
+import System.Mem (performMajorGC)
 import System.Timeout (timeout)
 
 check :: String -> Bool -> IO ()
@@ -51,3 +53,56 @@ main = do
     Left (StoreError message _) -> C.isInfixOf "waiting jobs: stalled" message
     Right () -> False)
   putStrLn "runtime cancellation and stalled-job errors: PASS"
+
+  -- Cancellation can arrive before a newly spawned worker has received its
+  -- start signal.  The worker must still answer done, without running its body.
+  startedBeforeCancel <- newIORef False
+  (worker, start, done) <- spawnWorker (writeIORef startedBeforeCancel True)
+  killThread worker
+  answered <- timeout 3000000 (readMVar done)
+  putStrLn ("cancel before worker start result: " ++ show answered)
+  check "cancelled worker answers before start" (answered == Just ())
+  neverStarted <- readIORef startedBeforeCancel
+  check "cancelled worker body never runs" (not neverStarted)
+  putMVar start ()
+  putStrLn "worker cancellation before start: PASS"
+
+  -- With one slot, the first job fails while the second is ready.  Settling
+  -- the failure frees the slot and schedules the second worker immediately
+  -- before dispatch cancels the request.  Its cleanup signal must exist even
+  -- when cancellation wins before the new worker has run.  This is the
+  -- scheduler-level check; the direct protocol case above covers the window
+  -- deterministically even when fork# happens to run this worker first.
+  secondStarted <- newIORef False
+  secondStopped <- newIORef False
+  let failure = JobSpec "a" Set.empty BuildJob $ \_ _ ->
+        throwIO (storeError "first build failed")
+      waiting = JobSpec "b" Set.empty BuildJob $ \_ _ -> do
+        writeIORef secondStarted True
+        (forever (threadDelay 1000000)) `onException` writeIORef secondStopped True
+  failed <- newEmptyMVar
+  _ <- forkIO $ do
+    result <- try (runScheduled 1 Nothing False (\_ _ _ -> die "unexpected discovery")
+      [failure, waiting]) :: IO (Either SomeException ())
+    putMVar failed result
+  let waitWithGC remaining
+        | remaining <= (0 :: Int) = pure Nothing
+        | otherwise = tryReadMVar failed >>= \case
+            Just result -> pure (Just result)
+            Nothing -> do
+              performMajorGC
+              threadDelay 100000
+              waitWithGC (remaining - 1)
+  outcome <- waitWithGC 30
+  putStrLn ("failure with a ready worker result: " ++ show outcome)
+  case outcome of
+    Just (Left exception) -> case fromException exception of
+      Just (StoreError message _) ->
+        check "original build failure survives worker startup" (message == "first build failed")
+      Nothing -> die ("FAIL: worker startup hid the build failure: " ++ show exception)
+    Just (Right ()) -> die "FAIL: failed build unexpectedly succeeded"
+    Nothing -> die "FAIL: failed build remained blocked in worker cleanup"
+  startedSecond <- readIORef secondStarted
+  stoppedSecond <- readIORef secondStopped
+  check "a started second worker was cleaned up" (not startedSecond || stoppedSecond)
+  putStrLn "failure while a worker is ready preserves its error and cleanup: PASS"

@@ -10,6 +10,7 @@ module Goonix.Build.Runtime
   , runScheduledWithCancel
   , runScheduledShared
   , runScheduledCounted
+  , spawnWorker
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, killThread)
@@ -157,27 +158,22 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       case Map.lookup name specs of
         Nothing -> throwIO (storeError "scheduler started an unknown job")
         Just spec -> do
-          done <- newEmptyMVar
-          start <- newEmptyMVar
-          worker <- forkIO $ do
-            takeMVar start
-            (do
-              -- HS-12: admit this job against the process-wide shared job limit
-              -- before it runs, so the daemon-wide build-max-jobs bounds all
-              -- clients together.  Acquired in the worker (not the dispatch
-              -- loop) so the loop stays free to process completions that
-              -- release slots.  Released once acquired, even if the job fails.
-              result <- case rtShared runtime of
-                Nothing -> try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
-                Just shared | jobKind spec == GraphJob ->
-                  -- A graph goal is not a build goal: it must not occupy the
-                  -- daemon-wide slot while another derivation builds.
-                  try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
-                Just shared -> do
-                  acquireSlot shared
-                  (try (jobRun spec (jobWanted spec) (pendingDerivation runtime))) `finally` releaseSlot shared
-              atomically $ writeTQueue (rtQueue runtime) (Result name result))
-              `finally` (void (tryPutMVar done ()))
+          (worker, start, done) <- spawnWorker $ do
+            -- HS-12: admit this job against the process-wide shared job limit
+            -- before it runs, so the daemon-wide build-max-jobs bounds all
+            -- clients together.  Acquired in the worker (not the dispatch
+            -- loop) so the loop stays free to process completions that
+            -- release slots.  Released once acquired, even if the job fails.
+            result <- case rtShared runtime of
+              Nothing -> try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
+              Just shared | jobKind spec == GraphJob ->
+                -- A graph goal is not a build goal: it must not occupy the
+                -- daemon-wide slot while another derivation builds.
+                try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
+              Just shared -> do
+                acquireSlot shared
+                (try (jobRun spec (jobWanted spec) (pendingDerivation runtime))) `finally` releaseSlot shared
+            atomically $ writeTQueue (rtQueue runtime) (Result name result)
           atomically $ do
             active <- readTVar (rtActive runtime)
             writeTVar (rtActive runtime) (Map.insert name (worker, done) active)
@@ -197,6 +193,17 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       forM_ active $ \(worker, done) -> do
         killThread worker
         takeMVar done
+
+-- | Start a worker held until its start MVar is filled.  The completion
+-- signal belongs to the worker protocol, including cancellation before start.
+spawnWorker :: IO () -> IO (ThreadId, MVar (), MVar ())
+spawnWorker work = do
+  done <- newEmptyMVar
+  start <- newEmptyMVar
+  worker <- forkIO $ do
+    takeMVar start
+    work `finally` void (tryPutMVar done ())
+  pure (worker, start, done)
 
 originalError :: SomeException -> StoreError
 originalError exception = case fromException exception of

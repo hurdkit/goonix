@@ -118,6 +118,7 @@ EXTRA_DIST += \
   daemon/test/shared-scheduler/Main.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
+  daemon/test/runtime-cancellation.hs daemon/test/runtime-cancellation.sh \
   daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \
