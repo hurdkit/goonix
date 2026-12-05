@@ -107,11 +107,6 @@ which is made if need be; commit, and return the commit."
   (let ((value (getenv "GRID_CASES")))
     (and value (string-split value #\,))))
 
-(define flake-shell-variables
-  ;; The command's helper is private; the test does not enlarge its API.
-  (module-ref (resolve-module '(guix scripts flake))
-              'flake-shell-variables))
-
 (define (selected-fixtures?)
   (or (not %filter)
       (any (lambda (id) (string-prefix? "F" id)) %filter)))
@@ -403,10 +398,10 @@ place LAYOUT puts it."
     #f))
 
 (focused-case "G1"
-  (let ((show-environment-variables
+  (let* ((show-environment-variables
           (module-ref (resolve-interface '(guix scripts flake))
                       'show-environment-variables))
-        (text (call-with-output-string
+         (text (call-with-output-string
                 (lambda (port)
                   (parameterize ((current-output-port port))
                     (show-environment-variables
@@ -416,7 +411,10 @@ place LAYOUT puts it."
          (string-contains text "unset GRID_DROP"))))
 
 (focused-case "G6"
-  (let ((variables (flake-shell-variables '() '())))
+  (let* ((flake-shell-variables
+          (module-ref (resolve-module '(guix scripts flake))
+                      'flake-shell-variables))
+         (variables (flake-shell-variables '() '())))
     (and (assoc "LD_LIBRARY_PATH" variables)
          (not (assoc-ref variables "LD_LIBRARY_PATH"))
          (not (assoc-ref variables "PYTHONPATH"))
@@ -432,7 +430,10 @@ place LAYOUT puts it."
                          "PYTHONPATH")))))
 
 (focused-case "G7"
-  (let ((variables (flake-shell-variables '() '())))
+  (let* ((flake-shell-variables
+          (module-ref (resolve-module '(guix scripts flake))
+                      'flake-shell-variables))
+         (variables (flake-shell-variables '() '())))
     (and (not (assoc-ref variables "GUILE_LOAD_PATH"))
          (not (assoc-ref variables "GUILE_LOAD_COMPILED_PATH"))
          (not (assoc-ref variables "GUILE_EXTENSIONS_PATH"))
