@@ -14,7 +14,6 @@
   #:use-module (guix flakes checkout)
   #:use-module (guix flakes evaluate)
   #:use-module (guix flakes support)
-  #:use-module ((guix scripts flake) #:select (show-environment-variables))
   #:use-module ((guix git) #:select (%repository-cache-directory))
   #:use-module ((guix pure-eval) #:select (pure-eval-supported?))
   #:use-module (guix store)
@@ -404,7 +403,10 @@ place LAYOUT puts it."
     #f))
 
 (focused-case "G1"
-  (let ((text (call-with-output-string
+  (let ((show-environment-variables
+          (module-ref (resolve-interface '(guix scripts flake))
+                      'show-environment-variables))
+        (text (call-with-output-string
                 (lambda (port)
                   (parameterize ((current-output-port port))
                     (show-environment-variables
