@@ -13,10 +13,10 @@ module Goonix.Build.Runtime
   , spawnWorker
   ) where
 
-import Control.Concurrent (ThreadId, forkIO, killThread)
+import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
 import Control.Concurrent.STM (TQueue, TVar, atomically, newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
-import Control.Exception (SomeException, fromException, mask, onException, throwIO, try, toException, finally, uninterruptibleMask_)
+import Control.Exception (SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
 import Control.Monad (foldM, forM, forM_, unless, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
@@ -200,9 +200,8 @@ spawnWorker :: IO () -> IO (ThreadId, MVar (), MVar ())
 spawnWorker work = do
   done <- newEmptyMVar
   start <- newEmptyMVar
-  worker <- forkIO $ do
-    takeMVar start
-    work `finally` void (tryPutMVar done ())
+  worker <- mask_ $ forkIOWithUnmask $ \unmask ->
+    unmask (takeMVar start >> work) `finally` void (tryPutMVar done ())
   pure (worker, start, done)
 
 originalError :: SomeException -> StoreError
