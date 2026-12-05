@@ -10,6 +10,32 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <stdio.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#ifdef __has_include
+#if __has_include(<linux/close_range.h>)
+#include <linux/close_range.h>
+#endif
+#endif
+#if defined(__NR_close_range) && !defined(SYS_close_range)
+#define SYS_close_range __NR_close_range
+#endif
+#endif
+
+/* C++ closeMostFDs (nix/libutil/util.cc).  Builders may be spawned by
+   different Haskell threads while another build owns its log pipe.  An
+   unrelated inherited writer prevents EOF after this builder is reaped. */
+static void close_builder_fds(void)
+{
+#ifdef __linux__
+#ifdef SYS_close_range
+  if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
+#endif
+#endif
+  long max_fd = sysconf(_SC_OPEN_MAX);
+  if (max_fd < 0) max_fd = 1024;
+  for (long fd = STDERR_FILENO + 1; fd < max_fd; fd++) close((int)fd);
+}
 
 /* Write a short diagnostic without stdio allocation or a Haskell callback.
    This helper runs in the sandbox's forked parent-map writer. */
@@ -209,7 +235,7 @@ int goonix_spawn_sandbox(const char *program, const char *plan,
     if (setpgid(0, 0) < 0) _exit(127);
     if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
       _exit(127);
-    if (log_fd > STDERR_FILENO) close(log_fd);
+    close_builder_fds();
     builder_signals();
     execl(program, program, plan, (char *)NULL);
     _exit(127);
@@ -399,7 +425,7 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
     if (setpgid(0, 0) < 0) _exit(127);
     if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
       _exit(127);
-    if (log_fd > STDERR_FILENO) close(log_fd);
+    close_builder_fds();
     if (work_dir && chdir(work_dir) < 0) _exit(127);
     if (drop_ids) {
       if (setgroups((size_t)ngroups, groups) < 0) _exit(126);
