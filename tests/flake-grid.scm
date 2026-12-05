@@ -405,12 +405,26 @@ place LAYOUT puts it."
   `((shells (default . ,(shell (packages '())
      (environment '((\"GRID_SET\" . \"from-the-flake\")
                     (\"GRID_QUOTED\" . \"a \\\"b\\\" $c `d` \\\\e\")
+                    (\"GRID_DROP\" . #f))))))))))")
+
+(define %caller-environment-flake
+  "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  `((shells (default . ,(shell (packages '())
+     (environment '((\"GRID_SET\" . \"from-the-flake\")
                     (\"GRID_DROP\" . #f)
                     (\"GRID_KEEP\" . #t))))))))))")
 
-(define (make-environment-flake directory)
-  (commit! directory `("flake.scm" . ,%environment-flake))
+(define (make-flake directory text)
+  (commit! directory `("flake.scm" . ,text))
   directory)
+
+(define (make-environment-flake directory)
+  (make-flake directory %environment-flake))
+
+(define (make-caller-environment-flake directory)
+  (make-flake directory %caller-environment-flake))
 
 (define (call-with-command-output command proc)
   "Call COMMAND, an exported command procedure, with captured stdout.
@@ -480,7 +494,7 @@ Restore the previous environment, including absent variables, afterwards."
 
 (focused-case "G6"
   (with-workspace directory
-    (let ((project (make-environment-flake
+    (let ((project (make-caller-environment-flake
                     (string-append directory "/project"))))
       (with-caller-environment
           '(("LD_LIBRARY_PATH" . "/caller/lib")
@@ -509,7 +523,7 @@ Restore the previous environment, including absent variables, afterwards."
 
 (focused-case "G7"
   (with-workspace directory
-    (let ((project (make-environment-flake
+    (let ((project (make-caller-environment-flake
                     (string-append directory "/project"))))
       (with-caller-environment
           '(("GUILE_LOAD_PATH" . "/caller/modules")
