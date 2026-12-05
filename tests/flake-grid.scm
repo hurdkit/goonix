@@ -89,9 +89,19 @@ which is made if need be; commit, and return the commit."
     (dynamic-wind
       (lambda () (mkdir-p directory))
       (lambda ()
-        (parameterize ((%repository-cache-directory
-                        (string-append directory "/checkouts")))
-          (proc directory)))
+        (let ((cache-home (getenv "XDG_CACHE_HOME")))
+          (dynamic-wind
+            (lambda ()
+              (setenv "XDG_CACHE_HOME"
+                      (string-append directory "/xdg-cache")))
+            (lambda ()
+              (parameterize ((%repository-cache-directory
+                              (string-append directory "/checkouts")))
+                (proc directory)))
+            (lambda ()
+              (if cache-home
+                  (setenv "XDG_CACHE_HOME" cache-home)
+                  (unsetenv "XDG_CACHE_HOME"))))))
       (lambda () (delete-file-recursively directory)))))
 
 (define-syntax-rule (with-workspace directory body ...)
@@ -800,7 +810,7 @@ Restore the previous environment, including absent variables, afterwards."
     (build-system trivial-build-system)
     (arguments (list #:guile %bootstrap-guile #:builder
       #~(call-with-output-file #$output
-          (lambda (port) (display text port)))))
+          (lambda (port) (display #$text port)))))
     (home-page #f) (synopsis #f) (description #f) (license #f)))
   `((shells (default . ,(shell (packages
      (list (tool \"one\") (tool \"two\"))))))))))")
