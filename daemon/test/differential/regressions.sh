@@ -63,6 +63,7 @@ run() { # name script...
   fi
 }
 run cabal-modules bash "$here/cabal-modules.sh" "$root"
+run builder-fd-hygiene bash "$root/daemon/test/builder-fd-hygiene.sh" "$root"
 run dedup-overflow bash "$here/dedup-overflow.sh" "$root/daemon/cbits/files.c"
 run delete-hardlink bash "$here/delete-hardlink.sh" "$root"
 run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
@@ -73,6 +74,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run socket-idle bash "$here/socket-idle.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
+  run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
   run offload-idle bash "$here/offload-idle.sh" "$root"
   run offload-eof bash "$here/offload-eof.sh" "$root"
