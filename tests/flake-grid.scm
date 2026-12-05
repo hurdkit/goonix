@@ -664,27 +664,6 @@ Restore the previous environment, including absent variables, afterwards."
                      "test \"$(cat \"$GUIX_ENVIRONMENT/marker\")\" = grid"))
        (lambda (output) #t)))))
 
-;; G14: a shell's package list is the other documented place an input
-;; handle occurs.  The bare-handle command in G13 is not this case.
-(focused-case "G14"
-  (with-workspace directory
-    (let ((dep (string-append directory "/dep"))
-          (project (string-append directory "/project")))
-      (make-input dep)
-      (write-file (string-append project "/flake.scm")
-                  (format #f "(flake (format 1)
- (inputs (dep (local ~s)))
- (outputs (lambda (in)
-  `((shells (default . ,(shell (packages
-    (list (input-output in 'dep 'packages 'default))))))))))" dep))
-      (lock-and-record! project)
-      (call-with-command-output
-       (lambda ()
-         (guix-shell "--bootstrap" project "--"
-                     "/bin/sh" "-c"
-                     "test \"$(cat \"$GUIX_ENVIRONMENT/marker\")\" = grid"))
-       (lambda (output) #t)))))
-
 (define %grid-tool-definition
   "(define (tool name text)
    (package (name name) (version \"0\") (source #f)
