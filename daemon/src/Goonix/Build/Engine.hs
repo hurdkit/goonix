@@ -1135,7 +1135,13 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   drained <- newEmptyMVar
   _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
-    (waitForBuilder settings childPid wait lastOutput `onException` killBuilder childPid)
+    (waitForBuilder settings childPid wait lastOutput `onException` do
+      killBuilder childPid
+      unless (keepFailed settings) $ do
+        forM_ sandboxRoot $ \root -> do
+          Files.setFileMode root 0o755
+          deleteTree root
+        removeBuildDirectory work)
   takeMVar drained `onException` hClose readHandle
   hClose readHandle
   closeLog logHandle
