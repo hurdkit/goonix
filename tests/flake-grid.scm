@@ -2,10 +2,11 @@
 ;;; action, generated pairwise.  Table-driven: one fixture builder, one
 ;;; expectation procedure, and the case list (work/flake-regressions).
 ;;;
-;;; The cases guard the flake fixes of 2026-11-30..2026-12-03: each case
-;;; that guards a fix fails at that fix's parent and passes at the fix.
 ;;; Expectations come from the stated rules (lock.scm, resolve.scm, the
 ;;; docs and the fixes' messages), not from what the code happens to do.
+;;; Cases are selected with GRID_CASES=F005,F010,... for focused runs.
+;;; A case is not evidence for a fix until its parent/fix logs show it
+;;; failing at the parent and passing at the fix.
 
 (define-module (test-flake-grid)
   #:use-module (guix flakes lock)
@@ -13,21 +14,30 @@
   #:use-module (guix flakes checkout)
   #:use-module (guix flakes evaluate)
   #:use-module (guix flakes support)
+  #:use-module ((guix scripts flake) #:select (show-environment-variables))
+  #:use-module ((guix git) #:select (%repository-cache-directory))
   #:use-module ((guix pure-eval) #:select (pure-eval-supported?))
   #:use-module (guix store)
+  #:use-module (guix derivations)
   #:use-module (guix packages)
   #:use-module (guix tests)
   #:use-module (guix tests git)
   #:use-module ((guix utils) #:select (call-with-temporary-directory
                                        string-replace-substring))
+  #:use-module ((guix diagnostics)
+                #:select (formatted-message?
+                          formatted-message-string
+                          formatted-message-arguments))
   #:use-module ((guix build utils)
                 #:select (mkdir-p with-directory-excursion
                           delete-file-recursively))
   #:use-module (ice-9 match)
   #:use-module (ice-9 popen)
+  #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-11)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
 
@@ -71,13 +81,17 @@ which is made if need be; commit, and return the commit."
 (define %counter 0)
 
 (define (call-with-workspace proc)
+  "Use a fresh directory and a fresh Git checkout cache for one fixture."
   (set! %counter (+ 1 %counter))
   (let ((directory (string-append (getcwd) "/t-flake-grid-"
                                   (number->string (getpid)) "-"
                                   (number->string %counter))))
     (dynamic-wind
       (lambda () (mkdir-p directory))
-      (lambda () (proc directory))
+      (lambda ()
+        (parameterize ((%repository-cache-directory
+                        (string-append directory "/checkouts")))
+          (proc directory)))
       (lambda () (delete-file-recursively directory)))))
 
 (define-syntax-rule (with-workspace directory body ...)
@@ -87,6 +101,25 @@ which is made if need be; commit, and return the commit."
   (guard (condition (#t #t))
     body ...
     #f))
+
+(define %filter
+  ;; An optional comma-separated list of fixture ids (F005) or focused
+  ;; cases (G2,G4,G5,G9,G11), for a cheap local run.
+  (let ((value (getenv "GRID_CASES")))
+    (and value (string-split value #\,))))
+
+(define flake-shell-variables
+  ;; The command's helper is private; the test does not enlarge its API.
+  (module-ref (resolve-module '(guix scripts flake))
+              'flake-shell-variables))
+
+(define (selected-fixtures?)
+  (or (not %filter)
+      (any (lambda (id) (string-prefix? "F" id)) %filter)))
+
+(define-syntax-rule (focused-case id expression)
+  (when (or (not %filter) (member id %filter))
+    (test-assert id expression)))
 
 ;;;
 ;;; The fixture builder.
@@ -303,6 +336,353 @@ place LAYOUT puts it."
     "only a source")
    (else 'works)))
 
+(define (commit-files! directory files)
+  (apply commit! directory files))
+
+(define (lock-and-record! directory)
+  "Lock DIRECTORY and record its flake and lock in its checkout."
+  (lock-flake directory)
+  (commit-files! directory
+           `(("flake.scm"
+              . ,(contents (string-append directory "/flake.scm")))
+             ("guix.lock"
+              . ,(contents (string-append directory "/guix.lock")))))
+  directory)
+
+(define (input-node lock name)
+  "The lock node reached by the input NAME of the root flake."
+  (let* ((edge (find (lambda (edge) (eq? name (lock-edge-name edge)))
+                     (flake-lock-inputs lock))))
+    (and edge (flake-lock-node lock (lock-edge-node edge)))))
+
+(define (local-path-lock-text)
+  "A parent using a sibling library and a source, both by relative names."
+  "(flake (format 1)
+ (inputs (lib (local \"../lib\") (as library))
+         (data (local \"../data\") (as source)))
+ (outputs (lambda (in)
+  (use-modules (guix) (guix gexp) (guix build-system trivial)
+               (gnu packages bootstrap) (grid library))
+  `((packages
+     (default . ,(package (name \"grid-relative\") (version \"0\") (source #f)
+       (build-system trivial-build-system)
+       (arguments (list #:guile %bootstrap-guile #:builder
+        #~(call-with-output-file #$output
+            (lambda (port) (display library-answer port)))))
+       (home-page #f) (synopsis #f) (description #f) (license #f))))))))")
+
+(focused-case "G2"
+  (with-workspace directory
+    (let ((first (string-append directory "/first"))
+          (second (string-append directory "/second")))
+      (for-each
+       (lambda (base)
+         (commit! (string-append base "/lib")
+                  '(".guix-channel" . "(channel (version 0) (directory \"modules\"))")
+                  '("modules/grid/library.scm"
+                    . "(define-module (grid library) #:export (library-answer))
+(define library-answer \"grid\")"))
+         (commit! (string-append base "/data") '("answer" . "grid"))
+         (commit! (string-append base "/parent")
+                  `("flake.scm" . ,(local-path-lock-text))))
+       (list first second))
+      (lock-flake (string-append first "/parent"))
+      (let ((original (contents (string-append first "/parent/guix.lock"))))
+        (lock-and-record! (string-append second "/parent"))
+        (and (string=? original
+                       (contents (string-append second "/parent/guix.lock")))
+             (not (string-contains original directory)))))))
+
+(define (error-text thunk)
+  "Return THUNK's diagnostic text, or #f if it does not raise."
+  (guard (condition
+          ((formatted-message? condition)
+           (apply format #f (formatted-message-string condition)
+                  (formatted-message-arguments condition)))
+          (else (object->string condition)))
+    (thunk)
+    #f))
+
+(focused-case "G1"
+  (let ((text (call-with-output-string
+                (lambda (port)
+                  (parameterize ((current-output-port port))
+                    (show-environment-variables
+                     '(("GRID_SET" . "a value with $ and \"")
+                       ("GRID_DROP" . #f))))))))
+    (and (string-contains text "export GRID_SET=\"a value with \\$ and \\\"\"")
+         (string-contains text "unset GRID_DROP"))))
+
+(focused-case "G6"
+  (let ((variables (flake-shell-variables '() '())))
+    (and (assoc "LD_LIBRARY_PATH" variables)
+         (not (assoc-ref variables "LD_LIBRARY_PATH"))
+         (not (assoc-ref variables "PYTHONPATH"))
+         (string=? (%store-prefix) (assoc-ref variables "NIX_STORE"))
+         ;; An explicit environment field wins for that variable; the
+         ;; other code paths are still removed.
+         (equal? "/caller"
+                 (assoc-ref (flake-shell-variables
+                             '(("LD_LIBRARY_PATH" . "/caller")) '())
+                            "LD_LIBRARY_PATH"))
+         (not (assoc-ref (flake-shell-variables
+                          '(("LD_LIBRARY_PATH" . "/caller")) '())
+                         "PYTHONPATH")))))
+
+(focused-case "G7"
+  (let ((variables (flake-shell-variables '() '())))
+    (and (not (assoc-ref variables "GUILE_LOAD_PATH"))
+         (not (assoc-ref variables "GUILE_LOAD_COMPILED_PATH"))
+         (not (assoc-ref variables "GUILE_EXTENSIONS_PATH"))
+         ;; -E retains a caller's explicitly selected code path.
+         (not (assoc "GUILE_LOAD_PATH"
+                     (flake-shell-variables
+                      '() `((inherit-regexp
+                             . ,(make-regexp "^GUILE_LOAD_PATH$")))))))))
+
+(focused-case "G8"
+  (with-workspace directory
+    (let ((dep (string-append directory "/dep"))
+          (project (string-append directory "/project"))
+          (missing (make-string 40 #\0)))
+      (make-input dep)
+      (write-file (string-append project "/flake.scm")
+                  (format #f "(flake (format 1)
+ (inputs (dep (local ~s)))
+ (outputs (lambda (in)
+  `((packages (default . ,(input-output in 'dep 'packages 'default)))))))" dep))
+      (lock-flake project)
+      (let* ((file (string-append project "/guix.lock"))
+             (text (contents file))
+             (commit (lock-node-commit
+                      (input-node (read-flake-lock file) 'dep))))
+        (write-file file (string-replace-substring text commit missing))
+        (let* ((node (input-node (read-flake-lock file) 'dep))
+               (diagnostic (error-text
+                            (lambda ()
+                              (lock-node-tree node project)))))
+          (and diagnostic
+               (string-contains diagnostic missing)
+               (string-contains diagnostic "guix flake update")
+               (string-contains diagnostic "dep")))))))
+
+(focused-case "G10"
+  (with-workspace directory
+    (let ((dep (string-append directory "/dep"))
+          (project (string-append directory "/project")))
+      (make-input dep)
+      (write-file (string-append project "/flake.scm")
+                  (format #f "(flake (format 1)
+ (inputs (dep (local ~s)))
+ (outputs (lambda (in)
+  `((packages (default . ,(input-output in 'dep 'packages 'default)))))))" dep))
+      (lock-and-record! project)
+      (git dep "symbolic-ref" "HEAD" "refs/heads/does-not-exist")
+      (not (raises? (evaluate-flake-outputs %store project))))))
+
+(focused-case "G12"
+  (with-workspace directory
+    (let ((dep (string-append directory "/dep"))
+          (project (string-append directory "/project")))
+      (make-input dep)
+      (write-file (string-append project "/flake.scm")
+                  (format #f "(flake (format 1)
+ (inputs (dep (local ~s)))
+ (outputs (lambda (in)
+  `((packages (default . ,(input-output in 'dep 'packages 'default)))))))" dep))
+      (lock-and-record! project)
+      (git dep "symbolic-ref" "HEAD" "refs/heads/does-not-exist")
+      (let ((output (evaluate-flake %store project 'packages 'default)))
+        (build-derivations %store (list output))
+        (string=? "grid" (contents
+                          (string-append (derivation->output-path output)
+                                         "/marker")))))))
+
+(focused-case "G13"
+  (with-workspace directory
+    (let ((dep (string-append directory "/dep"))
+          (project (string-append directory "/project")))
+      (make-input dep)
+      (write-file (string-append project "/flake.scm")
+                  (format #f "(flake (format 1)
+ (inputs (dep (local ~s)))
+ (outputs (lambda (in)
+  `((packages (default . ,(input-output in 'dep 'packages 'default)))))))" dep))
+      (lock-and-record! project)
+      (let-values (((profile environment)
+                    (evaluate-flake-shell %store project 'default
+                                          #:bootstrap? #t)))
+        (build-derivations %store (list profile))
+        (file-exists? (string-append (derivation->output-path profile)
+                                     "/marker"))))))
+
+(define %grid-tool-definition
+  "(define (tool name text)
+   (package (name name) (version \"0\") (source #f)
+    (build-system trivial-build-system)
+    (arguments (list #:guile %bootstrap-guile #:builder
+      #~(call-with-output-file #$output
+          (lambda (port) (display #$text port)))))
+    (home-page #f) (synopsis #f) (description #f) (license #f)))")
+
+(define (grafted-grid-flake unique)
+  "A package with a replacement-bearing dependency, unique to this run."
+  (format #f "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  ~a
+  (define dependency
+   (package (inherit (tool \"dependency\" \"original\"))
+    (replacement (tool \"dependency\" \"replacement\"))))
+  (define user
+   (package (inherit (tool \"user\" \"~a\"))
+    (inputs (list dependency))))
+  `((packages (user . ,user)) (checks (user . ,user))))))"
+          %grid-tool-definition unique))
+
+(define (cores-grid-flake unique)
+  (string-append
+   "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  " %grid-tool-definition "
+  (define dependency
+   (package (inherit (tool \"dependency\" \"original\"))
+    (replacement (tool \"dependency\" \"replacement\"))))
+  (define user
+   (package (inherit (tool \"user\" \"core-count-placeholder\"))
+    (version \"" (number->string unique) "\")
+    (arguments
+     (list #:guile %bootstrap-guile #:builder
+      #~(call-with-output-file #$output
+          (lambda (port)
+            (display (getenv \"NIX_BUILD_CORES\") port)
+            (newline port)
+            (display #$dependency port)))))
+    (inputs (list dependency))))
+  `((packages (user . ,user))))))"))
+
+(focused-case "G3"
+  (with-workspace directory
+    (commit! directory `("flake.scm" . ,(cores-grid-flake (getpid))))
+    (let ((grafted (evaluate-flake %store directory 'packages 'user
+                                   #:build-options '((build-cores . 7)))))
+      ;; The evaluator must build the ungrafted package to learn its
+      ;; references. It is an input of the grafted derivation.
+      (let ((ungrafted
+              (find (lambda (input)
+                      (let ((path (derivation-input-path input)))
+                        (and (string-contains path "-user-")
+                             (string-suffix? ".drv" path))))
+                    (derivation-inputs grafted))))
+        (and ungrafted
+             (let ((plain (read-derivation-from-file
+                           (derivation-input-path ungrafted))))
+               (build-derivations %store (list plain))
+               (string=? "7" (call-with-input-file
+                                 (derivation->output-path plain)
+                               read-line))))))))
+
+(define (grid-local-package text name)
+  (eval `(begin
+           (use-modules (guix) (guix build-system trivial)
+                        (gnu packages bootstrap))
+           ,@(call-with-input-string
+                 (string-append "(" %grid-tool-definition text " "
+                                (symbol->string name) ")")
+               read))
+        (make-fresh-user-module)))
+
+(focused-case "G4"
+  (with-workspace directory
+    (let* ((text (format #f "(define user
+  (package (inherit (tool \"user\" \"~a\"))
+   (inputs (list dependency))))
+(define dependency
+  (package (inherit (tool \"dependency\" \"original\"))
+   (replacement (tool \"dependency\" \"replacement\"))))"
+                         (getpid)))
+           (ungrafted (derivation-file-name
+                       (package-derivation %store
+                                           (grid-local-package text 'user)
+                                           #:graft? #f))))
+      (commit! directory `("flake.scm" . ,(grafted-grid-flake (getpid))))
+      (and (equal? `((packages user ,ungrafted) (checks user ,ungrafted))
+                   (evaluate-flake-outputs %store directory))
+           ;; Listing must not build the package to discover graft references.
+           (not (valid-path? %store
+                             (derivation->output-path
+                              (read-derivation-from-file ungrafted))))))))
+
+(focused-case "G11"
+  (with-workspace directory
+    (let ((dep (string-append directory "/dep"))
+          (project (string-append directory "/project"))
+          (text "(flake (format 1) (outputs (lambda (in) '())))"))
+      (commit! dep `("flake.scm" . ,text))
+      (write-file (string-append project "/flake.scm")
+                  (format #f "(flake (format 1)
+ (inputs (dep (local ~s))) (outputs (lambda (in) '())))" dep))
+      (lock-flake project)
+      (let ((new-commit (commit! dep '("newer" . "newer")))
+            (lock-file (string-append project "/guix.lock"))
+            (overrides (list (cons 'dep (parse-input-override 'dep dep)))))
+        (define (resolved-commit)
+          (lock-node-commit
+           (input-node (effective-flake-lock project #:overrides overrides)
+                       'dep)))
+        (and (string=? new-commit (resolved-commit))
+             ;; An override affects this run only, not the recorded lock.
+             (not (string-contains (contents lock-file) new-commit)))))))
+
+(focused-case "G9"
+  (with-workspace directory
+    (for-each (lambda (name)
+                (write-file (string-append directory "/" name) name))
+              '("a/selected" "a/sibling" "a/nested/other" "dir/one"
+                "dir/sub/two" "dir-other/outside"))
+    (let* ((context (make-context "x86_64-linux" #f '() directory #f '()))
+           (file-set (source-set context "a/selected"))
+           (directory-set (source-set context "dir"))
+           (shared-set (source-set context "a/selected" "a/nested/other")))
+      (define (has? tree name)
+        (file-exists? (string-append tree "/" name)))
+      (and (has? file-set "a/selected")
+           (not (has? file-set "a/sibling"))
+           (not (has? file-set "a/nested/other"))
+           (has? directory-set "dir/one")
+           (has? directory-set "dir/sub/two")
+           (not (has? directory-set "dir-other/outside"))
+           (has? shared-set "a/selected")
+           (has? shared-set "a/nested/other")
+           (not (has? shared-set "a/sibling"))))))
+
+(define (colliding-flake-text)
+  "A shell with two same-name packages, for the shell-lowering case."
+  "(flake (format 1)
+ (outputs (lambda (in)
+  (use-modules (guix) (guix build-system trivial) (gnu packages bootstrap))
+  (define (tool text)
+   (package
+    (name \"same\") (version \"0\") (source #f)
+    (build-system trivial-build-system)
+    (arguments (list #:guile %bootstrap-guile #:builder
+      #~(call-with-output-file #$output
+          (lambda (port) (display text port)))))
+    (home-page #f) (synopsis #f) (description #f) (license #f)))
+  `((shells (default . ,(shell (packages
+     (list (tool \"one\") (tool \"two\"))))))))))")
+
+(focused-case "G5"
+  (with-workspace directory
+    (commit! directory `("flake.scm" . ,(colliding-flake-text)))
+    (match (evaluate-flake-outputs %store directory)
+      ((('shells 'default listed))
+       (string=? listed
+                 (derivation-file-name
+                  (evaluate-flake-shell %store directory 'default
+                                        #:graft? #f)))))))
+
 ;;;
 ;;; The case list (generated by gen-grid.sh; kept in sync with
 ;;; work/flake-regressions/grid-cases.txt).  Each entry:
@@ -474,16 +854,12 @@ place LAYOUT puts it."
                          (not (raises?
                                (evaluate-flake-outputs %store parent))))))))))))))
 
-(define %filter
-  ;; An optional comma-separated list of case ids, for a cheap local run.
-  (let ((value (getenv "GRID_CASES")))
-    (and value (string-split value #\,))))
-
 (for-each
  (lambda (case)
    (match case
      ((id kind ref mode as layout state content depth path)
-      (when (or (not %filter) (member (symbol->string id) %filter))
+      (when (and (selected-fixtures?)
+                 (or (not %filter) (member (symbol->string id) %filter)))
         (run-case id kind ref mode as layout state content depth path)))))
  %cases)
 
