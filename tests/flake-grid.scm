@@ -373,7 +373,7 @@ place LAYOUT puts it."
        (build-system trivial-build-system)
        (arguments (list #:guile %bootstrap-guile #:builder
         #~(call-with-output-file #$output
-            (lambda (port) (display library-answer port)))))
+            (lambda (port) (display #$library-answer port)))))
        (home-page #f) (synopsis #f) (description #f) (license #f))))))))")
 
 (focused-case "G2"
