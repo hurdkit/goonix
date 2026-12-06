@@ -22,9 +22,15 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
+import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs, pendingDependencies, reverseDependencies)
 import Goonix.Build.Shared (Shared, acquireSlot, releaseSlot)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
+import System.IO (BufferMode (NoBuffering), hPutStrLn, hSetBuffering, stderr)
+
+h3Trace :: String -> IO ()
+h3Trace message = do
+  hSetBuffering stderr NoBuffering
+  hPutStrLn stderr ("[H3TRACE] " ++ message)
 
 data JobSpec = JobSpec
   { jobId :: !ByteString
@@ -118,7 +124,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
 
     handleResult runtime state (Result name result) = do
       atomically $ writeTVar (rtActive runtime) =<< Map.delete name <$> readTVar (rtActive runtime)
-      putStrLn ("[H3TRACE] RESULT " ++ C.unpack name ++ " " ++ show (either (const "ERROR") (const "OK") result))
+      h3Trace ("RESULT " ++ C.unpack name ++ " " ++ show (either (const "ERROR") (const "OK") result))
       let (next, actions) = case result of
             Left _ -> step (FailedEvent name) state
             Right Done -> step (Completed name) state
@@ -135,7 +141,10 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           pure next
         Right Done -> do
           restart <- Set.member name <$> atomically (readTVar (rtRestart runtime))
-          putStrLn ("[H3TRACE] DONE " ++ C.unpack name ++ " restartPending=" ++ show restart)
+          h3Trace ("DONE " ++ C.unpack name ++ " restartPending=" ++ show restart
+            ++ " dependants=" ++ show (Map.findWithDefault Set.empty name (reverseDependencies state))
+            ++ " beforePending=" ++ show (pendingDependencies state)
+            ++ " afterPending=" ++ show (pendingDependencies next))
           (next, actions) <- atomically $ do
             if restart
               then do
@@ -179,7 +188,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
               writeTVar (rtSpecs runtime) (Map.insert dependency spec { jobWanted = new } specs)
               when active $ modifyTVar' (rtRestart runtime) (Set.insert dependency)
             pure (fresh, active, old, jobs current)
-      putStrLn ("[H3TRACE] WIDEN " ++ C.unpack dependency ++ " old=" ++ show old ++ " add=" ++ show wanted ++ " active=" ++ show active ++ " state=" ++ show (status <$> Map.lookup dependency current))
+      h3Trace ("WIDEN " ++ C.unpack dependency ++ " old=" ++ show old ++ " add=" ++ show wanted ++ " active=" ++ show active ++ " state=" ++ show (status <$> Map.lookup dependency current))
       pure (fresh && not active)
 
     pendingDerivation runtime path = do
@@ -189,6 +198,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
         Nothing -> False
 
     perform runtime (Start name) = do
+      current <- atomically (readTVar (rtState runtime))
+      h3Trace ("START " ++ C.unpack name ++ " pending=" ++ show (Map.findWithDefault (-1) name (pendingDependencies current))
+        ++ " deps=" ++ show (dependencies <$> Map.lookup name (jobs current)))
       specs <- atomically $ readTVar (rtSpecs runtime)
       case Map.lookup name specs of
         Nothing -> throwIO (storeError "scheduler started an unknown job")

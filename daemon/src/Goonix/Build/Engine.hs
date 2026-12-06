@@ -52,7 +52,7 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import System.IO (Handle, hClose, hPutStrLn, stderr)
+import System.IO (Handle, hClose, hPutStrLn, hSetBuffering, BufferMode (NoBuffering), stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (fileOwner, fileGroup, stdFileMode)
@@ -352,7 +352,9 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                           -- incomplete closure, the outputs' substitution is
                           -- tried once more after them (retrySubstitution).
                           OutputsWaited
-                            | null invalid -> pure Done
+                            | null invalid -> do
+                                h3TraceOutputs store path drv requested
+                                pure Done
                             | otherwise -> do
                                 seen <- readIORef substitutions
                                 writeIORef outputGoals (InputsWaited
@@ -457,6 +459,13 @@ buildThings rootFd store settings things mode =
   buildThingsWithTrace rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) (\_ -> pure ()) holdingNothing) things mode
 
 buildDerivation :: IORef OutputGoals -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> IORef Bool -> IORef Bool -> Bool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO (Outcome [Dependency])
+h3TraceOutputs store path drv requested = do
+  hSetBuffering stderr NoBuffering
+  states <- forM (Map.toList (outputs drv)) $ \(name, output) -> do
+    valid <- isValidPath store (outputPath output)
+    pure (C.unpack name, valid)
+  hPutStrLn stderr ("[H3TRACE] VALID " ++ C.unpack path ++ " requested=" ++ show requested ++ " outputs=" ++ show states)
+
 buildDerivation outputGoals discover graphRequested substitutionSettled topGoal config rootFd store settings trace hook mode wanted drvPath = do
   appendTempRoot rootFd drvPath
   valid <- isValidPath store drvPath
@@ -487,7 +496,9 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
       -- C++ haveDerivation(): AlreadyValid is terminal in normal mode. Requested
       -- input outputs can be valid even when another output of that drv is absent.
       if ready && mode == Normal
-        then pure Done
+        then do
+          h3TraceOutputs store drvPath drv wanted
+          pure Done
         else buildDerivationMissing requestedPaths drvPath drv
   where
     -- goonix: the CA goal path.  An unresolved derivation realises ALL its
