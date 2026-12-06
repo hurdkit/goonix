@@ -284,6 +284,13 @@ called to do the final reporting."
                          #:show-duration? (option->boolean
                                            opts 'show-duration)
                          #:out-port out #:trs-port trs)))
+          ;; goonix: a test's stdout capture must not capture its test report.
+          (let ((module (resolve-module '(goonix test-driver-log))))
+            (unless (module-variable module 'install-log-port!)
+              (load (string-append (dirname (current-filename))
+                                   "/../goonix/test-driver-log.scm"))))
+          ((module-ref (resolve-module '(goonix test-driver-log))
+                       'install-log-port!) runner log)
           (test-apply runner test-specifier
                       (lambda _
                         (load-from-path test-name)))

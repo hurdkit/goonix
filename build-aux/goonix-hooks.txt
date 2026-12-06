@@ -4,6 +4,7 @@
 Makefile.am 21 0
 build-aux/build-self.scm 23 2
 build-aux/pre-inst-env.in 3 0
+build-aux/test-driver.scm 7 0
 build-aux/test-env.in 50 8
 config-daemon.ac 25 0
 gnu/build/image.scm 4 1

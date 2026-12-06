@@ -83,6 +83,7 @@ SCM_TESTS +=					\
 
 SH_TESTS +=					\
   build-aux/check-goonix-hooks.sh		\
+  tests/goonix-test-driver-capture.sh		\
   tests/goonix-test-env-socket.sh		\
   tests/guix-ca-async.sh			\
   tests/ca-async-lifecycle.sh			\
