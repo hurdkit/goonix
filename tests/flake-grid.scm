@@ -526,6 +526,8 @@ Restore the previous environment, including absent variables, afterwards."
   (with-workspace directory
     (let ((project (make-environment-flake
                     (string-append directory "/project"))))
+      (format (current-error-port) "G6_INPUT_PATH=~s\nG6_INPUT_FLAKE=~a\n"
+              project %environment-flake)
       (with-caller-environment
           '(("LD_LIBRARY_PATH" . "/caller/lib")
             ("PYTHONPATH" . "/caller/python")
@@ -536,6 +538,17 @@ Restore the previous environment, including absent variables, afterwards."
            (guix-shell "--bootstrap" project "--"
                        "/bin/sh" "-c" %shell-variables-command))
          (lambda (output)
+           (format (current-error-port)
+                   "G6_CALLER=~s\nG6_COMMAND=~s\nG6_ASSERTION=(string= (string-append \"unset|unset|\" ((@ (guix store) %store-prefix)) \"|unset\") (string-trim-right output char-whitespace?))\nG6_EXPECTED=~s\nG6_OUTPUT=~s\nG6_TRIMMED=~s\n"
+                   (list (cons "LD_LIBRARY_PATH" "/caller/lib")
+                         (cons "PYTHONPATH" "/caller/python")
+                         (cons "NIX_STORE" "/caller/store")
+                         (cons "GRID_DROP" "caller"))
+                   (list "guix-shell" "--bootstrap" project "--"
+                         "/bin/sh" "-c" %shell-variables-command)
+                   (string-append "unset|unset|" ((@ (guix store) %store-prefix))
+                                  "|unset")
+                   output (string-trim-right output char-whitespace?))
            (string= (string-append "unset|unset|" ((@ (guix store) %store-prefix))
                                    "|unset")
                     (string-trim-right output char-whitespace?))))))))
@@ -544,6 +557,8 @@ Restore the previous environment, including absent variables, afterwards."
   (with-workspace directory
     (let ((project (make-caller-environment-flake
                     (string-append directory "/project"))))
+      (format (current-error-port) "G6_KEEP_INPUT_PATH=~s\nG6_KEEP_INPUT_FLAKE=~a\n"
+              project %caller-environment-flake)
       (with-caller-environment
           '(("GRID_KEEP" . "caller"))
         (call-with-command-output
@@ -551,6 +566,14 @@ Restore the previous environment, including absent variables, afterwards."
            (guix-shell "--bootstrap" project "--"
                        "/bin/sh" "-c" %shell-keep-variables-command))
          (lambda (output)
+           (format (current-error-port)
+                   "G6_KEEP_CALLER=~s\nG6_KEEP_COMMAND=~s\nG6_KEEP_ASSERTION=(string= (string-append \"unset|unset|\" ((@ (guix store) %store-prefix)) \"|caller\") (string-trim-right output char-whitespace?))\nG6_KEEP_EXPECTED=~s\nG6_KEEP_OUTPUT=~s\nG6_KEEP_TRIMMED=~s\n"
+                   (list (cons "GRID_KEEP" "caller"))
+                   (list "guix-shell" "--bootstrap" project "--"
+                         "/bin/sh" "-c" %shell-keep-variables-command)
+                   (string-append "unset|unset|"
+                                  ((@ (guix store) %store-prefix)) "|caller")
+                   output (string-trim-right output char-whitespace?))
            (string= (string-append "unset|unset|"
                                    ((@ (guix store) %store-prefix))
                                    "|caller")
