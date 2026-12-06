@@ -61,7 +61,7 @@ data State = State
   , work :: !Integer
   } deriving (Eq, Show)
 
-data Event = Tick | Completed JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId]
+data Event = Tick | Completed JobId | RestartCompleted JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId] | WaitAndRestart JobId [JobId] [JobId]
   deriving (Eq, Show)
 
 data Action = Start JobId | Finish JobId | Fail JobId | ReportFailure JobId
@@ -127,8 +127,12 @@ step event state = case event of
   WaitForDependencies name required -> (waitFor name required state, [])
   _ -> schedule $ case event of
     Completed name -> settle name Succeeded state
+    RestartCompleted name -> restartWanted name (settle name Succeeded state)
     FailedEvent name -> settle name Failed state
     NeedsDependencies name required -> waitFor name required state
+    WaitAndRestart name required reopened ->
+      foldl (\current dependency -> restartWanted dependency current)
+        (waitFor name required state) reopened
     Tick -> state
 
 settle :: JobId -> Status -> State -> State
@@ -155,6 +159,24 @@ dependencySucceeded state name = case Map.lookup name (jobs state) of
         next = note 1 state { pendingDependencies = Map.insert name remaining (pendingDependencies state) }
     in if remaining == 0 then markReady name next else next
   _ -> state
+
+-- Reopening a source invalidates its earlier completion notification. Restore
+-- that edge for every waiting dependant, including one with other inputs.
+restartWanted :: JobId -> State -> State
+restartWanted name state = case Map.lookup name (jobs state) of
+  Just job | status job == Succeeded ->
+    let waiting = indexWaiting name state
+          { jobs = Map.insert name job { status = Waiting } (jobs state)
+          , unfinishedJobs = unfinishedJobs state + 1 }
+    in foldl suspendDependent waiting
+         (Set.toList (Map.findWithDefault Set.empty name (reverseDependencies state)))
+  _ -> state
+  where
+    suspendDependent current dependent = case Map.lookup dependent (jobs current) of
+      Just job | status job == Waiting -> current
+        { pendingDependencies = Map.insertWith (+) dependent 1 (pendingDependencies current)
+        , readyJobs = deleteReady (kind job) (orderOf current dependent, dependent) (readyJobs current) }
+      _ -> current
 
 waitFor :: JobId -> [JobId] -> State -> State
 waitFor name required state = case Map.lookup name (jobs state) of

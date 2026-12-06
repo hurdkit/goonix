@@ -250,6 +250,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
           inputsRealised <- newIORef False
           substitutionSettled <- newIORef False
           outputGoals <- newIORef OutputsUntried
+          lastWanted <- newIORef wanted
           pure JobSpec
             { jobId = path, jobWanted = wanted, jobKind = BuildJob
             , jobRun = \requested pendingInput -> do
@@ -333,10 +334,18 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             pure (Need [(input, Set.empty, BuildJob)
                               | (input, selected) <- Map.toList (inputDrvs drv)])
                       else do
+                        previous <- readIORef lastWanted
+                        when (not (Set.isSubsetOf requested previous)) $ do
+                          writeIORef lastWanted requested
+                          writeIORef outputGoals OutputsUntried
                         goals <- readIORef outputGoals
                         invalid <- filterM (fmap not . isValidPath store) (map outputPath (Map.elems
                           (if Set.null requested then outputs drv else Map.restrictKeys (outputs drv) requested)))
                         case goals of
+                          OutputsUntried ->
+                            buildDerivation outputGoals (discover inputMode) graphRequested
+                              substitutionSettled (topGoal path) config rootFd store settings trace hook
+                              jobMode requested path
                           -- C++ outputsSubstituted: done when the substitution
                           -- goals produced every output.  Otherwise the inputs
                           -- are realised first and, if a goal ended with an
@@ -601,6 +610,9 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
             Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
               mapM_ (trySubstitute serverConfig rootFd store settings trace) requestedPaths
             _ -> pure ()
+          -- This Need is the non-substituting input-wait boundary. The next
+          -- pass must enter inputsRealised, not request valid inputs again.
+          writeIORef outputGoals (InputsWaited False)
           Need <$> inputGoals store drv
 
 -- | C++ prepareResolvedBuild, allRealised: in normal mode a prepared resolved

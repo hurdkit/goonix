@@ -15,9 +15,9 @@ module Goonix.Build.Runtime
 
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
-import Control.Concurrent.STM (TQueue, TVar, atomically, newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
+import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
 import Control.Exception (SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
-import Control.Monad (foldM, forM, forM_, unless, void)
+import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
@@ -48,6 +48,7 @@ data Runtime = Runtime
   , rtKeepGoing :: !Bool
   , rtCancelled :: !(TVar Bool)
   , rtShared :: !(Maybe Shared)
+  , rtRestart :: !(TVar (Set.Set ByteString))
   -- ^ HS-12: the process-wide shared job limit, if this request runs under one.
   }
 
@@ -69,6 +70,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
   state <- foldM add (initialState (max 0 slots) downloadSlots keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
+    <*> newTVarIO Set.empty
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
   finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
@@ -119,7 +121,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       let (next, actions) = case result of
             Left _ -> step (FailedEvent name) state
             Right Done -> step (Completed name) state
-            Right (Need required) -> step (NeedsDependencies name [path | (path, _, _) <- required]) state
+            Right (Need _) -> (state, [])
       case result of
         Left exception -> do
           atomically $ writeTVar (rtFailures runtime) =<<
@@ -131,21 +133,48 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
             throwIO (originalError exception)
           pure next
         Right Done -> do
+          (next, actions) <- atomically $ do
+            restart <- Set.member name <$> readTVar (rtRestart runtime)
+            if restart
+              then do
+                modifyTVar' (rtRestart runtime) (Set.delete name)
+                pure (step (RestartCompleted name) state)
+              else pure (next, actions)
           atomically $ writeTVar (rtState runtime) next
           forM_ actions (perform runtime)
           pure next
         Right (Need required) -> do
-          next <- either (throwIO . storeError) pure
-            (addDependencyJobsWithKinds [(path, kind) | (path, _, kind) <- required] next)
-          forM_ required $ \(dependency, wanted, dependencyKind) -> do
+          withDependencies <- either (throwIO . storeError) pure
+            (addDependencyJobsWithKinds [(path, kind) | (path, _, kind) <- required] state)
+          widened <- forM required $ \(dependency, wanted, dependencyKind) -> do
             known <- Map.member dependency <$> atomically (readTVar (rtSpecs runtime))
             if known
-              then atomically $ writeTVar (rtSpecs runtime) =<<
-                Map.adjust (\spec -> spec { jobWanted = Set.union (jobWanted spec) wanted }) dependency <$> readTVar (rtSpecs runtime)
-              else discover dependency wanted dependencyKind >>= register runtime
+              then widen runtime dependency wanted
+              else discover dependency wanted dependencyKind >>= register runtime >> pure False
+          let (next, actions) = step
+                (WaitAndRestart name [path | (path, _, _) <- required]
+                  [dependency | ((dependency, _, _), yes) <- zip required widened, yes])
+                withDependencies
           atomically $ writeTVar (rtState runtime) next
           forM_ actions (perform runtime)
           pure next
+
+    -- A new output selection makes a running goal rerun after this pass, or
+    -- reopens a successful goal before its new dependent is allowed to run.
+    -- Empty already means all outputs and must not be widened to a subset.
+    widen runtime dependency wanted = atomically $ do
+      specs <- readTVar (rtSpecs runtime)
+      case Map.lookup dependency specs of
+        Nothing -> pure False
+        Just spec -> do
+          let old = jobWanted spec
+              new = if Set.null old || Set.null wanted then Set.empty else Set.union old wanted
+              fresh = new /= old
+          active <- Map.member dependency <$> readTVar (rtActive runtime)
+          when fresh $ do
+            writeTVar (rtSpecs runtime) (Map.insert dependency spec { jobWanted = new } specs)
+            when active $ modifyTVar' (rtRestart runtime) (Set.insert dependency)
+          pure (fresh && not active)
 
     pendingDerivation runtime path = do
       current <- atomically $ readTVar (rtState runtime)

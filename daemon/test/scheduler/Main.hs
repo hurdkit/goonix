@@ -104,6 +104,38 @@ main = do
         (jobs graphFinished)
   assert "completed CA leaves no unfinished graph jobs"
     (null graphFinishActions && Map.null unfinished)
+  -- Table-derived restart sequence: X and an independent gate run first.
+  -- Parent waits on both after its first pass; widening X re-arms its edge
+  -- while gate remains unfinished. Print every transition for review.
+  let rearmInitial = either error id $ do
+        withInput <- addDependencyJobsWithKinds [("x.drv", BuildJob)]
+          (initialState 2 Nothing True)
+        withParent <- addJob "parent.drv" BuildJob ["x.drv"] withInput
+        addJob "gate" BuildJob [] withParent
+      (rearm1, starts1) = step Tick rearmInitial
+      (rearm2, starts2) = step (Completed "x.drv") rearm1
+      (rearm3, starts3) = step (WaitForDependencies "parent.drv" ["x.drv", "gate"]) rearm2
+      (rearm4, starts4) = step Tick rearm3
+      (rearm5, starts5) = step (WaitAndRestart "parent.drv" ["x.drv", "gate"] ["x.drv"]) rearm4
+      (rearm6, starts6) = step (Completed "x.drv") rearm5
+      (rearm7, starts7) = step (Completed "gate") rearm6
+      actualRearmStarts = [starts1, starts2, starts3, starts4, starts5, starts6, starts7]
+      expectedRearmStarts =
+        [ [Start "x.drv", Start "gate"]
+        , [Start "parent.drv"]
+        , [], []
+        , [Start "x.drv"]
+        , []
+        , [Start "parent.drv"]
+        ]
+  forM_ (zip [(1 :: Int) ..] actualRearmStarts) $ \(number, starts) ->
+    putStrLn ("rearm step " ++ show number ++ " actual Starts: " ++ show starts)
+  assert "rearm sequence follows the lifecycle table"
+    (actualRearmStarts == expectedRearmStarts)
+  assert "rearmed parent waits for X and gate"
+    (Map.findWithDefault (-1) "parent.drv" (pendingDependencies rearm5) == 2)
+  assert "X completion alone does not release parent"
+    (Map.findWithDefault (-1) "parent.drv" (pendingDependencies rearm6) == 1)
   -- Even an auxiliary path equal to its requester must not make a self-cycle.
   let collisionInitial = either error id
         (addJob "same" BuildJob [] (initialState 1 Nothing True))

@@ -42,7 +42,7 @@ data State = State
   , jobOrder :: ![JobId]
   } deriving (Eq, Show)
 
-data Event = Tick | Completed JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId]
+data Event = Tick | Completed JobId | RestartCompleted JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId] | WaitAndRestart JobId [JobId] [JobId]
   deriving (Eq, Show)
 
 data Action = Start JobId | Finish JobId | Fail JobId | ReportFailure JobId
@@ -77,8 +77,12 @@ step event state = case event of
   WaitForDependencies name required -> (waitFor name required state, [])
   _ -> schedule $ case event of
     Completed name -> update name Succeeded state
+    RestartCompleted name -> restart name state
     FailedEvent name -> update name Failed state
     NeedsDependencies name required -> waitFor name required state
+    WaitAndRestart name required reopened ->
+      foldl (\current dependency -> restart dependency current)
+        (waitFor name required state) reopened
     Tick -> state
   where
     update name result current = case Map.lookup name (jobs current) of
@@ -88,6 +92,11 @@ step event state = case event of
       Just job | status job == Running ->
         current { jobs = Map.insert name job
           { status = Waiting, dependencies = dependencies job ++ filter (`notElem` dependencies job) required } (jobs current) }
+      _ -> current
+
+    restart name current = case Map.lookup name (jobs current) of
+      Just job | status job == Running || status job == Succeeded ->
+        current { jobs = Map.insert name job { status = Waiting } (jobs current) }
       _ -> current
 
 schedule :: State -> (State, [Action])

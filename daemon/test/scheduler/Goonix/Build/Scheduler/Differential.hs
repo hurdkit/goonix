@@ -187,6 +187,8 @@ convertEvent event = case event of
   New.FailedEvent name -> Old.FailedEvent name
   New.NeedsDependencies name required -> Old.NeedsDependencies name required
   New.WaitForDependencies name required -> Old.WaitForDependencies name required
+  New.RestartCompleted name -> Old.RestartCompleted name
+  New.WaitAndRestart name required reopened -> Old.WaitAndRestart name required reopened
 
 convertAction :: Old.Action -> New.Action
 convertAction action = case action of
