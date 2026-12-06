@@ -447,10 +447,18 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
     throwIO (storeError "unable to start any build; either increase `--max-jobs' or enable distributed builds")
   runScheduledShared shared maxJobs separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
+-- | C++ LocalStore::ensurePath: a SubstitutionGoal realises the substitute's
+-- references before the path itself.  Use the engine's DownloadJob rather than
+-- trySubstitute, which deliberately reports an incomplete closure to callers
+-- that can fall back to building.
 ensureStorePath :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteString -> IO ()
 ensureStorePath config rootFd store settings trace path = do
-  substituted <- trySubstitute config rootFd store settings trace path
-  unless substituted $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
+  buildThingsWithConfig config rootFd store settings trace [path] Normal
+  -- A DownloadJob without a substituter is not a scheduler failure: an
+  -- ordinary build may realise its inputs and retry.  ensure-path has no such
+  -- fallback, so preserve its protocol error when the goal left PATH invalid.
+  valid <- isValidPath store path
+  unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
 
 buildThings :: Fd -> Store -> Settings -> [ByteString] -> BuildMode -> IO ()
 buildThings rootFd store settings things mode =
