@@ -74,6 +74,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run socket-idle bash "$here/socket-idle.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
+  run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
   run wanted-outputs bash "$root/daemon/test/wanted-outputs.sh"
   run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
