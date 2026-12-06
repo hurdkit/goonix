@@ -61,7 +61,7 @@ data State = State
   , work :: !Integer
   } deriving (Eq, Show)
 
-data Event = Tick | Completed JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId]
+data Event = Tick | Completed JobId | RestartCompleted JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId] | WaitAndRestart JobId [JobId] [JobId]
   deriving (Eq, Show)
 
 data Action = Start JobId | Finish JobId | Fail JobId | ReportFailure JobId
@@ -127,8 +127,12 @@ step event state = case event of
   WaitForDependencies name required -> (waitFor name required state, [])
   _ -> schedule $ case event of
     Completed name -> settle name Succeeded state
+    RestartCompleted name -> restartRunning name state
     FailedEvent name -> settle name Failed state
     NeedsDependencies name required -> waitFor name required state
+    WaitAndRestart name required reopened ->
+      foldl (\current dependency -> restartWanted dependency current)
+        (waitForReopening name required (Set.fromList reopened) state) reopened
     Tick -> state
 
 settle :: JobId -> Status -> State -> State
@@ -156,8 +160,37 @@ dependencySucceeded state name = case Map.lookup name (jobs state) of
     in if remaining == 0 then markReady name next else next
   _ -> state
 
+restartRunning :: JobId -> State -> State
+restartRunning name state = case Map.lookup name (jobs state) of
+  Just job | status job == Running -> indexWaiting name $ note 1 state
+    { jobs = Map.insert name job { status = Waiting } (jobs state)
+    , runningJobs = adjustCount (kind job) (-1) (runningJobs state) }
+  _ -> state
+
+restartWanted :: JobId -> State -> State
+restartWanted name state = case Map.lookup name (jobs state) of
+  Just job | status job == Succeeded ->
+    let waiting = indexWaiting name state
+          { jobs = Map.insert name job { status = Waiting } (jobs state)
+          , unfinishedJobs = unfinishedJobs state + 1 }
+    in foldl suspendDependent waiting
+         (Set.toList (Map.findWithDefault Set.empty name (reverseDependencies state)))
+  _ -> state
+  where
+    suspendDependent current dependent = case Map.lookup dependent (jobs current) of
+      Just job | status job == Waiting
+        && Map.findWithDefault 0 dependent (pendingDependencies current) == 0 -> current
+        { pendingDependencies = Map.insert dependent 1 (pendingDependencies current)
+        , readyJobs = deleteReady (kind job) (orderOf current dependent, dependent) (readyJobs current) }
+      _ -> current
+
 waitFor :: JobId -> [JobId] -> State -> State
-waitFor name required state = case Map.lookup name (jobs state) of
+waitFor name required = waitForReopening name required Set.empty
+
+-- A dependency that succeeded for an older output set is unfinished for this
+-- wait when its new selection reopens it. Count it before releasing the parent.
+waitForReopening :: JobId -> [JobId] -> Set.Set JobId -> State -> State
+waitForReopening name required reopened state = case Map.lookup name (jobs state) of
   Just job | status job == Running ->
     let old = Set.fromList (dependencies job)
         fresh = unique (filter (`Set.notMember` old) required)
@@ -165,7 +198,9 @@ waitFor name required state = case Map.lookup name (jobs state) of
         waiting = note (1 + length (dependencies job) + length required + length fresh) state
           { jobs = Map.insert name job { status = Waiting, dependencies = allRequired } (jobs state)
           , runningJobs = adjustCount (kind job) (-1) (runningJobs state)
-          , pendingDependencies = Map.insert name (pendingCount state (kind job) allRequired)
+          , pendingDependencies = Map.insert name
+              (pendingCount state (kind job) allRequired
+                + Set.size (Set.intersection reopened (Set.fromList allRequired)))
               (pendingDependencies state)
           , reverseDependencies = addReverseEdges name fresh (reverseDependencies state)
           , readyJobs = deleteReady (kind job) (orderOf state name, name) (readyJobs state)
