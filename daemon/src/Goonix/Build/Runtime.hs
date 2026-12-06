@@ -118,6 +118,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
 
     handleResult runtime state (Result name result) = do
       atomically $ writeTVar (rtActive runtime) =<< Map.delete name <$> readTVar (rtActive runtime)
+      putStrLn ("[H3TRACE] RESULT " ++ C.unpack name ++ " " ++ show (either (const "ERROR") (const "OK") result))
       let (next, actions) = case result of
             Left _ -> step (FailedEvent name) state
             Right Done -> step (Completed name) state
@@ -133,8 +134,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
             throwIO (originalError exception)
           pure next
         Right Done -> do
+          restart <- Set.member name <$> atomically (readTVar (rtRestart runtime))
+          putStrLn ("[H3TRACE] DONE " ++ C.unpack name ++ " restartPending=" ++ show restart)
           (next, actions) <- atomically $ do
-            restart <- Set.member name <$> readTVar (rtRestart runtime)
             if restart
               then do
                 modifyTVar' (rtRestart runtime) (Set.delete name)
@@ -162,19 +164,23 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
     -- A new output selection makes a running goal rerun after this pass, or
     -- reopens a successful goal before its new dependent is allowed to run.
     -- Empty already means all outputs and must not be widened to a subset.
-    widen runtime dependency wanted = atomically $ do
-      specs <- readTVar (rtSpecs runtime)
-      case Map.lookup dependency specs of
-        Nothing -> pure False
-        Just spec -> do
-          let old = jobWanted spec
-              new = if Set.null old || Set.null wanted then Set.empty else Set.union old wanted
-              fresh = new /= old
-          active <- Map.member dependency <$> readTVar (rtActive runtime)
-          when fresh $ do
-            writeTVar (rtSpecs runtime) (Map.insert dependency spec { jobWanted = new } specs)
-            when active $ modifyTVar' (rtRestart runtime) (Set.insert dependency)
-          pure (fresh && not active)
+    widen runtime dependency wanted = do
+      (fresh, active, old, current) <- atomically $ do
+        specs <- readTVar (rtSpecs runtime)
+        case Map.lookup dependency specs of
+          Nothing -> pure (False, False, Set.empty, Map.empty)
+          Just spec -> do
+            let old = jobWanted spec
+                new = if Set.null old || Set.null wanted then Set.empty else Set.union old wanted
+                fresh = new /= old
+            active <- Map.member dependency <$> readTVar (rtActive runtime)
+            current <- readTVar (rtState runtime)
+            when fresh $ do
+              writeTVar (rtSpecs runtime) (Map.insert dependency spec { jobWanted = new } specs)
+              when active $ modifyTVar' (rtRestart runtime) (Set.insert dependency)
+            pure (fresh, active, old, jobs current)
+      putStrLn ("[H3TRACE] WIDEN " ++ C.unpack dependency ++ " old=" ++ show old ++ " add=" ++ show wanted ++ " active=" ++ show active ++ " state=" ++ show (status <$> Map.lookup dependency current))
+      pure (fresh && not active)
 
     pendingDerivation runtime path = do
       current <- atomically $ readTVar (rtState runtime)
