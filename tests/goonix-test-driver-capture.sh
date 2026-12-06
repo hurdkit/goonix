@@ -32,9 +32,8 @@ SCM
 log=$fixture.log
 trs=$fixture.trs
 trap 'rm -f -- "$fixture" "$log" "$trs"' EXIT
-# This test invokes the driver directly rather than through itself.
-if test -n "${GUILE:-}"; then guile_cmd=$GUILE; else guile_cmd=guile; fi
-"$guile_cmd" --no-auto-compile -L "$root" -e main build-aux/test-driver.scm \
+# test-env supplies the configured Guile for this direct driver invocation.
+guile --no-auto-compile -L "$root" -e main build-aux/test-driver.scm \
   --test-name="$fixture" --log-file="$log" --trs-file="$trs" \
   --brief=no --color-tests=no -- "$fixture"
 for case in first second; do
