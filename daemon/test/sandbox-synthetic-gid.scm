@@ -25,7 +25,8 @@
   (add-text-to-store store "sandbox-synthetic-gid-builder.sh" "\
 set -u
 PATH=$tools/bin:/path-not-set
-printf x > $out
+: > $out
+exec >> $out
 errors=$NIX_BUILD_TOP/chgrp-errors
 uid=$(id -u)
 gid=$(id -g)
