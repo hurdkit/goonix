@@ -254,6 +254,7 @@ EXTRA_DIST += \
   daemon/sandbox/README.md daemon/sandbox/guix-sandbox.cc \
   daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/seed-restore.scm \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
+  daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
   daemon/test/sandbox-probe/README.md \
   daemon/test/sandbox-probe/UPSTREAM-REUSE.md \
   daemon/test/sandbox-probe/ThreadedUnshareProbe.hs \
