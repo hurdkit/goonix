@@ -1369,8 +1369,12 @@ const std::vector<Phase> phases = {
     { "closeMostFDs", closeMostFdsAction },
     { "setPersonality", setPersonalityAction },
     { "oomSacrifice", oomSacrificeAction },
-    { "lockMounts", lockMountsAction },
+    /* Apply the planned groups and ids before lockMounts creates the nested
+       user namespace with setgroups denied.  The original namespace permits
+       clearing inherited overflow groups and selecting the mapped groups;
+       doing this afterwards leaves those inherited groups unusable. */
     { "setIDs", setIdsAction },
+    { "lockMounts", lockMountsAction },
     { "setNoNewPrivs", setNoNewPrivsAction },
     { "addSeccompFilter", addSeccompFilterAction },
     { "restoreSIGPIPE", restoreSigpipeAction },

@@ -1432,7 +1432,11 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
           sandboxFlagDevshm .|. lockMountsFlag .|. sandboxFlagSetSid .|. sandboxFlagCloseFds .|.
           sandboxFlagChdir .|. sandboxFlagStdinFile .|. sandboxFlagClearGroups .|.
           personalityFlags .|. sandboxFlagOomSacrifice .|. sandboxFlagDropAmbient .|.
-          maybe 0 (const sandboxFlagSetIds) buildUser .|. networkFlags
+          -- A user namespace has capabilities over its mapped ids.  Apply the
+          -- declared synthetic identity and plan groups as well as a real
+          -- build user's; clearGroups alone cannot do so when setgroups is
+          -- denied by an unprivileged uid/gid mapping.
+          sandboxFlagSetIds .|. networkFlags
         , planProgram = program, planArguments = arguments', planEnvironment = environment'
         , planWorkingDirectory = sandboxWork, planStdinFile = "/dev/null"
         , planUid = insideUid, planGid = insideGid, planStdinFd = maxBound, planLogFd = maxBound
