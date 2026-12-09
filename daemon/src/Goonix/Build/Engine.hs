@@ -33,7 +33,7 @@ import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32)
-import Goonix.Store.Base32 (decodeBase16, decodeBase32, encodeBase32)
+import Goonix.Store.Base32 (decodeBase16, decodeBase32, encodeBase16, encodeBase32)
 import Goonix.Store.Derivation
 import Goonix.Store.Files
 import Goonix.Store.Hash
@@ -97,6 +97,9 @@ data BuildTrace = BuildTrace
   , traceSucceeded :: ByteString -> IO ()
   , traceFailed :: ByteString -> String -> IO ()
   , traceOutput :: ByteString -> IO ()
+  , traceHashMismatch :: ByteString -> ByteString -> ByteString -> ByteString -> IO ()
+  -- ^ PATH ALGORITHM EXPECTED ACTUAL of a fixed output that a build made
+  -- with another hash than the declared one.
   , traceHolding :: forall a. Held -> IO a -> IO a
   -- ^ Run an action while the client's session is on record as holding
   -- something for it.  The C++ daemon needs no such record: each of its
@@ -462,7 +465,14 @@ ensureStorePath config rootFd store settings trace path = do
 
 buildThings :: Fd -> Store -> Settings -> [ByteString] -> BuildMode -> IO ()
 buildThings rootFd store settings things mode =
-  buildThingsWithTrace rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) (\_ -> pure ()) holdingNothing) things mode
+  buildThingsWithTrace rootFd store settings (BuildTrace
+    { traceStarted = \_ _ _ _ -> pure ()
+    , traceSucceeded = \_ -> pure ()
+    , traceFailed = \_ _ -> pure ()
+    , traceOutput = \_ -> pure ()
+    , traceHashMismatch = \_ _ _ _ -> pure ()
+    , traceHolding = holdingNothing
+    }) things mode
 
 buildDerivation :: IORef OutputGoals -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> IORef Bool -> IORef Bool -> Bool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO (Outcome [Dependency])
 buildDerivation outputGoals discover graphRequested substitutionSettled topGoal config rootFd store settings trace hook mode wanted drvPath = do
@@ -777,6 +787,8 @@ tolerantTrace trace = BuildTrace
   , traceSucceeded = \drv -> swallow (traceSucceeded trace drv)
   , traceFailed = \drv reason -> swallow (traceFailed trace drv reason)
   , traceOutput = \bytes -> swallow (traceOutput trace bytes)
+  , traceHashMismatch = \path algorithm expected actual ->
+      swallow (traceHashMismatch trace path algorithm expected actual)
   -- What the goal holds stays on the record of the session that started it.
   , traceHolding = traceHolding trace
   }
@@ -1201,8 +1213,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 exists <- Files.fileExist path
                 when exists $ rewriteNarPaths path [(temporary, original) | (original, temporary) <- rewrites]
               if isCaResolved
-                then registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv valid
-                else registerBuiltOutputs store drvPath drv valid
+                then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
+                else registerBuiltOutputs store trace drvPath drv valid
               -- C++ buildDone: delete unused redirected outputs.
               mapM_ (deleteTree . snd) rewrites
       case registration of
@@ -1729,15 +1741,15 @@ builderEnvironment store settings work drv = do
 
 -- | Register the outputs of a build but KEPT, the outputs that were valid
 -- before it, which C++ registerOutputs leaves alone (missingPaths).
-registerBuiltOutputs :: Store -> ByteString -> Derivation -> [RawFilePath] -> IO ()
-registerBuiltOutputs store drvPath drv kept = do
+registerBuiltOutputs :: Store -> BuildTrace -> ByteString -> Derivation -> [RawFilePath] -> IO ()
+registerBuiltOutputs store trace drvPath drv kept = do
   candidates <- outputReferenceCandidates store drvPath drv
   scanned <- forM [output | output <- Map.elems (outputs drv), outputPath output `notElem` kept] $ \output -> do
     let path = outputPath output
     exists <- Files.fileExist path
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
     _ <- canonicaliseAndHash store path
-    when (not (B.null (outputHash output))) $ verifyFixedOutput output path
+    when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path
     deduplicateTree (storeDirectory store) path
     (found, hash) <- scanReferences path candidates
     let refs = Set.toList found
@@ -1784,8 +1796,8 @@ siblingOrder entries = reverse . snd <$> foldM (visit Set.empty) (Set.empty, [])
 -- | KEPT are the outputs that were valid before the build, which neither the
 -- finalisation nor the registration touches (C++ finaliseGoonixOutputs and
 -- registerOutputs work on the missing paths only).
-registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> ByteString -> ByteString -> Derivation -> [RawFilePath] -> IO ()
-registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv kept = do
+registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation -> [RawFilePath] -> IO ()
+registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv kept = do
   let storeDir = storeDirectory store
       addressing = addressingOf (Map.lookup "goonixAddressing" (environment drv))
       isContent = addressing == Right Content
@@ -1815,7 +1827,7 @@ registerCaBuiltOutputs buildUser settings rootFd store originalPath drvPath drv 
       exists <- Files.fileExist path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       _ <- canonicaliseAndHash store path
-      when (not (B.null (outputHash out))) $ verifyFixedOutput out path
+      when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path
       deduplicateTree storeDir path
       (refs, hash) <- scanReferences path allPaths
       enforceReferencePolicy store drv path (Set.toList refs)
@@ -1873,7 +1885,7 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
       let path = outputPath out
       exists <- Files.fileExist path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-      verifyFixedOutput out path
+      verifyFixedOutput trace out path
   where
     checkOne allPaths (finals, seen) (output, token) = do
       finalised <- finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals output token
@@ -1910,8 +1922,12 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
       | output == token = path
       | otherwise = Map.findWithDefault output output finalOutputs
 
-verifyFixedOutput :: DerivationOutput -> RawFilePath -> IO ()
-verifyFixedOutput output path = do
+-- | C++ registerOutputs: a fixed output must have the declared hash.  On a
+-- mismatch the client gets both hashes in a "@ hash-mismatch" trace before
+-- the build fails, as C++ sends them (build.cc, printHash16or32: base16 for
+-- MD5, nix-base32 otherwise); `guix build' prints them from that trace.
+verifyFixedOutput :: BuildTrace -> DerivationOutput -> RawFilePath -> IO ()
+verifyFixedOutput trace output path = do
   algorithm <- either (throwIO . storeError) pure (algorithmFromName (if "r:" `B.isPrefixOf` outputHashAlgo output then B.drop 2 (outputHashAlgo output) else outputHashAlgo output))
   expected <- case decodeBase16 (outputHash output) of
     Right digest | B.length digest == digestLength algorithm -> pure digest
@@ -1919,7 +1935,12 @@ verifyFixedOutput output path = do
   hash <- if "r:" `B.isPrefixOf` outputHashAlgo output
     then hashNar path
     else hashFile algorithm path
-  when (hashDigest hash /= expected) $
+  when (hashDigest hash /= expected) $ do
+    let printHash = case algorithm of
+          MD5 -> encodeBase16
+          _ -> encodeBase32
+    traceHashMismatch trace path (outputHashAlgo output)
+      (printHash expected) (printHash (hashDigest hash))
     throwIO (storeError ("hash mismatch for store item '" ++ C.unpack path ++ "'"))
   where
     toUpperAscii character

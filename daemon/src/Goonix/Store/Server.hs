@@ -671,6 +671,8 @@ buildTrace settings session client = BuildTrace
       -- then fails on a missing build id.
       when (verbosity settings >= buildVerbosity settings) $
         writeSocket client (encodeInt stderrNext <> encodeString bytes)
+  , traceHashMismatch = \path algorithm expected actual ->
+      emit ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual)
   , traceHolding = holding session
   }
   where
@@ -710,7 +712,14 @@ repairStorePath config session rootFd store settings emit cancel path = do
         -- Cancelled when the client goes away, as a build request is.  The
         -- runtime cancels a build as soon as its cancel action returns, so
         -- an action that returns at once cancels the repair before it starts.
-        buildThingsWithCancel config rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) emit (holding session)) [deriver] Repair cancel
+        buildThingsWithCancel config rootFd store settings (BuildTrace
+          { traceStarted = \_ _ _ _ -> pure ()
+          , traceSucceeded = \_ -> pure ()
+          , traceFailed = \_ _ -> pure ()
+          , traceOutput = emit
+          , traceHashMismatch = \_ _ _ _ -> pure ()
+          , traceHolding = holding session
+          }) [deriver] Repair cancel
         exists <- (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
         registered <- isValidPath store path
         pure (exists && registered)
