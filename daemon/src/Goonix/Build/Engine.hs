@@ -1508,17 +1508,33 @@ fixedOutputNetwork :: Settings -> Derivation -> IO (Maybe (FilePath, Bool, Bool)
 fixedOutputNetwork settings drv
   | not (isFixedOutput drv) = pure Nothing
   | otherwise = do
-      configured <- lookupEnv "GUIX_SLIRP4NETNS"
-      program <- case configured of
-        Just path | not (null path) -> pure (Just path)
-        _ -> findExecutable "slirp4netns"
+      -- Lookup order (brief H7): the GUIX_SLIRP4NETNS override, then the
+      -- slirp4netns configure found (Goonix.Config.slirp4netns, an absolute
+      -- store path in packaged builds, so a service's short PATH cannot
+      -- hide it), then PATH.  A configured path that is not executable is
+      -- skipped, not trusted, so PATH still gets its chance.
+      envProgram <- lookupEnv "GUIX_SLIRP4NETNS"
+      let configured = Config.slirp4netns
+      configProgram <- if null configured || '/' `notElem` configured
+        then pure Nothing
+        else do exists <- Files.fileExist (C.pack configured); if exists then pure (Just configured) else pure Nothing
+      pathProgram <- findExecutable "slirp4netns"
+      let program = case envProgram of
+            Just path | not (null path) -> Just path
+            _ -> case configProgram of
+                   Just path -> Just path
+                   Nothing -> pathProgram
       tun <- Files.fileExist "/dev/net/tun"
       case (program, tun) of
         (Just path, True) -> do
           ipv6 <- hasGlobalIpv6
           pure (Just (path, ipv6, settingBool "build-isolate-host-loopback" False settings))
         _ -> do
-          hPutStrLn stderr "guix-daemon: fixed-output network access disabled (slirp4netns or /dev/net/tun unavailable)"
+          hPutStrLn stderr ("guix-daemon: fixed-output network access disabled "
+            ++ "(GUIX_SLIRP4NETNS=" ++ maybe "<unset>" id envProgram
+            ++ ", configured slirp4netns=" ++ (if null configured then "<none>" else configured)
+            ++ ", PATH slirp4netns=" ++ maybe "<not found>" id pathProgram
+            ++ ", /dev/net/tun=" ++ (if tun then "present" else "missing") ++ ")")
           pure Nothing
   where
     hasGlobalIpv6 = do

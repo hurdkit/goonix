@@ -27,7 +27,10 @@
           buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libarchive ];
 
           # goonix: the daemon choice is explicit, not configure's auto probe.
-          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.haskell.packages.ghc910.ghc ];
+          # slirp4netns must be where configure looks (H7): a configure-time
+          # input, so AC_PATH_PROG records its absolute store path in
+          # config.h / Goonix.Config instead of the bare name.
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.haskell.packages.ghc910.ghc pkgs.slirp4netns ];
           configureFlags = (old.configureFlags or []) ++ [ "--enable-haskell-daemon" ]
             # goonix: what `guix describe' and a home's provenance report, as
             # guix/goonix-package.scm records it.  A tree with changes has
@@ -66,7 +69,7 @@
               # They are run explicitly, not by the package's generic checkPhase.
               check = false;
               drvAttrs = {
-                nativeBuildInputs = [ nixpkgs.legacyPackages.${system}.guile nixpkgs.legacyPackages.${system}.gcc ];
+                nativeBuildInputs = [ nixpkgs.legacyPackages.${system}.guile nixpkgs.legacyPackages.${system}.gcc nixpkgs.legacyPackages.${system}.slirp4netns ];
                 postInstall = ''
                   # goonix: the out-of-process CA decoder ships in libexec, as in
                   # the make build (daemon/local.mk).  The daemon's default helper
@@ -98,7 +101,8 @@
                     src/Goonix/Config.hs /gnu/store /var/guix /var/log/guix \
                     /etc/guix /bin /libexec /share/locale x86_64-linux \
                     'https://bordeaux.guix.gnu.org https://ci.guix.gnu.org' \
-                    ${./guix/store/schema.sql}
+                    ${./guix/store/schema.sql} \
+                    ${nixpkgs.legacyPackages.${system}.slirp4netns}/bin/slirp4netns
                 '';
               };
               librarySystemDepends = [

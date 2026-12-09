@@ -96,6 +96,7 @@ of its own and runs for hours; run it from the development shell."
   (let* ((guix       (package-ref '(gnu packages package-management) 'guix))
          (ghc        (package-ref '(gnu packages haskell) 'ghc))
          (libarchive (package-ref '(gnu packages backup) 'libarchive))
+         (slirp4netns (package-ref '(gnu packages containers) 'slirp4netns))
          (version    (goonix-version guix commit)))
     (package
       (inherit guix)
@@ -139,10 +140,15 @@ of its own and runs for hours; run it from the development shell."
               ;; Only the test suite uses the bootstrap binaries.
               (delete 'copy-bootstrap-guile)))))
       (native-inputs
-       (if haskell-daemon?
-           (modify-inputs (package-native-inputs guix)
-             (prepend ghc))
-           (package-native-inputs guix)))
+       ;; slirp4netns where configure looks (H7): upstream keeps it in
+       ;; runtime inputs, so configure's AC_PATH_PROG fell back to the bare
+       ;; name.  As a native input its absolute store path is recorded in
+       ;; config.h / Goonix.Config for both daemons.
+       (modify-inputs (if haskell-daemon?
+                         (modify-inputs (package-native-inputs guix)
+                           (prepend ghc))
+                         (package-native-inputs guix))
+         (prepend slirp4netns)))
       (inputs
        (modify-inputs (without-origins (package-inputs guix))
          ;; The out-of-process CA decoder, goonix-ca-scan.
@@ -171,7 +177,8 @@ its own bin and libexec directories are those of this package."
         (sqlite     (package-ref '(gnu packages sqlite) 'sqlite))
         (zlib       (package-ref '(gnu packages compression) 'zlib))
         (bzip2      (package-ref '(gnu packages compression) 'bzip2))
-        (libarchive (package-ref '(gnu packages backup) 'libarchive)))
+        (libarchive (package-ref '(gnu packages backup) 'libarchive))
+        (slirp4netns (package-ref '(gnu packages containers) 'slirp4netns)))
     (package
       (name "guix-daemon-hs")
       (version (goonix-version guix commit))
@@ -200,7 +207,8 @@ its own bin and libexec directories are those of this package."
                           (string-append out "/share/locale")
                           system
                           "https://bordeaux.guix.gnu.org https://ci.guix.gnu.org"
-                          "../guix/store/schema.sql"))))
+                          "../guix/store/schema.sql"
+                          #$(file-append slirp4netns "/bin/slirp4netns")))))
             (add-after 'install 'install-helpers
               (lambda* (#:key outputs #:allow-other-keys)
                 (let* ((out     (assoc-ref outputs "out"))
@@ -230,7 +238,7 @@ its own bin and libexec directories are those of this package."
                   (invoke "g++" "-O2" "-std=c++17" "sandbox/guix-sandbox.cc"
                           "sandbox-helpers.o"
                           "-o" (string-append bin "/guix-sandbox"))))))))
-      (native-inputs (list guile))
+      (native-inputs (list guile slirp4netns))
       (inputs (list ghc-network libgcrypt sqlite zlib bzip2 libarchive))
       (home-page "https://github.com/hurdkit/goonix")
       (synopsis "Build daemon of goonix, written in Haskell")

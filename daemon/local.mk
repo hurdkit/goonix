@@ -89,7 +89,7 @@ daemon/src/Goonix/Config.hs: Makefile guix/store/schema.sql
 	  "$@" "$(storedir)" "$(localstatedir)/guix" \
 	  "$(localstatedir)/log/guix" "$(sysconfdir)/guix" "$(bindir)" \
 	  "$(libexecdir)" "$(localedir)" "$(guix_system)" "$(GUIX_SUBSTITUTE_URLS)" \
-	  "$(top_srcdir)/guix/store/schema.sql"
+	  "$(top_srcdir)/guix/store/schema.sql" "$(SLIRP4NETNS)"
 
 else !BUILD_HASKELL_DAEMON
 # The Haskell build owns a different target graph.  Force the existing C++

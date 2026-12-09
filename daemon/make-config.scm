@@ -11,7 +11,7 @@
   (write text (current-output-port)))
 
 (match (command-line)
-  ((_ output store state log config bin libexec locale system substitutes schema)
+  ((_ output store state log config bin libexec locale system substitutes schema slirp4netns)
    (call-with-output-file output
      (lambda (port)
        (set-current-output-port port)
@@ -25,7 +25,8 @@
           (newline))
         (list "storeDirectory" "stateDirectory" "logDirectory"
               "configurationDirectory" "binaryDirectory" "libexecDirectory"
-              "localeDirectory" "systemType" "defaultSubstituteUrls" "schemaSql")
+              "localeDirectory" "systemType" "defaultSubstituteUrls" "schemaSql"
+              "slirp4netns")
         (append (list store state log config bin libexec locale system substitutes)
-                (list (call-with-input-file schema get-string-all)))))))
+                (list (call-with-input-file schema get-string-all) slirp4netns))))))
   (_ (error "invalid generated-config arguments")))
