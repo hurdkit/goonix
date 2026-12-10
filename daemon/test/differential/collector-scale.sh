@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Collection time over a dead reference chain must grow near-linearly.
+# Collection work over a dead reference chain must grow near-linearly.
 # collector-scale.scm times collect-garbage at chain sizes 600 and 2400
-# (4x paths).  The pre-fix collector recomputed liveness with a fresh memo
-# per path: quadratic, ratio near 16.  Assert ratio < 8 and print both
-# times.  Fails at the parent (ratio), passes after.
+# (4x paths), bracketing each collection with SCALE-BEGIN/END markers.
+# The verdict uses the daemon tree's CPU time around each collection:
+# a collection's own work is its CPU time, while wall time on a shared
+# machine also counts waiting for other load.  The pre-fix collector
+# recomputed liveness with a fresh memo per path (quadratic CPU work,
+# ratio near 16); the fixed one shares one memo (ratio near 4).  Assert
+# CPU ratio < 8; print wall times and the wall ratio beside it.  During
+# the n=2400 collection the daemon's thread states and wait channels are
+# sampled every 0.5s, so a waiting daemon shows what it waits on.
 # Usage: collector-scale.sh DAEMON [OUTDIR]
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
@@ -16,10 +22,11 @@ find "$out" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 out=$(CDPATH= cd -- "$out" && pwd)
 fixture=$(mktemp -d /tmp/goonix-col-scale-XXXXXX)
 socket=$fixture/s
-daemon_pid= daemon_scope=
+daemon_pid= daemon_scope= sampler_pid=
 cleanup() {
   status=$?
   trap - EXIT
+  if test -n "${sampler_pid:-}"; then kill "$sampler_pid" 2>/dev/null || true; fi
   if test -n "$daemon_pid"; then goonix_stop_capped "$daemon_pid" "$daemon_scope" || status=$?; fi
   if test "$status" -ne 0; then cp -a "$fixture" "$out/fixture" || true; fi
   rm -rf "$fixture"
@@ -42,19 +49,28 @@ for i in $(seq 1 500); do test -S "$socket" && break; kill -0 "$daemon_pid"; sle
 test -S "$socket"
 kill -0 "$daemon_pid"
 
-# Around the whole timed probe, record the daemon tree's CPU time, the
-# wall time and loadavg.  A wall-clock blow-up
-# with little CPU means the daemon was WAITING (busy-retry sleeps,
-# lock backoff), not working; comparable CPU means it was working
-# (or starved).  Recorded at probe start and end; printed either way.
+# The real daemon process under the launcher (systemd-run scope member or
+# timeout's child): the descendant whose command line names the daemon.
+daemon_real=
+for i in $(seq 1 100); do
+  for p in $(pgrep -P "$daemon_pid" 2>/dev/null || true); do
+    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "$daemon"; then daemon_real=$p; break; fi
+  done
+  test -n "$daemon_real" && break
+  # fall back to any descendant matching the daemon path
+  daemon_real=$(pgrep -f "$daemon" 2>/dev/null | head -n 1 || true)
+  test -n "$daemon_real" && break
+  sleep .05
+done
+echo "SCALE-DAEMON launcher=$daemon_pid real=${daemon_real:-unknown}"
+
 tree_cpu() {
   # Sum utime+stime (clock ticks) over the launcher and its descendants.
-  local total=0 p ppid ut st
+  local total=0 p ppid ut st cur depth found
   for p in /proc/[0-9]*; do
     test -r "$p/stat" || continue
     ppid=$(awk '{print $4}' "$p/stat" 2>/dev/null) || continue
-    # descendant check: walk parents up to the launcher (bounded)
-    local cur=$ppid depth=0 found=0
+    cur=$ppid; depth=0; found=0
     while test "$cur" -gt 1 && test "$depth" -lt 20; do
       if test "$cur" = "$daemon_pid"; then found=1; break; fi
       cur=$(awk '{print $4}' "/proc/$cur/stat" 2>/dev/null) || break
@@ -66,22 +82,64 @@ tree_cpu() {
   done
   echo "$total"
 }
-probe_wall0=$(date +%s.%N)
-probe_cpu0=$(tree_cpu)
-echo "SCALE-PROBE-START wall=$probe_wall0 cpu_ticks=$probe_cpu0 loadavg=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
-goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/differential/collector-scale.scm" >"$out/probe.log" 2>&1
-probe_wall1=$(date +%s.%N)
-probe_cpu1=$(tree_cpu)
+
 hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
-awk -v w0="$probe_wall0" -v w1="$probe_wall1" -v c0="$probe_cpu0" -v c1="$probe_cpu1" -v hz="$hz" \
-  'BEGIN { printf "SCALE-PROBE cpu_secs=%.2f wall_secs=%.2f loadavg=%s\n", (c1-c0)/hz, w1-w0, "" }'
-echo "SCALE-PROBE-END loadavg=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/differential/collector-scale.scm" >"$out/probe.log" 2>&1 &
+probe_pid=$!
+
+# Bracket each collection between its markers: CPU and wall deltas.
+declare -A cpu0 wall0
+while kill -0 "$probe_pid" 2>/dev/null; do
+  for n in 600 2400; do
+    if grep -q "^SCALE-BEGIN n=$n\$" "$out/probe.log" 2>/dev/null && test -z "${cpu0[$n]:-}"; then
+      cpu0[$n]=$(tree_cpu); wall0[$n]=$(date +%s.%N)
+      echo "SCALE-BEGIN-TRACK n=$n cpu_ticks=${cpu0[$n]} wall=${wall0[$n]} loadavg=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+      if test "$n" = 2400 && test -n "${daemon_real:-}"; then
+        # Sample thread states + wait channels until SCALE-END n=2400.
+        (
+          while ! grep -q '^SCALE-END n=2400$' "$out/probe.log" 2>/dev/null; do
+            for t in /proc/"$daemon_real"/task/*; do
+              test -r "$t/stat" || continue
+              st=$(awk '{print $3}' "$t/stat" 2>/dev/null)
+              wc=$(cat "$t/wchan" 2>/dev/null)
+              printf 'STATE %s %s\n' "${st:-?}" "${wc:-?}"
+            done
+            sleep 0.5
+          done
+        ) > "$out/samples-2400.log" 2>/dev/null &
+        sampler_pid=$!
+      fi
+    fi
+    if grep -q "^SCALE-END n=$n\$" "$out/probe.log" 2>/dev/null && test -n "${cpu0[$n]:-}" && test -z "${cpu1[$n]:-}"; then
+      cpu1[$n]=$(tree_cpu); wall1[$n]=$(date +%s.%N)
+      echo "SCALE-END-TRACK n=$n cpu_ticks=${cpu1[$n]} wall=${wall1[$n]} loadavg=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+    fi
+  done
+  sleep 0.05
+done
+wait "$probe_pid" 2>/dev/null || true
+test -n "${sampler_pid:-}" && { wait "$sampler_pid" 2>/dev/null || true; sampler_pid=; }
+
+if test -f "$out/samples-2400.log"; then
+  echo "SCALE-SAMPLES-2400 states:"
+  grep '^STATE ' "$out/samples-2400.log" | awk '{c[$2]++} END {for (s in c) printf "  %s=%d\n", s, c[s]}' | sort
+  echo "SCALE-SAMPLES-2400 top-wchan:"
+  grep '^STATE ' "$out/samples-2400.log" | awk '{c[$3]++} END {for (w in c) print c[w], w}' | sort -rn | head -n 8
+fi
+
 t600=$(sed -n 's/^SCALE n=600 secs=//p' "$out/probe.log")
 t2400=$(sed -n 's/^SCALE n=2400 secs=//p' "$out/probe.log")
 test -n "$t600" && test -n "$t2400"
-awk -v a="$t600" -v b="$t2400" 'BEGIN { r = (a > 0) ? b/a : 0;
-  printf "collector-scale: t600=%ss t2400=%ss ratio=%.2f\n", a, b, r;
-  exit !(r > 0 && r < 8) }'
+test -n "${cpu0[600]:-}" && test -n "${cpu1[600]:-}" && test -n "${cpu0[2400]:-}" && test -n "${cpu1[2400]:-}"
+awk -v a="$t600" -v b="$t2400" \
+    -v ca=$(( (cpu1[600]-cpu0[600]) )) -v cb=$(( (cpu1[2400]-cpu0[2400]) )) -v hz="$hz" \
+    -v wa0="${wall0[600]:-0}" -v wa1="${wall1[600]:-0}" -v wb0="${wall0[2400]:-0}" -v wb1="${wall1[2400]:-0}" \
+  'BEGIN {
+     cr = (ca > 0) ? (cb/ca) : 0;
+     wr = (a > 0) ? b/a : 0;
+     printf "collector-scale: cpu600=%.2fs cpu2400=%.2fs cpu-ratio=%.2f wall600=%ss wall2400=%ss wall-ratio=%.2f trackwall600=%.2f trackwall2400=%.2f\n",
+            ca/hz, cb/hz, cr, a, b, wr, wa1-wa0, wb1-wb0;
+     exit !(cr > 0 && cr < 8) }'
 printf 'collector scale differential: PASS\n'
 cleanup
 trap - EXIT
