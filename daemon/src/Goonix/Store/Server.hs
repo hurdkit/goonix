@@ -515,6 +515,11 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       waitForDisconnect client
       writeIORef gone True
       throwTo self Collector.ClientGone
+    -- The per-path step (invalidate, move-or-delete, account) is masked
+    -- inside the collector (deleteRecursive): the watcher'\''s ClientGone
+    -- is asynchronous and must not land inside it.  Between paths the
+    -- flag check stops the collection promptly, as C++ checkInterrupt
+    -- does.
     (deleted, freed) <- (withCollectorGCLock (storeGcLockPath config) $ do
       roots <- findRoots store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
