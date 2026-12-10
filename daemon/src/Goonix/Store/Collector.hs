@@ -161,11 +161,75 @@ collectPaths settings roots maximumFreed store requester gone = do
   totals <- newTotals
   prepareTrash totals store
   handle (\GCLimitReached -> finishCollection totals store) $ do
+    -- C++ reads the store directory first and deletes every entry that
+    -- is not valid and not in use (gc.cc:736-756), before the valid
+    -- paths: invalid entries are preferred for --max-freed because
+    -- unreachable valid paths could become reachable again.
+    sweepInvalidEntries settings rootSet maximumFreed totals store requester gone
     forM_ paths $ \path -> do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
       unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path gone
     finishCollection totals store
+
+-- | Is this store-directory entry named like a store path (a 32-character
+-- hash part, a dash, then a name)?  C++ isStorePath (store-api.cc:27):
+-- inside the store and no further slash.  The sweep only sees top-level
+-- names, so the slash half is automatic.
+isStoreEntryName :: ByteString -> Bool
+isStoreEntryName name =
+  B.length name > 33 && B.index name 32 == 45
+
+-- | The invalid-entry sweep: walk the store directory once; for every
+-- entry that is not a valid path, delete it unless it is in use, exactly
+-- as C++ tryToDelete does for invalid paths (gc.cc):
+--
+--   * ".links" and "trash" are never touched;
+--   * a ".lock" or ".chroot" sibling of a rooted path is kept
+--     (isActiveTempFile);
+--   * a rooted path itself is kept -- the roots snapshot plus the other
+--     connections' STM announcements, re-read per entry, so a path a
+--     build or download rooted after the snapshot (or after the listing
+--     was taken: such an entry is not in the listing at all) is safe.
+--     Builders temp-root their outputs before creating them
+--     (Engine.hs appendTempRoot before runBuilder), and downloads hold
+--     the output lock; the announced re-read is what closes the window
+--     between the snapshot and the deletion.
+--
+-- Counting mirrors deletePathRecursive for an invalid path: a directory
+-- moves to the trash with narSize 0 counted as bytesInvalidated (its
+-- files are counted at threshold 1 when the trash is deleted), a file
+-- deletes in place at threshold 2 for store-shaped names, 1 otherwise.
+-- The -F limit is checked per entry, after the deletion step, under the
+-- same mask as deleteRecursive's per-path step.
+sweepInvalidEntries :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
+  -> Store -> ByteString -> IORef Bool -> IO ()
+sweepInvalidEntries settings roots maximumFreed totals store requester gone = do
+  let storeDir = storeDirectory store
+  names <- directoryEntries storeDir
+  forM_ names $ \name -> do
+    checkClientGone gone
+    let path = storeDir <> "/" <> name
+    when (name /= ".links" && name /= "trash") $ do
+      valid <- isValidPath store path
+      unless valid $ do
+        announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
+        let inUse = Set.union roots announced
+            baseOf suffix
+              | suffix `B.isSuffixOf` path =
+                  B.take (B.length path - B.length suffix) path
+              | otherwise = path
+            siblingKept =
+              (B.isSuffixOf ".lock" path && Set.member (baseOf ".lock") inUse)
+              || (B.isSuffixOf ".chroot" path && Set.member (baseOf ".chroot") inUse)
+        unless (siblingKept || Set.member path inUse) $ do
+          -- (siblingKept covers the .lock/.chroot of a rooted path)
+          let threshold = if isStoreEntryName name then 2 else 1
+          mask_ $ do
+            modifyIORef' (totalsDeleted totals) (Set.insert path)
+            deleteGarbageEntry totals store 0 threshold path
+            amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
+            when (amount' > maximumFreed) $ throwIO GCLimitReached
 
 -- | The collector's two C++ accumulators (gc.cc): bytesFreed counts what
 -- deletePath/_deletePathAt freed (link-count-thresholded st_size per file,
@@ -320,7 +384,15 @@ deleteRecursive settings roots maximumFreed totals store requester path gone = d
 -- write).  A failed trash move falls back to deleting in place, as C++ does
 -- on ENOSPC/EXDEV (gc.cc:451-457).
 deleteGarbagePath :: GCTotals -> Store -> ValidPathInfo -> ByteString -> IO ()
-deleteGarbagePath totals store info path = do
+deleteGarbagePath totals store info path =
+  deleteGarbageEntry totals store (infoNarSize info) 2 path
+
+-- | As deleteGarbagePath, for one entry the sweep found in the store
+-- directory: 'narSize' is the bytesInvalidated estimate (0 for an invalid
+-- entry, as in C++ deletePathRecursive), and 'threshold' is the C++
+-- link-count threshold (2 for store paths, 1 otherwise, gc.cc:395-399).
+deleteGarbageEntry :: GCTotals -> Store -> Word64 -> Word64 -> ByteString -> IO ()
+deleteGarbageEntry totals store narSize threshold path = do
   status <- try (Files.getSymbolicLinkStatus path)
   case status of
     Left error' | isDoesNotExistError error' -> pure ()
@@ -338,7 +410,7 @@ deleteGarbagePath totals store info path = do
             Files.setFileMode path (Files.fileMode st .|. 0o200)
             moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
             case moved of
-              Right () -> modifyIORef' (totalsInvalidated totals) (+ infoNarSize info)
+              Right () -> modifyIORef' (totalsInvalidated totals) (+ narSize)
               -- Fall back only where C++ does (gc.cc:451-457): ENOSPC or
               -- EXDEV; anything else is a real error.
               Left error'
@@ -348,7 +420,7 @@ deleteGarbagePath totals store info path = do
       | otherwise -> deleteInPlace totals path
   where
     deleteInPlace totals' p = do
-      counted <- deleteTreeCounted 2 p
+      counted <- deleteTreeCounted threshold p
       modifyIORef' (totalsFreed totals') (+ counted)
     baseName p = case B.breakEnd (== 47) p of
       (_, suffix) | B.null suffix -> p
