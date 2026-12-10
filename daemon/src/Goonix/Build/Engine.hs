@@ -1511,7 +1511,7 @@ fixedOutputNetwork settings drv
       -- Lookup order (brief H7): the GUIX_SLIRP4NETNS override, then the
       -- slirp4netns configure found (Goonix.Config.slirp4netns, an absolute
       -- store path in packaged builds, so a service's short PATH cannot
-      -- hide it), then PATH.  A configured path that is not executable is
+      -- hide it), then PATH.  A configured path that does not exist is
       -- skipped, not trusted, so PATH still gets its chance.
       envProgram <- lookupEnv "GUIX_SLIRP4NETNS"
       let configured = Config.slirp4netns
