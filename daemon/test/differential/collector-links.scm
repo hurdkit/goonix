@@ -50,8 +50,13 @@
         base)))
 
 (define (show-deleted label deleted)
+  ;; Names first, THEN sort: sorting the full paths would order by hash,
+  ;; which differs between the two daemons' fixtures and means nothing.
   (format #t "~a-deleted: ~a~%" label
-          (string-join (map store-name (sort deleted string<?)) " ")))
+          (string-join (sort (map store-name deleted) string<?) " ")))
+
+(define (show-deleted-count label deleted)
+  (format #t "~a-deleted-count: ~a~%" label (length deleted)))
 
 (define (check-deleted-gone deleted)
   (for-each (lambda (p)
@@ -67,11 +72,13 @@
 (define payload-x (make-string big-size #\x))
 
 ;; --- Scenario A: shared file with a live sharer.
+(define live-a #f)
 (let* ((live (add-text-to-store store "col-links-live" payload-x))
        (dead1 (add-text-to-store store "col-links-dead-1" payload-x))
        (dead2 (add-text-to-store store "col-links-dead-2" payload-x))
        (small (add-text-to-store store "col-links-small" "s")))
   (add-permanent-root live)
+  (set! live-a live)
   (assert (>= (length (links-entries)) 1)
           "fixture: expected a deduplicated .links entry")
   (let-values (((deleted freed) (collect-garbage store)))
@@ -94,7 +101,18 @@
                    (iota 6))))
   (let-values (((deleted freed) (collect-garbage store (* 3 big-size))))
     (check-deleted-gone deleted)
-    (show-deleted "B" deleted)
+    ;; Bounded collection: WHICH dead paths die is order-dependent
+    ;; (C++ shuffles, the Haskell collector walks database order), so the
+    ;; harness compares the count and the freed figure.  What must hold
+    ;; here: everything deleted was in this scenario's dead set.
+    (for-each (lambda (p)
+                (assert (member p deads)
+                        (string-append "scenario B: deleted a path outside "
+                                       "the dead set: " p)))
+              deleted)
+    (assert (file-exists? live-a)
+            "scenario B: the rooted live path from scenario A is gone")
+    (show-deleted-count "B" deleted)
     (format #t "B-freed: ~a~%" freed)
     (format #t "B-orphans: ~a~%" (length (orphan-links)))))
 
@@ -112,12 +130,14 @@
   (lambda (port) (display "tiny" port)))
 
 ;; --- Scenario C: dead directories, unbounded collection.
+(define live-c #f)
 (let* ((live-dir (add-to-store store "col-dir-live" #t "sha256" tree-dir))
        (dead-dir1 (add-to-store store "col-dir-dead-1" #t "sha256" tree-dir))
        (dead-dir2 (add-to-store store "col-dir-dead-2" #t "sha256" tree-dir))
        (dead-small (add-to-store store "col-dir-small" #t "sha256"
                                  small-tree-dir)))
   (add-permanent-root live-dir)
+  (set! live-c live-dir)
   (let-values (((deleted freed) (collect-garbage store)))
     (assert (not (member live-dir deleted)) "scenario C: rooted dir collected")
     (assert (file-exists? live-dir) "scenario C: rooted dir deleted")
@@ -137,7 +157,16 @@
                    (iota 4))))
   (let-values (((deleted freed) (collect-garbage store (* 3 big-size))))
     (check-deleted-gone deleted)
-    (show-deleted "D" deleted)
+    (for-each (lambda (p)
+                (assert (member p deads)
+                        (string-append "scenario D: deleted a path outside "
+                                       "the dead set: " p)))
+              deleted)
+    (assert (file-exists? live-c)
+            "scenario D: the rooted live directory from scenario C is gone")
+    (assert (file-exists? live-a)
+            "scenario D: the rooted live path from scenario A is gone")
+    (show-deleted-count "D" deleted)
     (format #t "D-freed: ~a~%" freed)
     (format #t "D-orphans: ~a~%" (length (orphan-links)))))
 
