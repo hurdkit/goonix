@@ -1,9 +1,12 @@
-;; Scale probe: time an unbounded collection over a dead chain of
-;; 600 paths and then of 2400 paths (each path references the previous).
+;; Scale probe: seed a dead reference chain of 600 paths, collect it
+;; while signalling the harness, then the same for 2400 paths.
 ;; Liveness over a chain is the worst case for the pre-fix collector,
 ;; which recomputed canReachRoot with a fresh memo for every path:
-;; quadratic.  The harness asserts the 2400/600 time ratio stays well
-;; below the quadratic factor (16) and prints both times.
+;; quadratic in CPU work.  The harness measures the daemon tree's CPU
+;; time around each collection (via the SCALE-BEGIN/END markers) and
+;; gates on the CPU ratio: a collection's own work is its CPU time,
+;; while wall time on a shared machine also counts waiting for other
+;; load.  Wall times are printed by the harness beside the verdict.
 (use-modules (guix store) (srfi srfi-1))
 
 (define (now)
@@ -27,10 +30,14 @@
 (for-each
  (lambda (n)
    (seed-chain (string-append "col-scale-" (number->string n)) n)
+   (format #t "SCALE-BEGIN n=~a~%" n)
+   (force-output)
    (let ((t0 (now)))
      (collect-garbage store)
      (format #t "SCALE n=~a secs=~a~%" n (- (now) t0))
-     (force-output)))
+     (force-output))
+   (format #t "SCALE-END n=~a~%" n)
+   (force-output))
  (list 600 2400))
 
 (primitive-exit 0)
