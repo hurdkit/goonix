@@ -43,7 +43,11 @@ cxx_rc=0; run_one cxx "$cxx" || cxx_rc=$?
 hs_rc=0; run_one hs "$hs" || hs_rc=$?
 echo "CXX_RC=$cxx_rc HS_RC=$hs_rc"
 grep -a 'PASS' "$out/cxx.out" >/dev/null || { echo "CXX probe did not pass:"; cat "$out/cxx.out" "$out/cxx.err"; exit 1; }
-for key in A-deleted A-freed A-orphans B-deleted B-freed B-orphans C-deleted C-freed C-orphans D-deleted D-freed D-orphans; do
+# Unbounded scenarios (A, C) compare exact deleted sets; bounded ones
+# (B, D) compare only the count: which dead paths die under --max-freed
+# is order-dependent (C++ shuffles, gc.cc:765-768; Haskell walks database
+# order).  The probe asserts containment and live survival for B and D.
+for key in A-deleted A-freed A-orphans B-deleted-count B-freed B-orphans C-deleted C-freed C-orphans D-deleted-count D-freed D-orphans; do
   cv=$(grep -a "^$key:" "$out/cxx.out" | head -n 1)
   hv=$(grep -a "^$key:" "$out/hs.out" | head -n 1)
   echo "CMP $key cxx=[$cv] hs=[$hv]"
