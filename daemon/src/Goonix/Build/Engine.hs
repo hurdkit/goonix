@@ -1508,7 +1508,7 @@ fixedOutputNetwork :: Settings -> Derivation -> IO (Maybe (FilePath, Bool, Bool)
 fixedOutputNetwork settings drv
   | not (isFixedOutput drv) = pure Nothing
   | otherwise = do
-      -- Lookup order (brief H7): the GUIX_SLIRP4NETNS override, then the
+      -- Lookup order: the GUIX_SLIRP4NETNS override, then the
       -- slirp4netns configure found (Goonix.Config.slirp4netns, an absolute
       -- store path in packaged builds, so a service's short PATH cannot
       -- hide it), then PATH.  A configured path that does not exist is

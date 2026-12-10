@@ -27,7 +27,7 @@
           buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libarchive ];
 
           # goonix: the daemon choice is explicit, not configure's auto probe.
-          # slirp4netns must be where configure looks (H7): a configure-time
+          # slirp4netns must be where configure looks: a configure-time
           # input, so AC_PATH_PROG records its absolute store path in
           # config.h / Goonix.Config instead of the bare name.
           nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.haskell.packages.ghc910.ghc pkgs.slirp4netns ];

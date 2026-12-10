@@ -202,7 +202,7 @@ its own bin and libexec directories are those of this package."
                           system
                           "https://bordeaux.guix.gnu.org https://ci.guix.gnu.org"
                           "../guix/store/schema.sql"
-                          ;; slirp4netns the way upstream packs it (H7):
+                          ;; slirp4netns the way upstream packs it:
                           ;; a runtime input on Linux targets only, so a
                           ;; Hurd cross-build records no path (the daemon
                           ;; treats "" as none).  Never a native input:
