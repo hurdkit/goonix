@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GHC2024 #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
@@ -1139,7 +1140,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       -- valid final output and mis-handle a self-referencing result.
       caCheck = mode == Check && isCaResolved && isCaContent
       outPaths = map outputPath (Map.elems (outputs drv))
+      -- C++ has no chroot build on GNU/Hurd (CHROOT_ENABLED is 0 there), so
+      -- it takes the plain spawn path even when useChroot is set.  Mirror
+      -- that here; the guest service also passes --disable-chroot.
+#if defined(gnu_HOST_OS)
+      sandboxed = False
+#else
       sandboxed = settingBool "build-use-sandbox" True settings && not isBuiltin
+#endif
   -- C++ DerivationGoal::tryToBuild and startBuilder: a normal build leaves
   -- the outputs that are valid already alone and builds the others.  In the
   -- sandbox the builder writes every output inside it, and only the others
