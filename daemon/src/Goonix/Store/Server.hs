@@ -20,7 +20,7 @@ module Goonix.Store.Server
   , writeFrame
   ) where
 
-import Control.Concurrent (forkFinally)
+import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
 import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
 import Control.Monad (unless, when)
@@ -387,7 +387,11 @@ handleConnection config session store client settingsRef rootFd rootPath = do
               reportOperation (show operation) exception
               case fromException exception of
                 Just Collector.GCLimitReached -> throwIO exception
-                Nothing -> pure ()
+                Nothing -> case fromException exception of
+                  -- The client is gone; ending the connection is the whole
+                  -- response (there is nobody left to write an error to).
+                  Just Collector.ClientGone -> throwIO exception
+                  Nothing -> pure ()
               case fromException exception of
                 Just refusal@(InvalidOperation _) ->
                   -- Tell the client and end the connection.
@@ -500,14 +504,25 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       pure ()
     when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
     settings <- readIORef settingsRef
-    (deleted, freed) <- withCollectorGCLock (storeGcLockPath config) $ do
+    -- A client that goes away mid-collection ends it, as in C++ (the
+    -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
+    -- inside the collection, nix-daemon.cc:128 / gc.cc:406).  The watcher
+    -- sets 'gone' and throws ClientGone into this thread; every bracket
+    -- (GC lock, root snapshot) unwinds as it passes.
+    gone <- newIORef False
+    self <- myThreadId
+    watcher <- forkIO $ do
+      waitForDisconnect client
+      writeIORef gone True
+      throwTo self Collector.ClientGone
+    (deleted, freed) <- (withCollectorGCLock (storeGcLockPath config) $ do
       roots <- findRoots store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
         let rootPaths = map snd roots ++ temporary
         if action == 3
           then do
             live <- Collector.livePaths rootPaths store
-            Collector.deleteSpecificPaths settings live paths minFreed store rootPath
+            Collector.deleteSpecificPaths settings live paths minFreed store rootPath gone
           else do
             allPaths <- queryAllValidPaths store
             case action of
@@ -520,8 +535,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
               1 -> do
                 live <- Collector.livePathsWithSettings settings rootPaths store
                 pure (filter (`notElem` live) allPaths, 0)
-              2 -> Collector.collectPaths settings rootPaths minFreed store rootPath
-              _ -> throwIO (storeError "unsupported garbage-collection action")
+              2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
+              _ -> throwIO (storeError "unsupported garbage-collection action"))
+      `finally` killThread watcher
     writeFrame client stderrLast
     writeSocket client (encodeStrings deleted <> encodeWord64 freed <> encodeWord64 0)
   -- C++ wopIsValidPath (nix-daemon.cc:315) is the ONE single-path op that

@@ -5,6 +5,7 @@ module Goonix.Store.Collector
   ( livePaths
   , livePathsWithSettings
   , GCLimitReached (..)
+  , ClientGone (..)
   , collectPaths
   , deleteSpecificPaths
   , verifyStorePaths
@@ -128,15 +129,32 @@ canReachRoot settings roots store = go
 data GCLimitReached = GCLimitReached deriving (Show, Typeable)
 instance Exception GCLimitReached
 
-collectPaths :: Settings -> [ByteString] -> Word64 -> Store -> ByteString -> IO ([ByteString], Word64)
-collectPaths settings roots maximumFreed store requester = do
+-- | The client that asked for this collection went away.  The server
+-- throws this into the connection thread when waitForDisconnect fires
+-- (the Haskell analogue of C++'s SIGPOLL handler setting _isInterrupted,
+-- nix-daemon.cc:128, which checkInterrupt() then raises inside the
+-- collection, gc.cc:406).  The collector checks the flag between paths
+-- and inside the counted walk; ClientGone unwinds through every bracket
+-- (GC lock, root snapshot) so the collection stops where the client did.
+data ClientGone = ClientGone deriving (Show, Typeable)
+instance Exception ClientGone
+
+-- | Abort the collection if 'gone' has been set by the disconnect watcher.
+checkClientGone :: IORef Bool -> IO ()
+checkClientGone gone = do
+  isGone <- readIORef gone
+  when isGone $ throwIO ClientGone
+
+collectPaths :: Settings -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
+collectPaths settings roots maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
   paths <- queryAllValidPaths store
   totals <- newTotals
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
+      checkClientGone gone
       (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
-      unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path
+      unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path gone
     finishCollection totals store
 
 -- | The collector's two C++ accumulators (gc.cc): bytesFreed counts what
@@ -178,21 +196,23 @@ collectResult totals = do
   amount <- readIORef (totalsFreed totals)
   pure (result, amount)
 
-deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IO ([ByteString], Word64)
-deleteSpecificPaths settings roots paths maximumFreed store requester = do
+deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
+deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
   mapM_ (assertStorePath store) paths
   totals <- newTotals
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
+      checkClientGone gone
       (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
       when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
-      deleteRecursive settings rootSet maximumFreed totals store requester path
+      deleteRecursive settings rootSet maximumFreed totals store requester path gone
     finishCollection totals store
 
 deleteRecursive :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
-  -> Store -> ByteString -> ByteString -> IO ()
-deleteRecursive settings roots maximumFreed totals store requester path = do
+  -> Store -> ByteString -> ByteString -> IORef Bool -> IO ()
+deleteRecursive settings roots maximumFreed totals store requester path gone = do
+  checkClientGone gone
   already <- elem path <$> readIORef (totalsDeleted totals)
   unless already $ do
     valid <- isValidPath store path
@@ -201,7 +221,7 @@ deleteRecursive settings roots maximumFreed totals store requester path = do
       unless live $ do
         referrers <- queryReferrers store path
         forM_ (filter (/= path) referrers) $ \referrer ->
-          deleteRecursive settings roots maximumFreed totals store requester referrer
+          deleteRecursive settings roots maximumFreed totals store requester referrer gone
         -- A root may have been registered by another thread of this process
         -- since the live set was computed (DECISIONS.md point 3).  Re-read the
         -- other connections' shared STM announcements before each deletion and
