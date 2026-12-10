@@ -11,9 +11,11 @@ module Goonix.Store.Collector
   , verifyStorePaths
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, mask_, throwIO, try)
+import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
 import Control.Monad (filterM, foldM, forM_, liftM2, unless, when)
+import Data.Bits ((.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -150,6 +152,7 @@ collectPaths settings roots maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
   paths <- queryAllValidPaths store
   totals <- newTotals
+  prepareTrash totals store
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
       checkClientGone gone
@@ -165,6 +168,10 @@ collectPaths settings roots maximumFreed store requester gone = do
 data GCTotals = GCTotals
   { totalsFreed :: IORef Word64
   , totalsInvalidated :: IORef Word64
+  -- | C++ GCState::moveToTrash: false only when the trash directory could
+  -- not be created (ENOSPC, gc.cc:708-711); directories are then deleted
+  -- in place.
+  , totalsMoveToTrash :: IORef Bool
   , totalsDeleted :: IORef (Set.Set ByteString)
   -- | One liveness memo for the whole collection (C++ GCState::alive/dead,
   -- gc.cc:550), shared by every canReachRoot in collectPaths and
@@ -176,8 +183,31 @@ data GCTotals = GCTotals
   }
 
 newTotals :: IO GCTotals
-newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef Set.empty
-  <*> newIORef (Reachability Set.empty Set.empty)
+newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef True
+  <*> newIORef Set.empty <*> newIORef (Reachability Set.empty Set.empty)
+
+-- | Prepare the trash directory at the start of a deleting collection, as
+-- C++ does (gc.cc:703-711): delete a leftover trash directory (counted at
+-- threshold 1 -- a collection a disconnect stopped leaves invalidated
+-- directories there, and only this start-of-collection sweep is guaranteed
+-- to run before the next collection moves more), then create it; on ENOSPC
+-- turn moving off for this collection.
+prepareTrash :: GCTotals -> Store -> IO ()
+prepareTrash totals store = do
+  let trashDir = storeDirectory store <> "/trash"
+  exists <- Files.fileExist trashDir
+  when exists $ do
+    entries <- directoryEntries trashDir
+    forM_ entries $ \entry -> do
+      counted <- deleteTreeCounted 1 (trashDir <> "/" <> entry)
+      modifyIORef' (totalsFreed totals) (+ counted)
+    deleteTree trashDir
+  created <- try (mkdirParents trashDir)
+  case created of
+    Right () -> pure ()
+    Left error'
+      | ioe_errno error' == Just 28 -> writeIORef (totalsMoveToTrash totals) False
+      | otherwise -> throwIO error'
 
 -- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory
 -- (at threshold 1: the trash directory is not a store path), run the
@@ -219,6 +249,7 @@ deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
   mapM_ (assertStorePath store) paths
   totals <- newTotals
+  prepareTrash totals store
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
       checkClientGone gone
@@ -252,17 +283,26 @@ deleteRecursive settings roots maximumFreed totals store requester path gone = d
           else pure False
         unless rooted $ do
           info <- queryPathInfo store path
-          -- C++ invalidates and schedules deletion without checking maxFreed.
-          invalidatePathChecked store path
-          modifyIORef' (totalsDeleted totals) (Set.insert path)
-          -- Keep the shared liveness memo true: the path just deleted is
-          -- dead now, whatever it was memoised as.
-          modifyIORef' (totalsReach totals) $ \reach -> reach
-            { liveSet = Set.delete path (liveSet reach)
-            , deadSet = Set.insert path (deadSet reach) }
-          deleteGarbagePath totals store info path
-          amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
-          when (amount' > maximumFreed) $ throwIO GCLimitReached
+          -- Masked: ClientGone (thrown by the disconnect watcher) must not
+          -- land between invalidating this path and deleting its files --
+          -- the path would stay invalid-but-present, and nothing walks
+          -- invalid entries.  The flag check above already stopped the
+          -- collection promptly between paths; a pending ClientGone is
+          -- delivered when the mask lifts at the next check.  C++ gets the
+          -- same synchrony from checkInterrupt being called only at chosen
+          -- points.
+          mask_ $ do
+            -- C++ invalidates and schedules deletion without checking maxFreed.
+            invalidatePathChecked store path
+            modifyIORef' (totalsDeleted totals) (Set.insert path)
+            -- Keep the shared liveness memo true: the path just deleted is
+            -- dead now, whatever it was memoised as.
+            modifyIORef' (totalsReach totals) $ \reach -> reach
+              { liveSet = Set.delete path (liveSet reach)
+              , deadSet = Set.insert path (deadSet reach) }
+            deleteGarbagePath totals store info path
+            amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
+            when (amount' > maximumFreed) $ throwIO GCLimitReached
 
 -- | Delete one invalidated store path's files the way C++ deletePathRecursive
 -- does (gc.cc:404): a directory is moved into the trash directory and its
@@ -280,19 +320,29 @@ deleteGarbagePath totals store info path = do
                 | otherwise -> throwIO (error' :: IOException)
     Right st
       | Files.isDirectory st -> do
-          let storeDir = storeDirectory store
-              trashDir = storeDir <> "/trash"
-          mkdirParents trashDir
-          moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
-          case moved of
-            Right () -> modifyIORef' (totalsInvalidated totals) (+ infoNarSize info)
-            Left (_ :: IOException) -> do
-              counted <- deleteTreeCounted 2 path
-              modifyIORef' (totalsFreed totals) (+ counted)
-      | otherwise -> do
-          counted <- deleteTreeCounted 2 path
-          modifyIORef' (totalsFreed totals) (+ counted)
+          move <- readIORef (totalsMoveToTrash totals)
+          if not move then deleteInPlace totals path else do
+            let storeDir = storeDirectory store
+                trashDir = storeDir <> "/trash"
+            -- Renaming a directory into another parent updates its ".."
+            -- entry, which needs write permission on the directory
+            -- itself; store directories are 0555 (C++ chmods before the
+            -- rename, gc.cc:445-446).
+            Files.setFileMode path (Files.fileMode st .|. 0o200)
+            moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
+            case moved of
+              Right () -> modifyIORef' (totalsInvalidated totals) (+ infoNarSize info)
+              -- Fall back only where C++ does (gc.cc:451-457): ENOSPC (28)
+              -- or EXDEV (18); anything else is a real error.
+              Left error'
+                | ioe_errno error' == Just 28 || ioe_errno error' == Just 18 ->
+                    deleteInPlace totals path
+                | otherwise -> throwIO error'
+      | otherwise -> deleteInPlace totals path
   where
+    deleteInPlace totals' p = do
+      counted <- deleteTreeCounted 2 p
+      modifyIORef' (totalsFreed totals') (+ counted)
     baseName p = case B.breakEnd (== 47) p of
       (_, suffix) | B.null suffix -> p
                   | otherwise -> B.tail suffix
