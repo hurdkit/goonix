@@ -24,8 +24,20 @@
 #endif
 
 #ifndef __linux__
-#error "the initial user namespace helper requires Linux"
-#endif
+/* No namespaces, chroot or seccomp on this platform (GNU/Hurd's C++ daemon
+   likewise has CHROOT_ENABLED 0 there): the helper exists so a package
+   install finds something by this name, and refuses every plan.  The
+   daemon never spawns it there — Engine forces the direct builder. */
+#include <unistd.h>
+
+int main()
+{
+    static const char message[] =
+        "guix-sandbox: sandboxing is not supported on this platform\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    return 1;
+}
+#else
 
 #include <algorithm>
 #include <cerrno>
@@ -1434,3 +1446,4 @@ int main(int argc, char ** argv)
         return 1;
     }
 }
+#endif

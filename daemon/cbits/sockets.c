@@ -120,9 +120,21 @@ int goonix_listen_tcp(const char *host, const char *service) {
   return fd;
 }
 
+/* accept4(SOCK_CLOEXEC) where it exists; on GNU/Hurd, accept + FD_CLOEXEC. */
+static int goonix_accept_cloexec(int fd) {
+#if defined(__linux__)
+  return accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+#else
+  int client = accept(fd, NULL, NULL);
+  if (client < 0) return -1;
+  if (fcntl(client, F_SETFD, FD_CLOEXEC) < 0) { close(client); return -1; }
+  return client;
+#endif
+}
+
 int goonix_accept(int fd) {
   for (;;) {
-    int client = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+    int client = goonix_accept_cloexec(fd);
     if (client >= 0) return client;
     if (errno == EINTR) continue;
     if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
@@ -142,7 +154,7 @@ int goonix_accept(int fd) {
    other error. */
 int goonix_accept_ready(int fd) {
   for (;;) {
-    int client = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+    int client = goonix_accept_cloexec(fd);
     if (client >= 0) return client;
     if (errno == EINTR || errno == ECONNABORTED) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;

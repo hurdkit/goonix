@@ -107,6 +107,9 @@ static void builder_signals(void)
    Linux kill(-1, sig) does NOT signal the calling process (man 2 kill NOTES;
    kernel/signal.c kill_something_info skips same_thread_group(p, current)), so
    the child survives the sweep and _exit(0); it is not "including itself".
+   On GNU/Hurd, kill(-1, SIGKILL) does not sweep the uid's processes, so —
+   as in C++ killUser — the child kills itself and the parent treats death
+   by SIGKILL as success.
    On failure, fills diag (a caller buffer of diag_len bytes) with the failing
    step and the errno, exit status or signal, so killUser can report the cause
    in the C++ form (nix/libutil/util.cc killUser / statusToString) instead of a
@@ -128,11 +131,19 @@ int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
   }
   if (child == 0) {
     if (setuid(uid) < 0) _exit(127);
+#if defined(__GNU__)
+    /* C++ killUser on the Hurd: a mass kill by pid -1 does not work there,
+       so the child kills itself; the parent accepts SIGKILL death below. */
+    if (kill(getpid(), SIGKILL) == 0) _exit(0);
+    if (errno == ESRCH) _exit(0);
+    _exit(126);
+#else
     while (kill(-1, SIGKILL) < 0) {
       if (errno == ESRCH) _exit(0);
       if (errno != EINTR) _exit(126);
     }
     _exit(0);
+#endif
   }
   int status;
   while (waitpid(child, &status, 0) < 0) {
@@ -142,6 +153,10 @@ int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
     }
   }
   if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
+#if defined(__GNU__)
+  /* The child killed itself, as C++ killUser expects on the Hurd. */
+  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) return 0;
+#endif
   if (diag) {
     if (WIFEXITED(status)) {
       int code = WEXITSTATUS(status);
@@ -210,11 +225,22 @@ int goonix_map_kvm_gid(pid_t target, gid_t daemon_gid, gid_t primary_guest,
 
 int goonix_waitid_nowait(pid_t pid)
 {
+#if defined(__GNU__)
+  /* GNU/Hurd has no waitid(WNOWAIT).  There is no non-reaping way to observe
+     the exit, and a WNOHANG waitpid here would reap the child out from
+     under the caller's locked getProcessStatus (and stall its reaped
+     handshake).  So return at once: the caller's locked waitpid then does
+     the observing and the reaping in one step, with the same guarantee
+     that the killer cannot signal a reaped pid meanwhile. */
+  (void)pid;
+  return 0;
+#else
   siginfo_t info;
   while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0) {
     if (errno != EINTR) return -1;
   }
   return 0;
+#endif
 }
 
 int goonix_spawn_sandbox(const char *program, const char *plan,
@@ -304,8 +330,14 @@ int goonix_spawn_offload(const char *program, int input_fd, int output_fd,
       (result = posix_spawn_file_actions_adddup2(&actions, builder_fd, 4)) != 0 ||
       (result = posix_spawn_file_actions_addclose(&actions, input_fd)) != 0 ||
       (result = posix_spawn_file_actions_addclose(&actions, output_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, builder_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addchdir_np(&actions, "/")) != 0) {
+      (result = posix_spawn_file_actions_addclose(&actions, builder_fd)) != 0
+#if !defined(__GNU__)
+      /* glibc only: the offload child starts in "/" on Linux; on the Hurd
+         posix_spawn has no addchdir, and the inherited directory is fine
+         (the helper takes absolute paths). */
+      || (result = posix_spawn_file_actions_addchdir_np(&actions, "/")) != 0
+#endif
+      ) {
     posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
