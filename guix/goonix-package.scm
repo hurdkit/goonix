@@ -96,7 +96,6 @@ of its own and runs for hours; run it from the development shell."
   (let* ((guix       (package-ref '(gnu packages package-management) 'guix))
          (ghc        (package-ref '(gnu packages haskell) 'ghc))
          (libarchive (package-ref '(gnu packages backup) 'libarchive))
-         (slirp4netns (package-ref '(gnu packages containers) 'slirp4netns))
          (version    (goonix-version guix commit)))
     (package
       (inherit guix)
@@ -140,15 +139,10 @@ of its own and runs for hours; run it from the development shell."
               ;; Only the test suite uses the bootstrap binaries.
               (delete 'copy-bootstrap-guile)))))
       (native-inputs
-       ;; slirp4netns where configure looks (H7): upstream keeps it in
-       ;; runtime inputs, so configure's AC_PATH_PROG fell back to the bare
-       ;; name.  As a native input its absolute store path is recorded in
-       ;; config.h / Goonix.Config for both daemons.
-       (modify-inputs (if haskell-daemon?
-                         (modify-inputs (package-native-inputs guix)
-                           (prepend ghc))
-                         (package-native-inputs guix))
-         (prepend slirp4netns)))
+       (if haskell-daemon?
+           (modify-inputs (package-native-inputs guix)
+             (prepend ghc))
+           (package-native-inputs guix)))
       (inputs
        (modify-inputs (without-origins (package-inputs guix))
          ;; The out-of-process CA decoder, goonix-ca-scan.
@@ -208,7 +202,14 @@ its own bin and libexec directories are those of this package."
                           system
                           "https://bordeaux.guix.gnu.org https://ci.guix.gnu.org"
                           "../guix/store/schema.sql"
-                          #$(file-append slirp4netns "/bin/slirp4netns")))))
+                          ;; slirp4netns the way upstream packs it (H7):
+                          ;; a runtime input on Linux targets only, so a
+                          ;; Hurd cross-build records no path (the daemon
+                          ;; treats "" as none).  Never a native input:
+                          ;; that would demand a Hurd slirp4netns.
+                          #$(if (target-linux?)
+                                (file-append slirp4netns "/bin/slirp4netns")
+                                "")))))
             (add-after 'install 'install-helpers
               (lambda* (#:key outputs #:allow-other-keys)
                 (let* ((out     (assoc-ref outputs "out"))
@@ -238,8 +239,9 @@ its own bin and libexec directories are those of this package."
                   (invoke "g++" "-O2" "-std=c++17" "sandbox/guix-sandbox.cc"
                           "sandbox-helpers.o"
                           "-o" (string-append bin "/guix-sandbox"))))))))
-      (native-inputs (list guile slirp4netns))
-      (inputs (list ghc-network libgcrypt sqlite zlib bzip2 libarchive))
+      (native-inputs (list guile))
+      (inputs (append (list ghc-network libgcrypt sqlite zlib bzip2 libarchive)
+                      (if (target-linux?) (list slirp4netns) '())))
       (home-page "https://github.com/hurdkit/goonix")
       (synopsis "Build daemon of goonix, written in Haskell")
       (description
