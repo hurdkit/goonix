@@ -12,7 +12,7 @@ module Goonix.Store.Collector
 
 import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, throwIO, try)
 import Data.Typeable (Typeable)
-import Control.Monad (filterM, foldM, forM_, unless, when)
+import Control.Monad (filterM, foldM, forM_, liftM2, unless, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -22,7 +22,7 @@ import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
 import Goonix.Store.Base32 (encodeBase16)
-import Goonix.Store.Files (deleteTree, withCollectorGCLock, announcedRoots, storeGcLockPathOf)
+import Goonix.Store.Files (deleteTree, deleteTreeCounted, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Store.ReadOnly
@@ -132,36 +132,68 @@ collectPaths :: Settings -> [ByteString] -> Word64 -> Store -> ByteString -> IO 
 collectPaths settings roots maximumFreed store requester = do
   let rootSet = Set.fromList roots
   paths <- queryAllValidPaths store
-  freed <- newIORef 0
-  deleted <- newIORef []
-  handle (\GCLimitReached -> collectResult freed deleted) $ do
+  totals <- newTotals
+  handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
       (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
-      unless live $ deleteRecursive settings rootSet maximumFreed freed deleted store requester path
-    collectResult freed deleted
+      unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path
+    finishCollection totals store
 
-collectResult :: IORef Word64 -> IORef [ByteString] -> IO ([ByteString], Word64)
-collectResult freed deleted = do
-  result <- reverse <$> readIORef deleted
-  amount <- readIORef freed
+-- | The collector's two C++ accumulators (gc.cc): bytesFreed counts what
+-- deletePath/_deletePathAt freed (link-count-thresholded st_size per file,
+-- plus the trash deletion and the unused-links pass); bytesInvalidated
+-- counts the narSize of directories moved to the trash, which counts
+-- toward the maxFreed limit but is never reported as freed.
+data GCTotals = GCTotals
+  { totalsFreed :: IORef Word64
+  , totalsInvalidated :: IORef Word64
+  , totalsDeleted :: IORef [ByteString]
+  }
+
+newTotals :: IO GCTotals
+newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef []
+
+-- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory
+-- (at threshold 1: the trash directory is not a store path), run the
+-- unused-links pass, then report.  Runs on normal completion and after
+-- GCLimitReached alike, under the caller's GC lock.
+finishCollection :: GCTotals -> Store -> IO ([ByteString], Word64)
+finishCollection totals store = do
+  let storeDir = storeDirectory store
+      trashDir = storeDir <> "/trash"
+  trashExists <- Files.fileExist trashDir
+  when trashExists $ do
+    entries <- directoryEntries trashDir
+    forM_ entries $ \entry -> do
+      counted <- deleteTreeCounted 1 (trashDir <> "/" <> entry)
+      modifyIORef' (totalsFreed totals) (+ counted)
+    deleteTree trashDir
+  linked <- removeUnusedLinks storeDir
+  modifyIORef' (totalsFreed totals) (+ linked)
+  collectResult totals
+
+collectResult :: GCTotals -> IO ([ByteString], Word64)
+collectResult totals = do
+  result <- reverse <$> readIORef (totalsDeleted totals)
+  amount <- readIORef (totalsFreed totals)
   pure (result, amount)
 
 deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IO ([ByteString], Word64)
 deleteSpecificPaths settings roots paths maximumFreed store requester = do
   let rootSet = Set.fromList roots
   mapM_ (assertStorePath store) paths
-  freed <- newIORef 0
-  deleted <- newIORef []
-  forM_ paths $ \path -> do
-    (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
-    when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
-    deleteRecursive settings rootSet maximumFreed freed deleted store requester path
-  collectResult freed deleted
+  totals <- newTotals
+  handle (\GCLimitReached -> finishCollection totals store) $ do
+    forM_ paths $ \path -> do
+      (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
+      when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
+      deleteRecursive settings rootSet maximumFreed totals store requester path
+    finishCollection totals store
 
-deleteRecursive :: Settings -> Set.Set ByteString -> Word64 -> IORef Word64
-  -> IORef [ByteString] -> Store -> ByteString -> ByteString -> IO ()
-deleteRecursive settings roots maximumFreed freed deleted store requester path = do
-  already <- elem path <$> readIORef deleted
+deleteRecursive :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
+  -> Store -> ByteString -> ByteString -> IO ()
+deleteRecursive settings roots maximumFreed totals store requester path = do
+  already <- elem path <$> readIORef (totalsDeleted totals)
   unless already $ do
     valid <- isValidPath store path
     when valid $ do
@@ -169,7 +201,7 @@ deleteRecursive settings roots maximumFreed freed deleted store requester path =
       unless live $ do
         referrers <- queryReferrers store path
         forM_ (filter (/= path) referrers) $ \referrer ->
-          deleteRecursive settings roots maximumFreed freed deleted store requester referrer
+          deleteRecursive settings roots maximumFreed totals store requester referrer
         -- A root may have been registered by another thread of this process
         -- since the live set was computed (DECISIONS.md point 3).  Re-read the
         -- other connections' shared STM announcements before each deletion and
@@ -184,11 +216,43 @@ deleteRecursive settings roots maximumFreed freed deleted store requester path =
           info <- queryPathInfo store path
           -- C++ invalidates and schedules deletion without checking maxFreed.
           invalidatePathChecked store path
-          modifyIORef' deleted (path:)
-          modifyIORef' freed (+ infoNarSize info)
-          deleteTree path
-          amount' <- readIORef freed
+          modifyIORef' (totalsDeleted totals) (path:)
+          deleteGarbagePath totals store info path
+          amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
           when (amount' > maximumFreed) $ throwIO GCLimitReached
+
+-- | Delete one invalidated store path's files the way C++ deletePathRecursive
+-- does (gc.cc:404): a directory is moved into the trash directory and its
+-- narSize counted as bytesInvalidated (the files are counted when the trash
+-- is deleted at the end, at threshold 1); anything else is deleted in place
+-- at threshold 2 (a deduplicated store file has its store link plus its
+-- .links link, gc.cc:395-399; the Haskell daemon deduplicates on every
+-- write).  A failed trash move falls back to deleting in place, as C++ does
+-- on ENOSPC/EXDEV (gc.cc:451-457).
+deleteGarbagePath :: GCTotals -> Store -> ValidPathInfo -> ByteString -> IO ()
+deleteGarbagePath totals store info path = do
+  status <- try (Files.getSymbolicLinkStatus path)
+  case status of
+    Left error' | isDoesNotExistError error' -> pure ()
+                | otherwise -> throwIO (error' :: IOException)
+    Right st
+      | Files.isDirectory st -> do
+          let storeDir = storeDirectory store
+              trashDir = storeDir <> "/trash"
+          mkdirParents trashDir
+          moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
+          case moved of
+            Right () -> modifyIORef' (totalsInvalidated totals) (+ infoNarSize info)
+            Left (_ :: IOException) -> do
+              counted <- deleteTreeCounted 2 path
+              modifyIORef' (totalsFreed totals) (+ counted)
+      | otherwise -> do
+          counted <- deleteTreeCounted 2 path
+          modifyIORef' (totalsFreed totals) (+ counted)
+  where
+    baseName p = case B.breakEnd (== 47) p of
+      (_, suffix) | B.null suffix -> p
+                  | otherwise -> B.tail suffix
 
 gcPathOf :: Store -> ByteString
 gcPathOf store = storeGcLockPathOf (storeDirectory store) (storeStateDirectory store)

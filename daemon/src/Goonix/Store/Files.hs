@@ -26,6 +26,8 @@ module Goonix.Store.Files
   , withOwnCollector
   , withCollectorGCLock
   , deduplicateTree
+  , deleteTreeCounted
+  , removeUnusedLinks
   , makeSymlinkAtomic
   , mkdirParents
   , deleteTree
@@ -564,6 +566,19 @@ appendTempRoot fd path = withMVar tempRootLock $ \() -> do
 foreign import ccall safe "pread"
   c_read :: CInt -> Ptr () -> Word64 -> Word64 -> IO Int
 
+-- | Serialises the dedup shim's lstat(link_path) -> link(link_path, temp)
+-- sequence against the collector's unused-links pass (removeUnusedLinks).
+-- C++ gets this from the shared GC lock every writer takes before
+-- optimisePath runs; Haskell writers do not take that lock (point 3 lets
+-- them run during a collection), so the exclusion is this gate, taken for
+-- the whole FFI call by deduplicateTree and per entry by the links pass.
+-- The gate is process-wide; another daemon process's dedup during our
+-- collector's links pass has the same narrow window C++ has (its pass runs
+-- after the GC lock is dropped, gc.cc:790-798).
+{-# NOINLINE dedupGate #-}
+dedupGate :: MVar ()
+dedupGate = unsafePerformIO (newMVar ())
+
 deduplicateTree :: RawFilePath -> RawFilePath -> IO ()
 deduplicateTree store path = do
   unless (store == path) $ do
@@ -584,7 +599,8 @@ deduplicateTree store path = do
               -- corrupting adjacent heap (the CI evacuate segfault).  Allocate
               -- the prefix plus 32 bytes for the suffix and pass the capacity.
               tempCap = B.length temporary + 32
-          result <- withCStringBytes p $ \p' -> withCStringBytes linkPath $ \link' ->
+          result <- withMVar dedupGate $ \() ->
+            withCStringBytes p $ \p' -> withCStringBytes linkPath $ \link' ->
             allocaBytes tempCap $ \temp' -> do
               B.useAsCStringLen temporary $ \(src, len) ->
                 copyBytes temp' (castPtr src) len
@@ -679,6 +695,64 @@ deleteTree path = do
           -- counted section that every writer of it shares: a mode of its
           -- own, put back as found, raced with the other writers.
           withWritableDirectory directory (Files.removeLink path)
+
+-- | Delete a tree counting freed bytes exactly as C++ _deletePathAt
+-- (nix/libutil/util.cc): every non-directory file whose link count is at
+-- most 'threshold' at unlink time contributes its st_size.  Directories
+-- contribute 0 (C++ counts a moved directory's narSize separately, as
+-- bytesInvalidated).  Returns the counted bytes.  Like deleteTree, the
+-- files themselves are never chmod'ed: unlink needs the parent directory
+-- writable, which withWritableDirectory provides (and restores).
+deleteTreeCounted :: Word64 -> RawFilePath -> IO Word64
+deleteTreeCounted threshold = go
+  where
+    go path = do
+      result <- try (Files.getSymbolicLinkStatus path)
+      case result of
+        Left error' | isDoesNotExistError error' -> pure 0
+                    | otherwise -> throwIO (error' :: IOException)
+        Right status
+          | Files.isDirectory status -> do
+              Files.setFileMode path 0o755
+              entries <- directoryEntries path
+              freed <- foldM (\acc entry -> (+ acc) <$> go (path <> "/" <> entry)) (0 :: Word64) entries
+              Dir.removeDirectory path
+              pure freed
+          | otherwise -> do
+              let counted = if fromIntegral (Files.linkCount status) <= threshold
+                            then fromIntegral (Files.fileSize status) else 0
+              withWritableDirectory (parent path) (Files.removeLink path)
+              pure counted
+
+-- | C++ LocalStore::removeUnusedLinks (nix/libstore/gc.cc:587): unlink
+-- every .links entry whose link count is 1, and every entry below
+-- deduplicationMinSize (8192) whatever its link count, counting st_size
+-- per unlink.  Returns the counted bytes.  Each entry's stat+unlink runs
+-- under dedupGate so an in-process deduplicateTree cannot see the entry
+-- vanish between its lstat and its link (see dedupGate).  The caller holds
+-- the collector's exclusive GC lock, as for the deletions themselves.
+removeUnusedLinks :: RawFilePath -> IO Word64
+removeUnusedLinks store = do
+  let dir = store <> "/.links"
+  exists <- Files.fileExist dir
+  if not exists then pure 0 else do
+    entries <- directoryEntries dir
+    foldM step (0 :: Word64) entries
+  where
+    step acc name = do
+      let path = store <> "/.links/" <> name
+      counted <- withMVar dedupGate $ \() -> do
+        result <- try (Files.getSymbolicLinkStatus path)
+        case result of
+          Left error' | isDoesNotExistError error' -> pure 0
+                      | otherwise -> throwIO (error' :: IOException)
+          Right status
+            | Files.linkCount status /= 1
+              && Files.fileSize status >= 8192 -> pure 0
+            | otherwise -> do
+                withWritableDirectory (store <> "/.links") (Files.removeLink path)
+                pure (fromIntegral (Files.fileSize status))
+      pure (acc + counted)
 
 directoryEntries :: RawFilePath -> IO [RawFilePath]
 directoryEntries path = bracket (Dir.openDirStream path) Dir.closeDirStream $ \stream -> do
