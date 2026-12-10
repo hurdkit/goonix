@@ -224,10 +224,17 @@ its own bin and libexec directories are those of this package."
                     (lambda (port)
                       (for-each (lambda (macro)
                                   (format port "#define ~a 1~%" macro))
-                                '("HAVE_SCHED_H" "HAVE_SCHED_SETAFFINITY"
-                                  "HAVE_STATX" "HAVE_CLOSE_RANGE"
-                                  "HAVE_LINUX_CLOSE_RANGE_H" "HAVE_STRSIGNAL"
-                                  "HAVE_POSIX_FALLOCATE"))))
+                                ;; Linux-only facilities: statx, close_range
+                                ;; and the sched affinity calls are absent on
+                                ;; GNU/Hurd, whose libutil takes the plain
+                                ;; lstat/fstat paths (util.cc, affinity.cc).
+                                (append '("HAVE_SCHED_H" "HAVE_STRSIGNAL"
+                                          "HAVE_POSIX_FALLOCATE")
+                                        (if (target-linux?)
+                                            '("HAVE_SCHED_SETAFFINITY"
+                                              "HAVE_STATX" "HAVE_CLOSE_RANGE"
+                                              "HAVE_LINUX_CLOSE_RANGE_H")
+                                            '())))))
                   (invoke "g++" "-O2" "-std=c++20" "-DHAVE_CONFIG_H"
                           "-Ica-scan-build" "-I../nix/libutil"
                           "../nix/goonix-ca-scan.cc" "../nix/libutil/util.cc"
