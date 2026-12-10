@@ -64,21 +64,34 @@ for i in $(seq 1 100); do
 done
 echo "SCALE-DAEMON launcher=$daemon_pid real=${daemon_real:-unknown}"
 
+# Parse /proc/PID/stat AFTER the last ')': comm (field 2) may contain
+# spaces and parentheses.  Of the rest, the 1st token is state (field 3
+# overall), the 2nd ppid (4), the 12th utime (14), the 13th stime (15).
+stat_fields() {
+  sed 's/^.*) //' "$1/stat" 2>/dev/null
+}
+stat_ppid() {
+  stat_fields "$1" | cut -d' ' -f2
+}
+
 tree_cpu() {
   # Sum utime+stime (clock ticks) over the launcher and its descendants.
-  local total=0 p ppid ut st cur depth found
-  for p in /proc/[0-9]*; do
-    test -r "$p/stat" || continue
-    ppid=$(awk '{print $4}' "$p/stat" 2>/dev/null) || continue
-    cur=$ppid; depth=0; found=0
-    while test "$cur" -gt 1 && test "$depth" -lt 20; do
-      if test "$cur" = "$daemon_pid"; then found=1; break; fi
-      cur=$(awk '{print $4}' "/proc/$cur/stat" 2>/dev/null) || break
-      depth=$((depth + 1))
-    done
-    test "$found" = 1 || { test "${p#/proc/}" = "$daemon_pid" || continue; }
-    read -r ut st < <(awk '{print $14, $15}' "$p/stat" 2>/dev/null) || continue
-    total=$((total + ${ut:-0} + ${st:-0}))
+  # Walk DOWN from the launcher (BFS over children): scanning every pid
+  # in /proc and walking each one's ancestry up takes longer than short
+  # processes live, so their ticks vanish mid-scan.  The tree is small.
+  local total=0 p ut st c
+  local -a queue=("$daemon_pid")
+  while test ${#queue[@]} -gt 0; do
+    p=${queue[0]}; queue=("${queue[@]:1}")
+    # read into an array: with plain variables the LAST one swallows the
+    # rest of the line (st would be "0 0 0 20 ..." and fail the numeric
+    # guard below, silently counting nothing).
+    read -r -a f < <(stat_fields "/proc/$p") || continue
+    ut=${f[11]:-}; st=${f[12]:-}
+    case ${ut:-} in ''|*[!0-9]*) ut=0 ;; esac
+    case ${st:-} in ''|*[!0-9]*) st=0 ;; esac
+    total=$((total + ut + st))
+    for c in $(pgrep -P "$p" 2>/dev/null); do queue+=("$c"); done
   done
   echo "$total"
 }
@@ -88,7 +101,7 @@ goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/tes
 probe_pid=$!
 
 # Bracket each collection between its markers: CPU and wall deltas.
-declare -A cpu0 wall0
+declare -A cpu0 wall0 cpu1 wall1
 while kill -0 "$probe_pid" 2>/dev/null; do
   for n in 600 2400; do
     if grep -q "^SCALE-BEGIN n=$n\$" "$out/probe.log" 2>/dev/null && test -z "${cpu0[$n]:-}"; then
@@ -100,7 +113,7 @@ while kill -0 "$probe_pid" 2>/dev/null; do
           while ! grep -q '^SCALE-END n=2400$' "$out/probe.log" 2>/dev/null; do
             for t in /proc/"$daemon_real"/task/*; do
               test -r "$t/stat" || continue
-              st=$(awk '{print $3}' "$t/stat" 2>/dev/null)
+              st=$(stat_fields "$t" | cut -d' ' -f1)
               wc=$(cat "$t/wchan" 2>/dev/null)
               printf 'STATE %s %s\n' "${st:-?}" "${wc:-?}"
             done
@@ -118,7 +131,24 @@ while kill -0 "$probe_pid" 2>/dev/null; do
   sleep 0.05
 done
 wait "$probe_pid" 2>/dev/null || true
-test -n "${sampler_pid:-}" && { wait "$sampler_pid" 2>/dev/null || true; sampler_pid=; }
+
+# The n=2400 END line is the probe's last output: it may only appear
+# after the loop above has already exited (no process left to watch).
+# Wait for it explicitly, then take the end bracket and stop the
+# sampler.  A missing end line is a harness error, never a verdict.
+for i in $(seq 1 100); do
+  grep -q '^SCALE-END n=2400$' "$out/probe.log" 2>/dev/null && break
+  sleep 0.05
+done
+if ! grep -q '^SCALE-END n=2400$' "$out/probe.log" 2>/dev/null; then
+  echo "HARNESS-ERROR: SCALE-END n=2400 never appeared in the probe output"
+  exit 2
+fi
+if test -z "${cpu1[2400]:-}"; then
+  cpu1[2400]=$(tree_cpu); wall1[2400]=$(date +%s.%N)
+  echo "SCALE-END-TRACK n=2400 cpu_ticks=${cpu1[2400]} wall=${wall1[2400]} loadavg=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+fi
+test -n "${sampler_pid:-}" && { kill "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" 2>/dev/null || true; sampler_pid=; }
 
 if test -f "$out/samples-2400.log"; then
   echo "SCALE-SAMPLES-2400 states:"
