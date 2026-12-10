@@ -452,7 +452,9 @@ ownCollectorHolds gcPath = Set.member gcPath <$> readTVarIO ownCollector
 -- of it before the collector can get the exclusive one) or AFTER (flag set; it
 -- skips the shared lock).  While the flag is set, new clients skip the GC lock
 -- and never block inside tempRootLock, so the collection body's brief
--- tempRootLock uses (withOtherTemporaryRoots, appendTempRoot) are safe.
+-- tempRootLock uses (withOtherTemporaryRoots' snapshot, appendTempRoot) are
+-- safe; the collection body itself runs outside tempRootLock
+-- (withTemporaryRootsExcept releases it before the action).
 --
 -- The release ordering closes the cross-process gap: a client that saw the flag
 -- set holds tempRootLock through openRoot, so it has finished creating its file
@@ -503,12 +505,26 @@ withOtherTemporaryRoots :: RawFilePath -> Fd -> ([ByteString] -> IO a) -> IO a
 withOtherTemporaryRoots directory requester = withTemporaryRootsExcept (Just requester) directory
 
 withTemporaryRootsExcept :: Maybe Fd -> RawFilePath -> ([ByteString] -> IO a) -> IO a
-withTemporaryRootsExcept requester directory action = withMVar tempRootLock $ \() -> do
-  own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
-  let retained = case requester of
-        Nothing -> own
-        Just fd -> Map.filter ((/= fd) . rootDescriptor) own
-  bracket (readRoots [] own retained) (mapM_ closeFd . snd) (action . fst)
+withTemporaryRootsExcept requester directory action = do
+  -- Snapshot the roots and open the external temporary-root files under
+  -- tempRootLock, then RELEASE it before running the caller's action.
+  -- The action used to run inside tempRootLock, so a collection (whose
+  -- action is the whole deletion loop) held the lock for its entire run:
+  -- every new client's withTempRootFile waited on tempRootLock and never
+  -- reached the own-collector skip below it, which is why new clients got
+  -- no answer for the whole collection.  The external
+  -- files stay locked (read) until the action ends, so their owners still
+  -- cannot append unseen roots mid-action; roots appended by THIS
+  -- process's connections during the action arrive through the STM
+  -- announcements (appendTempRoot announces every root), which the
+  -- collector re-reads before each deletion.
+  (roots, locks) <- withMVar tempRootLock $ \() -> do
+    own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
+    let retained = case requester of
+          Nothing -> own
+          Just fd -> Map.filter ((/= fd) . rootDescriptor) own
+    readRoots [] own retained
+  bracket_ (pure ()) (mapM_ closeFd locks) (action roots)
   where
     readRoots locks own retained = do
       entries <- directoryEntries directory
