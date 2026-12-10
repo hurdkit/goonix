@@ -23,7 +23,7 @@ import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
-import Goonix.Build.Shared (Shared, acquireSlot, releaseSlot)
+import Goonix.Build.Shared (Shared)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 
 data JobSpec = JobSpec
@@ -188,20 +188,16 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
         Nothing -> throwIO (storeError "scheduler started an unknown job")
         Just spec -> do
           (worker, start, done) <- spawnWorker $ do
-            -- HS-12: admit this job against the process-wide shared job limit
-            -- before it runs, so the daemon-wide build-max-jobs bounds all
-            -- clients together.  Acquired in the worker (not the dispatch
-            -- loop) so the loop stays free to process completions that
-            -- release slots.  Released once acquired, even if the job fails.
-            result <- case rtShared runtime of
-              Nothing -> try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
-              Just shared | jobKind spec == GraphJob ->
-                -- A graph goal is not a build goal: it must not occupy the
-                -- daemon-wide slot while another derivation builds.
-                try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
-              Just shared -> do
-                acquireSlot shared
-                (try (jobRun spec (jobWanted spec) (pendingDerivation runtime))) `finally` releaseSlot shared
+            -- The daemon-wide build-max-jobs slot is taken where a
+            -- builder or substituter actually starts (inside the job
+            -- body, in the engine), not here: a job that only waits --
+            -- on another client's goal, on an output lock, or on
+            -- already-valid outputs -- holds no slot, matching the C++
+            -- daemon's nrLocalBuilds.  The daemon-owned worker of a
+            -- shared goal takes the slot inside its own build, so the
+            -- count follows the builder even after the client that
+            -- started the goal has gone.
+            result <- try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
             atomically $ writeTQueue (rtQueue runtime) (Result name result)
           atomically $ do
             active <- readTVar (rtActive runtime)
