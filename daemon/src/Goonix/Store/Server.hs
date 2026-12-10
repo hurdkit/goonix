@@ -430,7 +430,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     algorithm <- either (throwIO . storeError) pure (algorithmFromName algorithmName')
     either (throwIO . storeError) pure (validateStoreName name)
     dump <- readNarSocket client
-    path <- addNarToStore rootFd store name recursive algorithm dump
+    settings <- readIORef settingsRef
+    path <- addNarToStore settings rootFd store name recursive algorithm dump
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   9 -> do
@@ -457,7 +458,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     name <- readStringSocket client
     contents <- readStringSocket client
     references <- readStorePathsSocket client
-    path <- addTextToStore rootFd store name contents references
+    settings <- readIORef settingsRef
+    path <- addTextToStore settings rootFd store name contents references
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   11 -> do
@@ -487,7 +489,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   27 -> do
-    (paths, _) <- importPathsFrom store (readArchiveChunk client)
+    settings <- readIORef settingsRef
+    (paths, _) <- importPathsFrom settings store (readArchiveChunk client)
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do

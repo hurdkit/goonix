@@ -139,6 +139,10 @@ none of which changes the store's behaviour:
   redundant: both root walkers scan `profiles` directly and follow a
   symlink-to-directory no further, so the symlink adds no root. It is not
   created here.
+- Registration-time deduplication honours `build-deduplicate` (and
+  `auto-optimise-store`), as C++ `optimisePath` honours `autoOptimiseStore`:
+  with `--disable-deduplication` a newly registered path is left alone. The
+  whole-store optimisation of wopOptimiseStore stays unconditional in both.
 
 A store on a read-only mount, as Guix System and NixOS mount it, is made
 writable once, at start-up, for the same reason (inventory 3.5). C++ does it in

@@ -39,6 +39,7 @@ import Goonix.Store.Hash (sha256)
 import Goonix.Store.Path (storePathToName, makeTextPath)
 import Goonix.Store.ReadOnly
 import Goonix.Store.RecordSignature
+import Goonix.Store.Settings (Settings)
 import Goonix.Store.Records
 import Goonix.Store.Writing (addTextToStore)
 import System.Posix.Types (Fd)
@@ -164,10 +165,10 @@ realisedOutputPath store drvPath drv output =
 -- | C++ resolvedDerivationPath / writeResolvedDerivation: the resolved
 -- derivation is stored as text named after the original (minus .drv), with its
 -- input sources as references.  addTextToStore appends the .drv suffix itself.
-writeResolvedDerivation :: Fd -> Store -> ByteString -> Derivation -> IO ByteString
-writeResolvedDerivation rootFd store originalPath resolved = do
+writeResolvedDerivation :: Settings -> Fd -> Store -> ByteString -> Derivation -> IO ByteString
+writeResolvedDerivation settings rootFd store originalPath resolved = do
   either (ioError . userError) pure (checkResolvedDerivation (storeDirectory store) resolved)
-  addTextToStore rootFd store (name <> ".drv") (writeDerivation resolved) references
+  addTextToStore settings rootFd store (name <> ".drv") (writeDerivation resolved) references
   where
     name0 = storePathToName (storeDirectory store) originalPath
     name = if ".drv" `B.isSuffixOf` name0 then B.dropEnd 4 name0 else name0

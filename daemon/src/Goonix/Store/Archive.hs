@@ -23,6 +23,7 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar
 import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName, validateStoreName)
 import Goonix.Store.ReadOnly
+import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
 import Goonix.Store.Writing
 import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree)
@@ -90,14 +91,14 @@ exportPathTo store path sign emit = do
   let trailer = encodeInt (if sign then 1 else 0) <> if sign then encodeString signature else B.empty
   emit (encodeInt stderrWrite <> encodeString trailer)
 
-importPaths :: Store -> ByteString -> IO [ByteString]
-importPaths store input = do
-  (paths, rest) <- importPathsFrom store (byteStringSource input)
+importPaths :: Settings -> Store -> ByteString -> IO [ByteString]
+importPaths settings store input = do
+  (paths, rest) <- importPathsFrom settings store (byteStringSource input)
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
-importPathsFrom :: Store -> IO ByteString -> IO ([ByteString], ByteString)
-importPathsFrom store readMore = do
+importPathsFrom :: Settings -> Store -> IO ByteString -> IO ([ByteString], ByteString)
+importPathsFrom settings store readMore = do
   state <- newIORef B.empty
   let ensure count = do
         bytes <- readIORef state
@@ -130,7 +131,7 @@ importPathsFrom store readMore = do
         if n == 0 then pure (reverse acc) else if n /= 1
           then throwIO (storeError "input doesn't look like something created by `nix-store --export'")
           else do
-            path <- importFromSource store consume integer string strings
+            path <- importFromSource settings store consume integer string strings
             loop (path:acc)
   paths <- loop []
   rest <- readIORef state
@@ -179,8 +180,8 @@ rewriteNarPaths path replacements = do
 type Consume = Int -> IO ByteString
 type ReadString = IO ByteString
 
-importFromSource :: Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
-importFromSource store consume integer string strings = do
+importFromSource :: Settings -> Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
+importFromSource settings store consume integer string strings = do
   captured <- newIORef ([] :: [ByteString])
   let capture count = do
         bytes <- consume count
@@ -196,7 +197,7 @@ importFromSource store consume integer string strings = do
   deriver <- string
   hasSignature <- integer
   signature <- if hasSignature == 1 then string else pure B.empty
-  registerImported store nar tree magic path references deriver signature
+  registerImported settings store nar tree magic path references deriver signature
   pure path
 
 readInteger :: Consume -> IO Word32
@@ -282,8 +283,8 @@ validateStorePathName name = case validateStoreName name of
   Right () -> Right ()
   Left _ -> Left ("path name `" ++ C.unpack name ++ "' is not a valid store path")
 
-registerImported :: Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
-registerImported store nar tree magic path references deriver signature = do
+registerImported :: Settings -> Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
+registerImported settings store nar tree magic path references deriver signature = do
   _ <- assertStorePath store path
   either (throwIO . storeError) pure (validateStorePathName (storePathToName (storeDirectory store) path))
   mapM_ (assertStorePath store) references
@@ -304,7 +305,8 @@ registerImported store nar tree magic path references deriver signature = do
     deleteTree path
     restoreNar path tree
     _ <- canonicaliseAndHash store path
-    deduplicateTree (storeDirectory store) path
+    when (deduplicateOnRegistration settings) $
+      deduplicateTree (storeDirectory store) path
     narHash <- hashNar path
     registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 

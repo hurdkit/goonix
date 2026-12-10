@@ -31,11 +31,12 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar
 import Goonix.Store.Path
 import Goonix.Store.ReadOnly
+import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import System.Posix.Types (Fd)
 
-addNarToStore :: Fd -> Store -> ByteString -> Bool -> HashAlgorithm -> ByteString -> IO ByteString
-addNarToStore rootFd store name recursive algorithm dump = do
+addNarToStore :: Settings -> Fd -> Store -> ByteString -> Bool -> HashAlgorithm -> ByteString -> IO ByteString
+addNarToStore settings rootFd store name recursive algorithm dump = do
   parsed <- either (throwIO . storeError) pure (decodeNar dump)
   contents <- if recursive then pure dump else case parsed of
     Regular _ bytes -> pure bytes
@@ -59,7 +60,8 @@ addNarToStore rootFd store name recursive algorithm dump = do
         -- different narHash/narSize for the same input.
         else writeBytes destination contents
       _ <- canonicaliseAndHash store destination
-      deduplicateTree (storeDirectory store) destination
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree (storeDirectory store) destination
       narHash <- if recursive && algorithm == SHA256 then pure (Hash SHA256 digest) else hashNar destination
       narSize <- if recursive then pure (fromIntegral (B.length dump)) else narSizeOf destination
       registerPath store destination narHash narSize [] ""
@@ -67,8 +69,8 @@ addNarToStore rootFd store name recursive algorithm dump = do
   where
     narSizeOf path = narSize path
 
-addTextToStore :: Fd -> Store -> ByteString -> ByteString -> [ByteString] -> IO ByteString
-addTextToStore rootFd store name contents references = do
+addTextToStore :: Settings -> Fd -> Store -> ByteString -> ByteString -> [ByteString] -> IO ByteString
+addTextToStore settings rootFd store name contents references = do
   -- C++ checkStoreName runs inside makeStorePath (store-api.cc), which
   -- computeStorePathForText calls, so an invalid name is rejected here with
   -- "invalid character ..." before any path is computed or written.
@@ -83,7 +85,8 @@ addTextToStore rootFd store name contents references = do
       deleteTree destination
       writeBytes destination contents
       _ <- canonicaliseAndHash store destination
-      deduplicateTree (storeDirectory store) destination
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree (storeDirectory store) destination
       (hash, size) <- hashNarSize destination
       registerPath store destination hash size references ""
       pure destination

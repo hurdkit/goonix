@@ -300,7 +300,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- fetch falls back to the logical token, never to
                             -- another substitution of the collected path.
                             resolved <- resolveDerivation (storeDirectory store) path drv (realisedOutputPath store)
-                            resolvedPath <- writeResolvedDerivation rootFd store path resolved
+                            resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             selected <- selectGoonixOutputs store path resolved
                             prepared <- prepareLocalCaBuild (traceOutput trace) rootFd store jobMode path selected
@@ -314,7 +314,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             resolved <- if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
                               then pure drv
                               else resolveDerivation (storeDirectory store) path drv (realisedOutputPath store)
-                            resolvedPath <- writeResolvedDerivation rootFd store path resolved
+                            resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             -- C++ resolveGoonixBuild calls selectGoonixOutputs
                             -- before prepareResolvedBuild.  Without this, R has
@@ -560,7 +560,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           | Map.null (inputDrvs drv) -> do
               resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
               prepared <- prepareResolvedBuild (traceOutput trace) rootFd store mode drvPath resolved
-              resolvedPath <- writeResolvedDerivation rootFd store drvPath resolved
+              resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               -- C++ prepareResolvedBuild: a resolved derivation whose
               -- outputs are all realised is done in normal mode.
@@ -583,7 +583,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
             then buildDerivationNow (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath
             else do
               resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
-              resolvedPath <- writeResolvedDerivation rootFd store drvPath resolved
+              resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               prepared <- prepareResolvedCaBuild drvPath resolved
               buildDerivationPrepared (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath prepared resolvedPath
@@ -753,7 +753,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
        && not (resolvedDerivation (Map.lookup "goonixResolved" (environment drv)))
       then do
         resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
-        resolvedPath <- writeResolvedDerivation rootFd store drvPath resolved
+        resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
         appendTempRoot rootFd resolvedPath
         -- goonix: a --check of a content-addressed derivation rebuilds at the
         -- logical token, never the selected final path (C++ prepareResolvedBuild,
@@ -1103,7 +1103,8 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
                 when (hashDigest actualHash /= digest) $ do
                   deleteTree path
                   throwIO (storeError ("corrupt output path `" ++ C.unpack path ++ "' from substitute"))
-                deduplicateTree (storeDirectory store) path
+                when (deduplicateOnRegistration settings) $
+                  deduplicateTree (storeDirectory store) path
                 registerPath store path actualHash size references deriver
                 traceOutput trace ("@ substituter-succeeded " <> path <> "\n")
                 pure True
@@ -1274,7 +1275,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 when exists $ rewriteNarPaths path [(temporary, original) | (original, temporary) <- rewrites]
               if isCaResolved
                 then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
-                else registerBuiltOutputs store trace drvPath drv valid
+                else registerBuiltOutputs settings store trace drvPath drv valid
               -- C++ buildDone: delete unused redirected outputs.
               mapM_ (deleteTree . snd) rewrites
       case registration of
@@ -1817,8 +1818,8 @@ builderEnvironment store settings work drv = do
 
 -- | Register the outputs of a build but KEPT, the outputs that were valid
 -- before it, which C++ registerOutputs leaves alone (missingPaths).
-registerBuiltOutputs :: Store -> BuildTrace -> ByteString -> Derivation -> [RawFilePath] -> IO ()
-registerBuiltOutputs store trace drvPath drv kept = do
+registerBuiltOutputs :: Settings -> Store -> BuildTrace -> ByteString -> Derivation -> [RawFilePath] -> IO ()
+registerBuiltOutputs settings store trace drvPath drv kept = do
   candidates <- outputReferenceCandidates store drvPath drv
   scanned <- forM [output | output <- Map.elems (outputs drv), outputPath output `notElem` kept] $ \output -> do
     let path = outputPath output
@@ -1826,7 +1827,8 @@ registerBuiltOutputs store trace drvPath drv kept = do
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
     _ <- canonicaliseAndHash store path
     when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path
-    deduplicateTree (storeDirectory store) path
+    when (deduplicateOnRegistration settings) $
+      deduplicateTree (storeDirectory store) path
     (found, hash) <- scanReferences path candidates
     let refs = Set.toList found
     enforceReferencePolicy store drv path refs
@@ -1904,7 +1906,8 @@ registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPat
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       _ <- canonicaliseAndHash store path
       when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path
-      deduplicateTree storeDir path
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree storeDir path
       (refs, hash) <- scanReferences path allPaths
       enforceReferencePolicy store drv path (Set.toList refs)
       size <- fromIntegral . B.length <$> dumpNar path
@@ -1941,7 +1944,8 @@ finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals out
   checkDeepOutput settings token deepTokens deepUser (pure ())
   finalised <- finaliseContentOutput store storeDir token output name allPaths finals "" (appendTempRoot rootFd)
   enforceCaReferencePolicy store drv (finalPath finalised) token finals (finalReferences finalised)
-  deduplicateTree storeDir (finalPath finalised)
+  when (deduplicateOnRegistration settings) $
+    deduplicateTree storeDir (finalPath finalised)
   pure finalised
 
 -- | C++ bmCheck for a resolved CA derivation (build-ca.cc:300): rebuild each

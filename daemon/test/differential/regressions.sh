@@ -35,6 +35,9 @@
 #     waited for the helper with its input open, so only a garbage collection
 #     ended the wait: FAILS pre-fix (the request does not return), PASSES after.
 #     Compiles the daemon sources.
+#   - dedup-settings.sh: registration-time deduplication honours
+#     build-deduplicate (compiles Writing/Files against a temp store; FAILS
+#     when identical files are linked despite the setting being off).
 #   - gate-file-slot.sh: after a rebuild, a CXX run of daemon/test/gate-file.sh
 #     followed by an HS run must test the Haskell daemon just built.  The CXX
 #     run put the Haskell daemon back from a slot only HS runs filled: FAILS
@@ -85,6 +88,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run offload-flood bash "$here/offload-flood.sh" "$root"
   run authenticate-busy bash "$here/authenticate-busy.sh" "$root"
   run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
+  run dedup-settings bash "$root/daemon/test/dedup-settings.sh" "$root"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi
