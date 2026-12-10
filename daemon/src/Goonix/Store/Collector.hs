@@ -12,6 +12,7 @@ module Goonix.Store.Collector
   ) where
 
 import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, mask_, throwIO, try)
+import Foreign.C.Error (Errno (..), eNOSPC, eXDEV)
 import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
 import Control.Monad (filterM, foldM, forM_, liftM2, unless, when)
@@ -141,6 +142,12 @@ instance Exception GCLimitReached
 data ClientGone = ClientGone deriving (Show, Typeable)
 instance Exception ClientGone
 
+-- | The errno of an IOException, by name -- never a literal number: on
+-- GNU/Hurd (HS-10) errnos carry a subsystem prefix (ENOSPC is
+-- 0x4000001c there), so 28/18 would silently never match.
+errnoOf :: IOException -> Errno
+errnoOf error' = Errno (fromIntegral (maybe 0 id (ioe_errno error')))
+
 -- | Abort the collection if 'gone' has been set by the disconnect watcher.
 checkClientGone :: IORef Bool -> IO ()
 checkClientGone gone = do
@@ -206,7 +213,7 @@ prepareTrash totals store = do
   case created of
     Right () -> pure ()
     Left error'
-      | ioe_errno error' == Just 28 -> writeIORef (totalsMoveToTrash totals) False
+      | errnoOf error' == eNOSPC -> writeIORef (totalsMoveToTrash totals) False
       | otherwise -> throwIO error'
 
 -- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory
@@ -332,10 +339,10 @@ deleteGarbagePath totals store info path = do
             moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
             case moved of
               Right () -> modifyIORef' (totalsInvalidated totals) (+ infoNarSize info)
-              -- Fall back only where C++ does (gc.cc:451-457): ENOSPC (28)
-              -- or EXDEV (18); anything else is a real error.
+              -- Fall back only where C++ does (gc.cc:451-457): ENOSPC or
+              -- EXDEV; anything else is a real error.
               Left error'
-                | ioe_errno error' == Just 28 || ioe_errno error' == Just 18 ->
+                | errnoOf error' == eNOSPC || errnoOf error' == eXDEV ->
                     deleteInPlace totals path
                 | otherwise -> throwIO error'
       | otherwise -> deleteInPlace totals path
