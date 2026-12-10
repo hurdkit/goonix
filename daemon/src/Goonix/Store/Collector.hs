@@ -17,7 +17,7 @@ import Control.Monad (filterM, foldM, forM_, liftM2, unless, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
@@ -153,7 +153,7 @@ collectPaths settings roots maximumFreed store requester gone = do
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
       checkClientGone gone
-      (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
+      live <- canReachRootMemo settings rootSet store totals path
       unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path gone
     finishCollection totals store
 
@@ -165,11 +165,19 @@ collectPaths settings roots maximumFreed store requester gone = do
 data GCTotals = GCTotals
   { totalsFreed :: IORef Word64
   , totalsInvalidated :: IORef Word64
-  , totalsDeleted :: IORef [ByteString]
+  , totalsDeleted :: IORef (Set.Set ByteString)
+  -- | One liveness memo for the whole collection (C++ GCState::alive/dead,
+  -- gc.cc:550), shared by every canReachRoot in collectPaths and
+  -- deleteRecursive.  The pre-fix collector built a fresh Reachability per
+  -- path, which is quadratic over a reference chain.  Deletions move the
+  -- path from the live set to the dead set, so a memoised path is never
+  -- resurrected after its files are gone.
+  , totalsReach :: IORef Reachability
   }
 
 newTotals :: IO GCTotals
-newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef []
+newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef Set.empty
+  <*> newIORef (Reachability Set.empty Set.empty)
 
 -- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory
 -- (at threshold 1: the trash directory is not a store path), run the
@@ -192,9 +200,19 @@ finishCollection totals store = do
 
 collectResult :: GCTotals -> IO ([ByteString], Word64)
 collectResult totals = do
-  result <- reverse <$> readIORef (totalsDeleted totals)
+  result <- Set.toAscList <$> readIORef (totalsDeleted totals)
   amount <- readIORef (totalsFreed totals)
   pure (result, amount)
+
+-- | canReachRoot against the collection's shared memo, writing the
+-- updated memo back.  A deleted path is moved to the dead set first (see
+-- deleteRecursive), so memoised answers stay true as paths are invalidated.
+canReachRootMemo :: Settings -> Set.Set ByteString -> Store -> GCTotals -> ByteString -> IO Bool
+canReachRootMemo settings roots store totals path = do
+  reach <- readIORef (totalsReach totals)
+  (next, live) <- canReachRoot settings roots store reach path
+  writeIORef (totalsReach totals) next
+  pure live
 
 deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
 deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
@@ -204,7 +222,7 @@ deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
   handle (\GCLimitReached -> finishCollection totals store) $ do
     forM_ paths $ \path -> do
       checkClientGone gone
-      (_, live) <- canReachRoot settings rootSet store (Reachability Set.empty Set.empty) path
+      live <- canReachRootMemo settings rootSet store totals path
       when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
       deleteRecursive settings rootSet maximumFreed totals store requester path gone
     finishCollection totals store
@@ -213,11 +231,11 @@ deleteRecursive :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
   -> Store -> ByteString -> ByteString -> IORef Bool -> IO ()
 deleteRecursive settings roots maximumFreed totals store requester path gone = do
   checkClientGone gone
-  already <- elem path <$> readIORef (totalsDeleted totals)
+  already <- Set.member path <$> readIORef (totalsDeleted totals)
   unless already $ do
     valid <- isValidPath store path
     when valid $ do
-      (_, live) <- canReachRoot settings roots store (Reachability Set.empty Set.empty) path
+      live <- canReachRootMemo settings roots store totals path
       unless live $ do
         referrers <- queryReferrers store path
         forM_ (filter (/= path) referrers) $ \referrer ->
@@ -236,7 +254,12 @@ deleteRecursive settings roots maximumFreed totals store requester path gone = d
           info <- queryPathInfo store path
           -- C++ invalidates and schedules deletion without checking maxFreed.
           invalidatePathChecked store path
-          modifyIORef' (totalsDeleted totals) (path:)
+          modifyIORef' (totalsDeleted totals) (Set.insert path)
+          -- Keep the shared liveness memo true: the path just deleted is
+          -- dead now, whatever it was memoised as.
+          modifyIORef' (totalsReach totals) $ \reach -> reach
+            { liveSet = Set.delete path (liveSet reach)
+            , deadSet = Set.insert path (deadSet reach) }
           deleteGarbagePath totals store info path
           amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
           when (amount' > maximumFreed) $ throwIO GCLimitReached
