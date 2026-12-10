@@ -143,7 +143,7 @@ data ClientGone = ClientGone deriving (Show, Typeable)
 instance Exception ClientGone
 
 -- | The errno of an IOException, by name -- never a literal number: on
--- GNU/Hurd (HS-10) errnos carry a subsystem prefix (ENOSPC is
+-- GNU/Hurd errnos carry a subsystem prefix (ENOSPC is
 -- 0x4000001c there), so 28/18 would silently never match.
 errnoOf :: IOException -> Errno
 errnoOf error' = Errno (fromIntegral (maybe 0 id (ioe_errno error')))

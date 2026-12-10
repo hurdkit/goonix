@@ -1,4 +1,4 @@
-;; H8 harness watcher: ONE process, ONE connection (opened before the
+;; Harness watcher: ONE process, ONE connection (opened before the
 ;; collection starts).  Prints "WATCH connected" once the connection is
 ;; up -- the harness waits for that line before starting the collecting
 ;; client -- then polls on that same connection until at least one

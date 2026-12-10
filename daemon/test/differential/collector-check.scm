@@ -1,4 +1,4 @@
-;; H8 disconnect check: after the collecting client was killed, a NEW
+;; Disconnect check: after the collecting client was killed, a NEW
 ;; connection must be able to run a bounded collection promptly (the
 ;; orphaned collection must have stopped and released the GC lock), and
 ;; the seeded dead paths must mostly still be there (the orphaned

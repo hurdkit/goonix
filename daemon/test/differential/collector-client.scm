@@ -1,4 +1,4 @@
-;; H8: one unbounded collection on its own connection.  The harness kills
+;; One unbounded collection on its own connection.  The harness kills
 ;; this process mid-collection (disconnect test) or lets it run dry.
 (use-modules (guix store) (srfi srfi-11))
 

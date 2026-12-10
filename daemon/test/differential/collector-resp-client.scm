@@ -1,4 +1,4 @@
-;; H8 responsiveness probe: on a NEW connection, time valid-path? and
+;; Responsiveness probe: on a NEW connection, time valid-path? and
 ;; add-text-to-store while a collection runs on another connection.
 ;; "still-collecting" = at least one sampled path (every 37th seeded
 ;; path, read from seeded-paths) is still valid afterwards, i.e. the

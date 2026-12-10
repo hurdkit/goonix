@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# H8: collection time over a dead reference chain must grow near-linearly.
+# Collection time over a dead reference chain must grow near-linearly.
 # collector-scale.scm times collect-garbage at chain sizes 600 and 2400
 # (4x paths).  The pre-fix collector recomputed liveness with a fresh memo
 # per path: quadratic, ratio near 16.  Assert ratio < 8 and print both

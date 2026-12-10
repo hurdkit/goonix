@@ -1,4 +1,4 @@
-;; H8: the collector must free what it deletes on a deduplicated store,
+;; The collector must free what it deletes on a deduplicated store,
 ;; for files and for directory items, and count as the C++ daemon counts.
 ;; This probe runs against BOTH daemons (collector-links.sh); the harness
 ;; compares the printed lines (deleted sets as store names with the hash

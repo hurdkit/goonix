@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# H8: a long collection must neither block new clients nor outlive its
+# A long collection must neither block new clients nor outlive its
 # client.  One Haskell daemon over COL_SEED_N seeded dead paths:
 #   1. watcher (one process, one connection opened BEFORE the
 #      collection) prints "connected", then polls a fixed sample (every

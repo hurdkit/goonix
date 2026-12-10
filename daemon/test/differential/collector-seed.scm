@@ -1,4 +1,4 @@
-;; H8: seed COL_SEED_N flat dead paths (unique small contents, so no
+;; Seed COL_SEED_N flat dead paths (unique small contents, so no
 ;; deduplication) and write their paths to $COL_FIXTURE/seeded-paths.
 (use-modules (guix store) (srfi srfi-1))
 

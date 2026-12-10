@@ -1,4 +1,4 @@
-;; H8 scale probe: time an unbounded collection over a dead chain of
+;; Scale probe: time an unbounded collection over a dead chain of
 ;; 600 paths and then of 2400 paths (each path references the previous).
 ;; Liveness over a chain is the worst case for the pre-fix collector,
 ;; which recomputed canReachRoot with a fresh memo for every path:

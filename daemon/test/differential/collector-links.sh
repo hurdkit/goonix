@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# H8: run collector-links.scm against the C++ and the Haskell daemon on
+# Run collector-links.scm against the C++ and the Haskell daemon on
 # identical fixtures and diff the normalised outputs (deleted sets are
 # checked inside the probe; freed figures and orphan counts are printed
 # and compared here).  FAILS at the parent (Haskell side diverges),
