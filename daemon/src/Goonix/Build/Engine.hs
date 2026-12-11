@@ -14,6 +14,10 @@ module Goonix.Build.Engine
   , ensureStorePath
   , BuildTrace (..)
   , Held (..)
+    -- * Builder-log copying (exported for test/copylog-cancel.hs)
+  , copyLog
+  , openLog
+  , closeLog
   ) where
 
 import Goonix.Build.CaDecision
@@ -65,7 +69,9 @@ import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError)
-import GHC.IO.Exception (IOErrorType (EOF), ioe_type)
+import GHC.IO.Exception (IOErrorType (EOF, IllegalOperation), ioe_type, ioe_errno, ioe_description)
+import Foreign.C.Error (Errno (..), ePIPE)
+import Data.List (isInfixOf)
 import System.Posix.Types (Fd (..), CUid (..), CGid (..))
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
@@ -1796,16 +1802,46 @@ closeLog (LogWriter kind writer) = do
   when (result < 0) (throwIO (storeError "cannot close build log"))
 
 copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> IO ()
-copyLog pid multiplexed input output trace lastOutput = do
-  bytes <- B.hGetSome input 32768
-  unless (B.null bytes) $ do
-    getPOSIXTime >>= writeIORef lastOutput
-    writeLog output bytes
-    let prefix = if multiplexed
-          then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
-          else B.empty
-    traceOutput trace (prefix <> bytes)
-    copyLog pid multiplexed input output trace lastOutput
+copyLog pid multiplexed input output trace lastOutput = loop
+  where
+    loop = do
+      -- The build thread closes this handle under us on client cancel
+      -- (hClose in buildDerivationNow's onException path, then again after
+      -- the drained wait).  A read racing that close fails IllegalOperation
+      -- ("handle is closed" / "handle is not open for reading" - the latter
+      -- observed on GNU/Hurd guest iter-20): on this call path the handle
+      -- was a valid read handle when forked and nothing changes its mode,
+      -- so that failure means EOF-by-cancellation, quietly.  Other read
+      -- errors are real log failures and propagate.
+      bytes <- B.hGetSome input 32768 `catch` \(exception :: IOException) ->
+        if isClosedHandle exception then pure B.empty else throwIO exception
+      unless (B.null bytes) $ do
+        getPOSIXTime >>= writeIORef lastOutput
+        writeLog output bytes
+        let prefix = if multiplexed
+              then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
+              else B.empty
+        -- A vanished client fails the trace write with EPIPE: also EOF for
+        -- the logger.  Any other trace failure propagates.
+        traceOutput trace (prefix <> bytes) `catch` \(exception :: IOException) ->
+          if isBrokenPipe exception then pure () else throwIO exception
+        loop
+
+-- | The handle was closed under the reader (hGetBufSome's IllegalOperation
+-- on a closed handle; GHC words it "handle is closed" or "handle is not
+-- open for reading" depending on where the close lands - both observed).
+-- Only applied to copyLog's read operation, whose handle is a valid read
+-- handle by construction; the wording lives in ioe_description
+-- (ioeGetErrorString is only the type's summary, "illegal operation").
+isClosedHandle :: IOException -> Bool
+isClosedHandle exception =
+  ioe_type exception == IllegalOperation &&
+  any (`isInfixOf` ioe_description exception)
+    ["handle is closed", "handle is not open"]
+
+-- | EPIPE: the trace consumer (the client) went away mid-build.
+isBrokenPipe :: IOException -> Bool
+isBrokenPipe exception = ioe_errno exception == Just (let Errno code = ePIPE in code)
 
 builderEnvironment :: Store -> Settings -> RawFilePath -> Derivation -> IO [(String, String)]
 builderEnvironment store settings work drv = do
