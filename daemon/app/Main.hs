@@ -116,14 +116,18 @@ exitOnStoreError = handle $ \(StoreError message _) -> do
     exitFailure
 
 -- | SIGTERM, SIGINT and SIGHUP ask the daemon to stop: it accepts no further
--- client, serves the connected ones until each has disconnected, and then
--- ends.  The C++ daemon leaves all three at their default action in its
--- listening process, so they end that process at once, and catches all three
--- in its per-client processes (nix-daemon.cc, setTerminationSignalHandler);
--- those run in sessions of their own, where a signal for the listening
--- process does not reach them, and serve their clients to the end.  One
--- process cannot both end at once and keep serving, so this one keeps
--- serving.  The first of the signals is remembered: the process ends by it.
+-- client, lets the connected ones finish the work they are doing, closes
+-- the connections of those holding no work, and then ends (see
+-- 'drainSessions' in Goonix.Store.Server).  The C++ daemon leaves all three
+-- at their default action in its listening process, so they end that
+-- process at once, and catches all three in its per-client processes
+-- (nix-daemon.cc, setTerminationSignalHandler, installed in
+-- processConnection); those run in sessions of their own, where a signal
+-- for the listening process does not reach them, and serve their clients
+-- to the end.  One process cannot both die at once and drain its builds,
+-- so this one stops accepting, drains busy work, closes idle sessions,
+-- and ends by the signal.  The first of the signals is remembered: the
+-- process ends by it.
 --
 -- A signal that was being ignored when the daemon started stays ignored, as
 -- it does in the C++ listening process.
@@ -147,8 +151,9 @@ catchTerminationSignals lifecycle = do
             when (not (null clients)) $ do
                 pid <- getProcessID
                 hPutStrLn stderr ("guix-daemon: PID " ++ show pid ++ " caught signal "
-                    ++ show signal ++ "; accepting no more clients, ending when the "
-                    ++ show (length clients) ++ " connected have finished (client PIDs:"
+                    ++ show signal ++ "; accepting no more clients, busy clients finish "
+                    ++ "their work and idle connections are closed ("
+                    ++ show (length clients) ++ " connected, client PIDs:"
                     ++ concatMap ((' ' :) . show) clients ++ ")")
 
 -- | End the way the C++ listening process does: by the signal, with its
