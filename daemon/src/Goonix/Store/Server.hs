@@ -23,7 +23,7 @@ module Goonix.Store.Server
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
 import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
-import Control.Monad (unless, when)
+import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -47,7 +47,7 @@ import Goonix.Store.Substitute (substitutablePaths, substitutableInfos, substitu
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
 import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath)
 import Goonix.Build.Users (loadUserPool)
-import Goonix.Build.Shared (goalWorkers, newShared)
+import Goonix.Build.Shared (Shared, goalWorkers, newShared)
 import Goonix.Store.Hash (algorithmFromName, hashDigest, Hash (..), HashAlgorithm (..))
 import Goonix.Store.Base32 (decodeBase32)
 import Goonix.Store.Wire
@@ -73,11 +73,23 @@ import System.IO.Error (isDoesNotExistError)
 -- that the daemon can stop in an orderly way.
 --
 -- The C++ daemon gives each client a process of its own, in a session of its
--- own.  A SIGTERM for its listening process ends that process alone: the
--- clients that are connected keep their session processes and are served to
--- the end.  Here every client is a thread of the process that listens, so the
--- process is asked to stop instead: it accepts nobody else, serves the clients
--- it has until each has disconnected, and only then ends.
+-- own, and installs its termination-signal handler in each such process
+-- (nix-daemon.cc, processConnection); the listening process keeps the
+-- default action and dies at once on SIGTERM, while the per-client
+-- processes are never signalled and serve their clients to the end.  Here
+-- every client is a thread of the one process that listens, so a stop
+-- request cannot both end the process and keep serving.  The divergence,
+-- chosen deliberately: stop accepting, let busy sessions finish the work
+-- they are doing (and goal workers finish theirs), and close the
+-- connections of sessions that hold no work at all.  Waiting for an idle
+-- session to disconnect of its own accord is not an option: a container
+-- shell (a browser sandbox) holds its connection indefinitely with
+-- nothing in flight, and a stop that waits for it never completes --
+-- the daemon then refuses new clients forever without ever exiting,
+-- which is the wedged state this design exists to prevent.  An idle
+-- client whose connection is closed sees a clean end-of-file and can
+-- reconnect; a busy client's current operation, result included, is
+-- never interrupted.
 data Lifecycle = Lifecycle
   { lifecycleStopping :: !(TVar Bool)
   , lifecycleSessions :: !(TVar (Map.Map Integer Session))
@@ -104,6 +116,15 @@ data Session = Session
   , sessionHeld :: !(TVar (Map.Map Held Int))
   -- ^ What the engine holds for this session now, each with the number of
   -- times it is held.
+  , sessionBusy :: !(TVar Int)
+  -- ^ Operations this session is executing now: incremented for the whole
+  -- of one request/response turn (dispatch and its result), so zero means
+  -- the session thread is blocked waiting for the client's next request.
+  -- Together with 'sessionHeld' this is what "this session holds no work"
+  -- means at shutdown.
+  , sessionSocket :: !Socket
+  -- ^ The client's socket, kept so that a stop can shut an idle session
+  -- down (see 'drainSessions'); only the session's own thread closes it.
   , sessionOthers :: !(TVar (Map.Map Integer Session))
   -- ^ The table this session is in.
   }
@@ -127,16 +148,22 @@ openSession :: Lifecycle -> Socket -> IO Session
 openSession lifecycle client = do
   pid <- maybe 0 fromIntegral <$> peerPid client
   held <- newTVarIO Map.empty
+  busy <- newTVarIO 0
   atomically $ do
     number <- readTVar (lifecycleNextSession lifecycle)
     writeTVar (lifecycleNextSession lifecycle) (number + 1)
-    let session = Session number pid held (lifecycleSessions lifecycle)
+    let session = Session number pid held busy client (lifecycleSessions lifecycle)
     modifyTVar' (lifecycleSessions lifecycle) (Map.insert number session)
     pure session
 
 closeSession :: Session -> IO ()
 closeSession session = atomically $
   modifyTVar' (sessionOthers session) (Map.delete (sessionNumber session))
+
+-- | Adjust a session's in-flight operation count (see 'sessionBusy').
+adjustBusy :: Session -> Int -> IO ()
+adjustBusy session delta = atomically $
+  modifyTVar' (sessionBusy session) (max 0 . (+ delta))
 
 -- | Run an action with something on the session's record.
 holding :: Session -> Held -> IO a -> IO a
@@ -187,8 +214,9 @@ serveSocket config lifecycle path = do
 
 -- | Serve the clients of one listening socket.  Returns once the daemon has
 -- been asked to stop and has nothing left to do: the socket is closed, every
--- client has disconnected, and no build that a departed client left behind is
--- still being cleaned up.
+-- busy session has finished the work it was doing, every idle session has
+-- been closed and has left the table, and no build a departed client left
+-- behind is still being cleaned up (see 'drainSessions').
 serveListener :: ServerConfig -> Lifecycle -> Socket -> IO ()
 serveListener config lifecycle listener = do
   initialiseState config
@@ -219,10 +247,50 @@ serveListener config lifecycle listener = do
   -- Later clients are refused, as they are once the C++ listening process is
   -- gone.  The socket file stays, as it does there.
   closeSocket listener
-  atomically $ do
-    sessions <- readTVar (lifecycleSessions lifecycle)
-    workers <- goalWorkers shared
-    check (Map.null sessions && workers == 0)
+  drainSessions lifecycle shared
+
+-- | Wait for an orderly stop to complete: no session still has work in
+-- flight, no daemon-owned goal worker is still running, and every session
+-- has left the table (so its temporary roots, store handle and socket
+-- have been cleaned up by its own thread).
+--
+-- A session is busy while it executes an operation ('sessionBusy') or
+-- holds locks or children ('sessionHeld'); a build in flight inside a
+-- goal worker is busy work even when its starter has gone.  An idle
+-- session is shut down -- its blocked read wakes with end-of-file, its
+-- cleanups run, and it leaves the table -- rather than waited on: it may
+-- be a container shell that will never disconnect on its own, and a stop
+-- that waits for it would never complete.  The snapshot is retaken after
+-- every change, so a session that finishes its operation during the drain
+-- becomes the next one shut down.  The snapshot and the shutdown are not
+-- atomic together: a session that starts an operation in between has that
+-- turn fail with a broken connection on a daemon that is stopping anyway;
+-- its locks and children are released by the same cleanups, and any goal
+-- it started outlives it in its worker, which this wait still covers.
+drainSessions :: Lifecycle -> Shared -> IO ()
+drainSessions lifecycle shared = go
+  where
+    go = do
+      (settled, idle, before) <- atomically observe
+      forM_ idle shutdownSocket
+      unless settled $ do
+        atomically $ do
+          (_, _, now) <- observe
+          check (now /= before)
+        go
+    observe = do
+      sessions <- readTVar (lifecycleSessions lifecycle)
+      workers <- goalWorkers shared
+      rows <- mapM (\session -> (,,)
+                    <$> readTVar (sessionBusy session)
+                    <*> readTVar (sessionHeld session)
+                    <*> pure session)
+                (Map.elems sessions)
+      let idle = [sessionSocket session
+                  | (busy, held, session) <- rows, busy == 0, Map.null held]
+          token = (workers, [(sessionNumber session, busy, Map.size held)
+                              | (busy, held, session) <- rows])
+      pure (Map.null sessions && workers == 0, idle, token)
 
 -- | The first two steps of the C++ LocalStore constructor
 -- (local-store.cc:72-73), which every other one follows: create the store
@@ -381,27 +449,34 @@ handleConnection config session store client settingsRef rootFd rootPath = do
       case next of
         Left (_ :: IOError) -> pure ()
         Right operation -> do
-          result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
-          case result of
-            Left exception -> do
-              reportOperation (show operation) exception
-              case fromException exception of
-                Just Collector.GCLimitReached -> throwIO exception
-                Nothing -> case fromException exception of
-                  -- The client is gone; ending the connection is the whole
-                  -- response (there is nobody left to write an error to).
-                  Just Collector.ClientGone -> throwIO exception
-                  Nothing -> pure ()
-              case fromException exception of
-                Just refusal@(InvalidOperation _) ->
-                  -- Tell the client and end the connection.
-                  writeSocket client (encodeInt stderrError <> encodeString (C.pack (show refusal)) <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
-                Nothing -> do
-                  case fromException exception of
-                    Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
-                    Nothing -> writeSocket client (encodeInt stderrError <> encodeString (C.pack (show (exception :: SomeException))) <> encodeInt 1)
-                  loop clientVersion
-            Right () -> loop clientVersion
+          -- The whole turn -- dispatch and its result -- is bracketed as
+          -- busy, so a stop knows this session is not the idle one it may
+          -- close: it is either blocked above in the read (idle), or in
+          -- here finishing an operation whose result is still owed.
+          again <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
+            result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
+            case result of
+              Left exception -> do
+                reportOperation (show operation) exception
+                case fromException exception of
+                  Just Collector.GCLimitReached -> throwIO exception
+                  Nothing -> case fromException exception of
+                    -- The client is gone; ending the connection is the whole
+                    -- response (there is nobody left to write an error to).
+                    Just Collector.ClientGone -> throwIO exception
+                    Nothing -> pure ()
+                case fromException exception of
+                  Just refusal@(InvalidOperation _) -> do
+                    -- Tell the client and end the connection.
+                    writeSocket client (encodeInt stderrError <> encodeString (C.pack (show refusal)) <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
+                    pure False
+                  Nothing -> do
+                    case fromException exception of
+                      Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
+                      Nothing -> writeSocket client (encodeInt stderrError <> encodeString (C.pack (show (exception :: SomeException))) <> encodeInt 1)
+                    pure True
+              Right () -> pure True
+          when again (loop clientVersion)
 
 dispatch :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> Word32 -> Word32 -> IO ()
 dispatch config session store client settingsRef rootFd rootPath clientVersion operation = case operation of

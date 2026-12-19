@@ -12,6 +12,7 @@ module Goonix.Store.Socket
   , acceptSocketUnless
   , fromFd
   , closeSocket
+  , shutdownSocket
   , readSocket
   , writeSocket
   , peerUid
@@ -26,7 +27,7 @@ import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay, threadWait
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (STM, atomically, orElse)
 import Control.Exception (IOException, catch, finally, throwIO)
-import Control.Monad (forever)
+import Control.Monad (forever, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -55,6 +56,7 @@ foreign import ccall unsafe "goonix_peer_pid" c_peer_pid :: CInt -> Ptr CInt -> 
 foreign import ccall unsafe "goonix_is_tcp" c_is_tcp :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_is_listening" c_is_listening :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_peek_socket" c_peek_socket :: CInt -> IO CInt
+foreign import ccall unsafe "shutdown" c_shutdown :: CInt -> CInt -> IO CInt
 
 listenUnix :: RawFilePath -> IO Socket
 listenUnix path = (\fd -> Socket (Fd fd) Nothing) <$> do
@@ -126,6 +128,15 @@ fromFd fd = Socket fd Nothing
 
 closeSocket :: Socket -> IO ()
 closeSocket (Socket fd _) = closeFd fd
+
+-- | Shut down both directions of a socket without closing its descriptor.
+-- A peer thread blocked in a read wakes with end-of-file (so its owner can
+-- run its cleanups and be the one to close the descriptor); closing the
+-- descriptor from another thread would not reliably wake it.  Errors
+-- (already shut down, not connected) are ignored: the caller's intent --
+-- the peer is going away -- is already satisfied.
+shutdownSocket :: Socket -> IO ()
+shutdownSocket (Socket (Fd raw) _) = void (c_shutdown raw 2)
 
 -- Read up to @size@ bytes, waiting through the GHC IO manager when the socket is
 -- non-blocking and empty.  A raw blocking fdRead would hold this thread's GHC
