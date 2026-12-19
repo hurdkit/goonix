@@ -90,6 +90,17 @@
     (and (names-extra? exp)
          (outputs-of-two exp))))
 
+(test-equal "environment-variable and named output together"
+  (list (object->string (derivation->output-path
+                         (package-derivation %store two)))
+        '("extra" "out"))
+  (let* ((exp #~(begin
+                  (symlink #$(gexp-input two "extra") #$output)
+                  (display #$(environment-variable "TWO" two))))
+         (lowered (lowered exp)))
+    (list (assoc-ref (lowered-gexp-environment lowered) "TWO")
+          (and (names-extra? exp) (outputs-of-two exp)))))
+
 (test-equal "file-append over a gexp-input: the output is an input"
   '("extra" "out")
   (let ((exp #~(symlink #$(file-append (gexp-input two "extra") "/x")
