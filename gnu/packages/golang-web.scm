@@ -1431,7 +1431,7 @@ backwards-compatibility is mostly given.")
     (synopsis "Netlify's _redirects file format parser")
     (description
      "This package provides a Go redirect format parser to match Netlify's
-@code{https://www.netlify.com/docs/redirects/, format} plus a compatible
+@url{https://www.netlify.com/docs/redirects/, format} plus a compatible
 unparser.")
     (license license:bsd-0)))
 
@@ -1688,6 +1688,34 @@ Gemini clients and servers.")
 2019.")
     (license license:expat)))
 
+(define-public go-git-xenrox-net-xenrox-gqlclient
+  (package
+    (name "go-git-xenrox-net-xenrox-gqlclient")
+    (version "0.0.0-20261013122745-4b10ed6de33b")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://git.xenrox.net/~xenrox/gqlclient")
+              (commit (go-version->git-ref version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "10arbrlbmygyln14rlm3jvzgqz1xbxlcxw8l8nxrn4d45whvgj9k"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "git.xenrox.net/~xenrox/gqlclient"
+      #:embed-files #~(list ".*\\.graphql")))
+    (propagated-inputs
+     (list go-github-com-dave-jennifer
+           go-github-com-vektah-gqlparser-v2))
+    (home-page "https://git.xenrox.net/~xenrox/gqlclient")
+    (synopsis "GraphQL client and code generator for Go")
+    (description
+     "This package provides a @code{GraphQL} client and code generator for Go.
+It's a fork of @url{https://git.sr.ht/~emersion/gqlclient}.")
+    (license license:expat)))
+
 (define-public go-gitea-com-xorm-sqlfiddle
   (package
     (name "go-gitea-com-xorm-sqlfiddle")
@@ -1852,7 +1880,7 @@ It's an alternative fork of @url{https://github.com/go-fed/httpsig}.")
 (define-public go-github-com-99designs-gqlgen
   (package
     (name "go-github-com-99designs-gqlgen")
-    (version "0.17.86")
+    (version "0.17.98")
     (source
      (origin
        (method git-fetch)
@@ -1861,10 +1889,11 @@ It's an alternative fork of @url{https://github.com/go-fed/httpsig}.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1yv97h2c75f2b5w4x4xjflzypgi5irsxadzckckbb94bdn2pylyy"))))
+        (base32 "1ayh3c74icg96x11mnmbbc4mplh1abvan22n7vcwsqrb3r4jxnqr"))))
     (build-system go-build-system)
     (arguments
      (list
+      #:skip-build? #t
       #:import-path "github.com/99designs/gqlgen"
       #:embed-files
       #~(list "bash_autocomplete" "powershell_autocomplete.ps1"
@@ -1873,64 +1902,54 @@ It's an alternative fork of @url{https://github.com/go-fed/httpsig}.")
       #~(list "-skip"
               (string-join
                ;; These tests require network access.
-               (list "TestAltairHandler_Integrity"
-                     "TestApolloSandboxHandler_Integrity"
+               (list "TestApolloSandboxHandler_Integrity"
                      "TestHandler_Integrity"
-                     ;; These tests fail due to the way our go-build-system
-                     ;; unpacks and lays out the source code.
-                     "TestImportPathForDir"
-                     "TestRewriter/out_of_scope_dir"
-                     ;; Commenting out autobind generates the modules
-                     ;; necessary for these tests. See discussion at
-                     ;; https://github.com/99designs/gqlgen/issues/1765 But
-                     ;; then, go mod tidy fails probably because we disable
-                     ;; modules in our go-build-system by setting
-                     ;; GO111MODULE=off.
+                     "TestAltairHandler_Integrity"
+                     ;; GO111MODULE=on is required.
+                     "TestGenerate"
+                     "TestLayoutFollowSchema"
+                     "TestLayoutFollowSchemaWithCustomFilename"
+                     "TestModelGeneration"
+                     ;; generating core failed: unable to load <...>
                      "TestAutobinding"
                      "TestCodeGeneration"
                      "TestCodeGenerationFederation2"
-                     "TestGenerate"
-                     "TestGenerateWithSchemaMutator"
                      "TestInjectSourceLate"
                      "TestModelGenerationDirectiveEmbedding"
                      "TestNoEntities"
-                     "TestWithEntities")
+                     "TestPerformanceOptionsIndividually"
+                     "TestPerformanceOptionsWithAutobind"
+                     "TestWithEntities"
+                     ;; Should be empty, but was github.com/99designs
+                     "TestImportPathForDir"
+                     "TestRewriter/out_of_scope_dir")
                "|"))
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'fix-permissions
-            (lambda* (#:key import-path #:allow-other-keys)
-              (with-directory-excursion (string-append "src/" import-path)
-                ;; Make some go files writable. Some tests fail when they are
-                ;; not.
-                (for-each (lambda (file)
-                            (chmod file #o644))
-                          (append (find-files "plugin" "^schema.custom.go$")
-                                  (find-files "plugin" "^schema.resolvers.go$")
-                                  (find-files "plugin" "^generated\\.go$")
-                                  (find-files "plugin" "^generated_[^.]*\\.go$")))))))))
+          (add-before 'check 'pre-check
+            (lambda _
+              (setenv "GODEBUG" "asynctimerchan=0")
+              (setenv "GOTOOLCHAIN" "local"))))))
     (native-inputs
-     (list go-github-com-matryer-moq))
+     (list go-github-com-mattn-go-isatty
+           go-github-com-stretchr-testify
+           go-github-com-urfave-cli-v3))
     (propagated-inputs
-     (list go-github-com-go-viper-mapstructure-v2
+     (list go-github-com-coder-websocket
+           go-github-com-go-viper-mapstructure-v2
            go-github-com-goccy-go-yaml
            go-github-com-google-uuid
-           go-github-com-gorilla-websocket
            go-github-com-hashicorp-golang-lru-v2
-           go-github-com-kevinmbeaulieu-eq-go
            go-github-com-logrusorgru-aurora-v4
            go-github-com-mattn-go-colorable
-           go-github-com-mattn-go-isatty
-           go-github-com-puerkitobio-goquery
            go-github-com-sosodev-duration
-           go-github-com-stretchr-testify
-           go-github-com-urfave-cli-v3
            go-github-com-vektah-gqlparser-v2
+           go-golang-org-x-net
+           go-golang-org-x-sync
            go-golang-org-x-text
            go-golang-org-x-tools
-           go-google-golang-org-protobuf
-           go-gopkg-in-yaml-v3))
-    (home-page "https://github.com/99designs/gqlgen")
+           go-google-golang-org-protobuf))
+    (home-page "https://gqlgen.com/")
     (synopsis "Go GraphQL server library")
     (description
      "gqlgen is a @command{go generate} based GraphQL server library.  It
@@ -2004,6 +2023,30 @@ Definition Language.")
 fragments of HTML and compose them to create screens, pages, documents, or
 apps.")
     (license license:expat)))
+
+(define-public go-github-com-ajg-form
+  (package
+    (name "go-github-com-ajg-form")
+    (version "1.9.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/ajg/form")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "02xyc2pjdyr94bg2xq3b07i9n8wy953045h5xbv13a0xa4g1khw9"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/ajg/form"))
+    (home-page "https://github.com/ajg/form")
+    (synopsis "Form Encoding & Decoding package for Go")
+    (description
+     "@code{form} is a Go library for encoding and decoding
+@code{application/x-www-form-urlencoded} data.")
+    (license license:bsd-3)))
 
 (define-public go-github-com-aki237-nscjar
   (package
@@ -4825,51 +4868,6 @@ differentiate between installs of Mozilla software in @code{installs.ini} and
 network,using GOCACHEPROG.")
     (license license:bsd-3)))
 
-(define-public go-github-com-brianvoe-gofakeit-v6
-  (package
-    (name "go-github-com-brianvoe-gofakeit-v6")
-    (version "6.28.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/brianvoe/gofakeit")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0yg33zl0vf54g0lhb4qvhl3ncicfcj2mij111wh5wzwydsqyqzk7"))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/brianvoe/gofakeit/v6"
-      #:test-flags
-      #~(list "-vet=off"
-              "-skip" (string-join
-                       ;; Some random mismatch in example tests.
-                       (list "ExampleCar"
-                             "ExampleCreditCard"
-                             "ExampleCreditCardExp"
-                             "ExampleDate"
-                             "ExampleFaker_Car"
-                             "ExampleFaker_CreditCard"
-                             "ExampleFaker_CreditCardExp"
-                             "ExampleFaker_Date"
-                             "ExampleFaker_FirefoxUserAgent"
-                             "ExampleFaker_Person"
-                             "ExampleFaker_SQL"
-                             "ExampleFaker_Year"
-                             "ExampleFirefoxUserAgent"
-                             "ExamplePerson"
-                             "ExampleSQL"
-                             "ExampleYear"
-                             "TestStructToDateTime")
-                       "|"))))
-    (home-page "https://github.com/brianvoe/gofakeit")
-    (synopsis "Random fake data generator written in Go")
-    (description
-     "This package provides a set of functions that generate random data.")
-    (license license:expat)))
-
 (define-public go-github-com-brianvoe-gofakeit-v7
   (package
     (name "go-github-com-brianvoe-gofakeit-v7")
@@ -6257,7 +6255,7 @@ supported plugins.")
 (define-public go-github-com-containernetworking-plugins
   (package
     (name "go-github-com-containernetworking-plugins")
-    (version "1.9.0")
+    (version "1.10.0")
     (source
      (origin
        (method git-fetch)
@@ -6266,11 +6264,7 @@ supported plugins.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0l3jgbizq0yaxld07hsdbh6ix2w6i789101ddk0ldnsmr93jg6ni"))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            (delete-file-recursively "vendor")))))
+        (base32 "0f3446777lrlz5pvmswviwrzxiwbbwqv9y8rjvcwkxw0dzqmh3r5"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -7994,36 +7988,6 @@ building with WebAssembly.")
      "Package router is a trie based high performance HTTP request router.")
     (license license:bsd-3)))
 
-(define-public go-github-com-fasthttp-websocket
-  (package
-    (name "go-github-com-fasthttp-websocket")
-    (version "1.5.12")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/fasthttp/websocket")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "04xjsp0ypg9dfalwzk75dwj66ij59rky9gj4k47fwbwgvh5pys5c"))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/fasthttp/websocket"
-      #:skip-build? #t))
-    (propagated-inputs
-     (list go-github-com-klauspost-compress
-           go-github-com-savsgio-gotils
-           go-github-com-valyala-fasthttp
-           go-golang-org-x-net))
-    (home-page "https://github.com/fasthttp/websocket")
-    (synopsis "WebSocket implementation for fasthttp")
-    (description
-     "Package websocket implements the @code{WebSocket} protocol defined in
-@url{https://rfc-editor.org/rfc/rfc6455.html, RFC 6455} for fasthttp.")
-    (license license:bsd-2)))
-
 (define-public go-github-com-felixge-httpsnoop
   (package
     (name "go-github-com-felixge-httpsnoop")
@@ -8086,7 +8050,7 @@ Filen}, an encrypted cloud storage, for Go.")
 (define-public go-github-com-files-com-files-sdk-go-v3
   (package
     (name "go-github-com-files-com-files-sdk-go-v3")
-    (version "3.3.95")
+    (version "3.3.353")
     (source
      (origin
        (method git-fetch)
@@ -8095,7 +8059,7 @@ Filen}, an encrypted cloud storage, for Go.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "19mxsybv9lyq57nf5xvll41g7f6z90lq9hrdx1p4w20mj0f51wyj"))))
+        (base32 "1mlk2zll71xb0l9nds8fbxbmlwfqhm96w5ab6hldqfj11dcr1z06"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -8115,14 +8079,14 @@ Filen}, an encrypted cloud storage, for Go.")
            go-github-com-dustin-go-humanize
            go-github-com-hashicorp-go-retryablehttp
            go-github-com-hashicorp-golang-lru-v2
-           go-github-com-lpar-date
+           go-github-com-lpar-calendar
            go-github-com-panjf2000-ants-v2
+           go-github-com-quic-go-quic-go
            go-github-com-sabhiram-go-gitignore
            go-github-com-samber-lo
            go-github-com-winfsp-cgofuse
            go-golang-org-x-sync
            go-golang-org-x-sys
-           go-golang-org-x-text
            go-moul-io-http2curl-v2))
     (home-page "https://github.com/Files-com/files-sdk-go")
     (synopsis "Files.com Go Client")
@@ -8669,6 +8633,31 @@ decompose request handling into many smaller layers.")
 as defined by @url{http://www.w3.org/TR/cors/}.")
     (license license:expat)))
 
+(define-public go-github-com-go-chi-render
+  (package
+    (name "go-github-com-go-chi-render")
+    (version "1.0.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/go-chi/render")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0ncbmwaijnrp5pphgd80qyb8z5z1s7l0zb5zcgvg4mn8rh5fhy86"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/go-chi/render"))
+    (propagated-inputs (list go-github-com-ajg-form))
+    (home-page "https://github.com/go-chi/render")
+    (synopsis "HTTP request/response payload management library for Go")
+    (description
+     "@code{render} is a Go package for managing HTTP request and response
+payloads.")
+    (license license:expat)))
+
 (define-public go-github-com-go-fed-httpsig
   (package
     (name "go-github-com-go-fed-httpsig")
@@ -8871,6 +8860,31 @@ objects and arrays.")
     (synopsis "LDAP v3 functionality for Go")
     (description "This package provides basic LDAP v3 functionality in the Go
 language.")
+    (license license:expat)))
+
+(define-public go-github-com-go-ldap-ldif
+  (package
+    (name "go-github-com-go-ldap-ldif")
+    (version "0.0.0-20260814080914-716cb106d6e4")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/go-ldap/ldif")
+              (commit (go-version->git-ref version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0p7p7skq3qh8j31cjpygq27qk2janrf51x2ybqw7yr9yljbqf2g5"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/go-ldap/ldif"))
+    (propagated-inputs (list go-github-com-go-ldap-ldap-v3))
+    (home-page "https://github.com/go-ldap/ldif")
+    (synopsis "Utilities for working with ldif data")
+    (description
+     "Go utility package for working with ldif data that implements most of
+RFC 2849.")
     (license license:expat)))
 
 (define-public go-github-com-go-openapi-analysis
@@ -9818,7 +9832,7 @@ protocol as specified in @url{https://rfc-editor.org/rfc/rfc6455.html, RFC
     (home-page "https://github.com/gofiber/fiber")
     (synopsis "Express inspired web framework written in Golang")
     (description
-     "Package fiber is an @code{https://github.com/expressjs/express, Express}
+     "Package fiber is an @url{https://github.com/expressjs/express, Express}
 inspired web framework built on top of Fasthttp, the fastest HTTP engine for
 Go.  Designed to ease things up for fast development with zero memory
 allocation and performance in mind.")
@@ -10246,61 +10260,6 @@ Protocol (DAP) specification.")
     (description "@code{go-github} is a Go client library for accessing the
 GitHub API v3.")
     (license license:bsd-3)))
-
-;; For chezmoi@2.1.0
-(define-public go-github-com-google-go-github-v36
-  (package
-    (inherit go-github-com-google-go-github-v31)
-    (name "go-github-com-google-go-github-v36")
-    (version "36.0.0")
-    (source
-     (origin
-       (inherit (package-source go-github-com-google-go-github-v31))
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/google/go-github")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "041a1rmi7pipimxiwjnsd0dngzb4djmcz8a8x4xv53d3373szaj6"))))
-    (arguments
-     (substitute-keyword-arguments arguments
-       ((#:import-path _) "github.com/google/go-github/v36")))
-    (native-inputs
-     (list go-github-com-google-go-cmp))))
-
-(define-public go-github-com-google-go-github-v50
-  (package
-    (inherit go-github-com-google-go-github-v31)
-    (name "go-github-com-google-go-github-v50")
-    (version "50.2.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/google/go-github")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "11qzikm988zfzs6g70lbdjfhw7kdndagahg0q2bkn2ibq2c47xxp"))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; Submodules with their own go.mod files and packaged separately:
-            ;;
-            ;; - github.com/google/go-github/scrape
-            (delete-file-recursively "scrape")
-            (delete-file-recursively "update-urls")))))
-    (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-google-go-github-v31)
-       ((#:import-path _) "github.com/google/go-github/v50")))
-    (native-inputs
-     (list go-github-com-google-go-cmp))
-    (propagated-inputs
-     (list go-github-com-google-go-querystring
-           go-github-com-protonmail-go-crypto
-           go-golang-org-x-oauth2))))
 
 (define-public go-github-com-google-go-github-v61
   (package
@@ -12839,35 +12798,23 @@ priority and bandwidth.")
 (define-public go-github-com-internxt-rclone-adapter
   (package
     (name "go-github-com-internxt-rclone-adapter")
-    (version "0.0.0-20260904121407-404a75f3d031")
+    (version "0.1.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
               (url "https://github.com/internxt/rclone-adapter")
-              (commit (go-version->git-ref version))))
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0xpqgidscznbmy8na9pflbv1l9wabcgah8i4jzjral3v2zk7l88s"))))
+        (base32 "083f804fls4iaz5wvv45l412isq67w1ld5ijbmrlb3nmg8i9bzd2"))))
     (build-system go-build-system)
     (arguments
      (list
       #:skip-build? #t
-      #:import-path "github.com/internxt/rclone-adapter"
-      #:test-flags
-      #~(list "-skip" (string-join
-                       ;; Network access is required for the tests.
-                       (list "TestDownloadFile"
-                             "TestGenerateFileKey"
-                             "TestFinishUpload"
-                             "TestRefreshToken"
-                             "TestFinishMultipartUpload"
-                             "TestStartUpload")
-                       "|"))))
+      #:import-path "github.com/internxt/rclone-adapter"))
     (propagated-inputs
-     (list go-github-com-tyler-smith-go-bip39
-           go-golang-org-x-crypto
-           go-golang-org-x-image))
+     (list go-golang-org-x-crypto go-golang-org-x-image))
     (home-page "https://github.com/internxt/rclone-adapter")
     (synopsis "Internxt Drive API in Go")
     (description
@@ -13418,7 +13365,7 @@ geared towards parsing MIME encoded emails.")
 (define-public go-github-com-jlaffaye-ftp
   (package
     (name "go-github-com-jlaffaye-ftp")
-    (version "0.2.0")
+    (version "0.2.4")
     (source
      (origin
        (method git-fetch)
@@ -13427,12 +13374,11 @@ geared towards parsing MIME encoded emails.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0z9d1dxhx351158a22a08qbnfql7a1cajg6v3zm82m2rnp17ahir"))))
+        (base32 "13zj5fxzlfx26zjrdgsmy65ijaxv58v1l69bl7l889kv7k67523g"))))
     (build-system go-build-system)
     (arguments
      (list
-      #:import-path "github.com/jlaffaye/ftp"
-      #:test-flags #~(list "-vet=off")))
+      #:import-path "github.com/jlaffaye/ftp"))
     (native-inputs
      (list go-github-com-stretchr-testify))
     (propagated-inputs
@@ -17194,8 +17140,7 @@ github.com/ooni/probe-cli.")
               "-skip" (string-join
                        ;; Skip benchmark and tests requiring network access.
                        (list ".*Bench.*"
-                             "Test405StatusCodev0"
-                             "Test405StatusCodev1"
+                             "Test405StatusCodev"
                              "TestAuthorization"
                              "TestAuthorizationUsesInterQueryCache"
                              "TestBadQueryV1"
@@ -17216,11 +17161,18 @@ github.com/ooni/probe-cli.")
                              "TestEnable.*"
                              "TestExtraAuthorizerRoutes"
                              "TestExtraMiddleware"
+                             "TestGraphQLParseAndVerify"
+                             "TestGraphQLParseObject"
+                             "TestGraphQLParseQuery"
                              "TestGraphQLParseSchemaAlloc"
+                             "TestGraphQLParseString"
+                             "TestJSONSerialization"
                              "TestOTLP.*"
                              "TestPolicies.*"
                              "TestPostPartialChecks"
                              "TestQuery.*"
+                             "TestRego"
+                             "TestRegoWith"
                              "TestRequest.*"
                              "TestRunServer.*"
                              "TestSSOCredentialService"
@@ -17228,8 +17180,7 @@ github.com/ooni/probe-cli.")
                              "TestSocketHTTPGetRequest"
                              "TestStatusV1"
                              "TestStatusV1MetricsWithSystemAuthzPolicy"
-                             "TestUnversionedGet.*"
-                             "TestUnversionedPost"
+                             "TestUnversioned.*"
                              "TestV1Pretty")
                        "|"))))
     (native-inputs
@@ -17495,7 +17446,7 @@ Go.  @url{https://zipkin.io/, Zipkin} is a distributed tracing system.")
 (define-public go-github-com-oracle-oci-go-sdk-v65
   (package
     (name "go-github-com-oracle-oci-go-sdk-v65")
-    (version "65.104.1")
+    (version "65.129.0")
     (source
      (origin
        (method git-fetch)
@@ -17504,22 +17455,21 @@ Go.  @url{https://zipkin.io/, Zipkin} is a distributed tracing system.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1d8mpawbk29s28pb269fkmgqgdv4ypwk3a26hmm2amgn4vsaaqj2"))
+        (base32 "1wsi4dbfbf0nyvc1yvpcridl4hkzwq6xlvcaxzzljaf41686l4h4"))
        (modules '((guix build utils)))
        (snippet
         #~(begin
-            ;; Submodules with their own go.mod files and packaged separately:
-            ;;
-            ;; - example.com/faas/test-go-func
-            (delete-file-recursively "example/example_resource_principal_function")))))
+            ;; Submodules with their own go.mod files and packaged separately.
+            (delete-file-recursively
+             "example/example_resource_principal_function")))))
     (build-system go-build-system)
     (arguments
      (list
       #:import-path "github.com/oracle/oci-go-sdk/v65"
       #:test-flags
-      #~(list "-vet=off" ;Go@1.24 forces vet, but tests are not ready yet.
-              ;; panic: runtime error: invalid memory address or nil
-              ;; pointer dereference
+      #~(list "-vet=off"
+              ;; panic: runtime error: invalid memory address or nil pointer
+              ;; dereference
               "-skip" "TestUpload.*")
       #:phases
       #~(modify-phases %standard-phases
@@ -17548,7 +17498,8 @@ Go.  @url{https://zipkin.io/, Zipkin} is a distributed tracing system.")
      (list go-github-com-stretchr-testify))
     (propagated-inputs
      (list go-github-com-gofrs-flock
-           go-github-com-sony-gobreaker
+           go-github-com-sony-gobreaker-v2
+           go-github-com-thalesgroup-crypto11
            go-github-com-youmark-pkcs8))
     (home-page "https://github.com/oracle/oci-go-sdk")
     (synopsis "Oracle Cloud Infrastructure Golang SDK")
@@ -18962,7 +18913,7 @@ specification document.
 Features:
 @itemize
 @item implementation of @url{https://w3c.github.io/webrtc-pc/,webrtc-pc} and
-@code{https://www.w3.org/TR/webrtc-stats/,webrtc-stats}
+@url{https://www.w3.org/TR/webrtc-stats/,webrtc-stats}
 @item DataChannels
 @item Send/Receive audio and video
 @item Renegotiation
@@ -19830,7 +19781,7 @@ clone of @url{https://github.com/henrybear327/go-proton-api}.")
 (define-public go-github-com-rclone-gofakes3
   (package
     (name "go-github-com-rclone-gofakes3")
-    (version "0.0.9")
+    (version "0.0.12")
     (source
      (origin
        (method git-fetch)
@@ -19839,7 +19790,7 @@ clone of @url{https://github.com/henrybear327/go-proton-api}.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1yk04jsq56bqgwma2ifj14kd4vrv447ivf6x7k3kaiiyzb9xf31d"))))
+        (base32 "0fvj2srp9qrl9j17jgpzmqvzsmgmpmfdbivjyj9cdfrx1hq7bb7n"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -20189,59 +20140,6 @@ platform.")
      "This package provides a lightweight and efficient shadowsocks
 implementation with sing.")
     (license license:gpl3+)))
-
-(define-public go-github-com-santhosh-tekuri-jsonschema-v5
-  (package
-    (name "go-github-com-santhosh-tekuri-jsonschema-v5")
-    (version "5.3.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/santhosh-tekuri/jsonschema")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0fjklx6sik1pp4qpmzsvwfmavd1m9pcsyap1wvajhm2d8wx3vnh0"))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; Submodules with their own go.mod files and packaged separately.
-            (delete-file-recursively "cmd")))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/santhosh-tekuri/jsonschema/v5"
-      #:test-flags
-      ;; Figure out why these test patterns fail.
-      #~(list "-skip" "TestDraft2020"
-              "-vet=off")
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'copy-json-schema-specs
-            (lambda* (#:key import-path #:allow-other-keys)
-              (with-directory-excursion (string-append "src/" import-path)
-                (copy-recursively
-                 (string-append #$(this-package-native-input
-                                   "specification-json-schema-test-suite")
-                                "/share/tests")
-                 "testdata/JSON-Schema-Test-Suite/tests")
-                (copy-recursively
-                 (string-append #$(this-package-native-input
-                                   "specification-json-schema-test-suite")
-                                "/share/remotes")
-                 "testdata/JSON-Schema-Test-Suite/remotes"))))
-          (add-after 'check 'remove-json-schema-specs
-            (lambda* (#:key import-path #:allow-other-keys)
-              (with-directory-excursion (string-append "src/" import-path)
-                (delete-file-recursively "testdata")))))))
-    (native-inputs
-     (list specification-json-schema-test-suite))
-    (home-page "https://github.com/santhosh-tekuri/jsonschema")
-    (synopsis "JSONSchema validation using Golang")
-    (description
-     "Package jsonschema provides json-schema compilation and validation.")
-    (license license:asl2.0)))
 
 (define-public go-github-com-santhosh-tekuri-jsonschema-v6
   (package
@@ -22782,7 +22680,7 @@ AWS SDK.")
     (synopsis "Netlify's _redirects file format parser")
     (description
      "This package provides a Go redirect format parser to match Netlify's
-@code{https://www.netlify.com/docs/redirects/, format}.")
+@url{https://www.netlify.com/docs/redirects/, format}.")
     (license license:expat)))
 
 (define-public go-github-com-tmc-grpc-websocket-proxy
@@ -23404,26 +23302,28 @@ and is designed to be accessible to both humans and machines.")
 (define-public go-github-com-vektah-gqlparser-v2
   (package
     (name "go-github-com-vektah-gqlparser-v2")
-    (version "2.5.31")
+    (version "2.5.64")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/vektah/gqlparser")
-             (commit (string-append "v" version))))
+              (url "https://github.com/vektah/gqlparser")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1fg0p4q4ryh59jrcdbzh6kvs98525dhj52xc6d2r3yhsgbjm3qns"))))
+        (base32 "09svd1v5h6w5ql45bprsa4snwinchp45f3sqpmfvi87bzb50ljk2"))
+       (snippet
+        #~(begin (use-modules (guix build utils))
+                 (delete-file-recursively "proptest")))))
     (build-system go-build-system)
     (arguments
      (list
       #:import-path "github.com/vektah/gqlparser/v2"))
     (native-inputs
-     (list go-github-com-andreyvit-diff
-           go-github-com-stretchr-testify))
+     (list go-github-com-stretchr-testify))
     (propagated-inputs
      (list go-github-com-agnivade-levenshtein
-           go-gopkg-in-yaml-v3))
+           go-go-yaml-in-yaml-v3))
     (home-page "https://github.com/vektah/gqlparser")
     (synopsis "Port of the parser from @code{graphql-js} into golang")
     (description
@@ -24416,31 +24316,6 @@ https://openid.net/developers/how-connect-works/}.")
 interact with GitLab in a simple and uniform way.")
     (license license:asl2.0)))
 
-;; git-bug fails to build with the latest
-;; go-gitlab-com-gitlab-org-api-client-go. So, we package this version. See
-;; the git-bug package for details.
-(define-public go-gitlab-com-gitlab-org-api-client-go-0.116
-  (hidden-package
-   (package
-     (inherit go-gitlab-com-gitlab-org-api-client-go)
-     (name "go-gitlab-com-gitlab-org-api-client-go")
-     (version "0.116.0")
-     (source
-      (origin
-        (method git-fetch)
-        (uri (git-reference
-               (url "https://gitlab.com/gitlab-org/api/client-go")
-               (commit (string-append "v" version))))
-        (file-name (git-file-name name version))
-        (sha256
-         (base32 "0cajw57mcsgf0b8xk8z0bgfqsmz7wp7dwzwyapvdxn8a9kqzx59r"))))
-     (arguments
-      (substitute-keyword-arguments
-          (package-arguments go-gitlab-com-gitlab-org-api-client-go)
-        ((#:phases phases #~%standard-phases)
-         #~(modify-phases #$phases
-             (delete 'remove-examples))))))))
-
 (define-public go-gitlab-com-gitlab-org-api-client-go-v2
   (package
     (inherit go-gitlab-com-gitlab-org-api-client-go)
@@ -24532,7 +24407,7 @@ Go.")
 (define-public go-gitlab-torproject-org-tpo-anti-censorship-pluggable-transports-lyrebird
   (package
     (name "go-gitlab-torproject-org-tpo-anti-censorship-pluggable-transports-lyrebird")
-    (version "0.9.0")
+    (version "0.10.0")
     (source
      (origin
        (method git-fetch)
@@ -24541,7 +24416,7 @@ Go.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0qzwkjlsn4jg02hzsqhayqy64njd7ps3csb9n8ni2q2vlqmlcg7b"))))
+        (base32 "1k6wf8xc11aa6vbrj3i1d4a89jqm43mxnnmcj0nqswy0dc5wdjhk"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -26455,7 +26330,7 @@ OpenTelemetry API.")))
     (description
      "This package provides Go code follows the stability guarantees as
 defined in
-@code{https://github.com/open-telemetry/opentelemetry-proto?tab=readme-ov-file#maturity-level,
+@url{https://github.com/open-telemetry/opentelemetry-proto?tab=readme-ov-file#maturity-level,
 maturity level}.")
     (license license:asl2.0)))
 
@@ -28550,6 +28425,19 @@ carries no encryption keys and cannot decode the traffic that it proxies.")))
        ((#:unpack-path _ "") "github.com/bradfitz/go-tool-cache")))
     (native-inputs
      (package-propagated-inputs go-github-com-bradfitz-go-tool-cache))
+    (propagated-inputs '())))
+
+(define-public gqlgen
+  (package/inherit go-github-com-99designs-gqlgen
+    (name "gqlgen")
+    (arguments
+     (substitute-keyword-arguments arguments
+       ((#:install-source? _ #t) #f)
+       ((#:skip-build? _ #t) #f)
+       ((#:tests? _ #t) #f)))
+    (native-inputs
+     (append (package-native-inputs go-github-com-99designs-gqlgen)
+             (package-propagated-inputs go-github-com-99designs-gqlgen)))
     (propagated-inputs '())))
 
 (define-public menshen

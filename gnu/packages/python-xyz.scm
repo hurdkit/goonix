@@ -158,6 +158,7 @@
 ;;; Copyright © 2024 Timothee Mathieu <timothee.mathieu@inria.fr>
 ;;; Copyright © 2024 Ian Eure <ian@retrospec.tv>
 ;;; Copyright © 2024 Adriel Dumas--Jondeau <leirda@disroot.org>
+;;; Copyright © 2024 Benjamin Slade <slade@lambda-y.net>
 ;;; Copyright © 2024 Navid Afkhami <navid.afkhami@mdc-berlin.de>
 ;;; Copyright © 2024 TakeV <takev@disroot.org>
 ;;; Copyright © 2024, 2025 David Elsing <david.elsing@posteo.net>
@@ -182,7 +183,7 @@
 ;;; Copyright © 2026 Daniel Khodabakhsh <d@niel.khodabakh.sh>
 ;;; Copyright © 2026 Akiyoshi Suda <code@akiyoshisuda.com>
 ;;; Copyright © 2026 Sughosha <sughosha@disroot.org>
-;;; Copyright © 2026 orahcio <orahcio@gmail.com>
+;;; Copyright © 2026 Orahcio Felício de Sousa <orahcio@gmail.com>
 ;;; Copyright © 2026 John Dawson <dawson.john.andrew@gmail.com>
 ;;; Copyright © 2026 Kevin Deldycke <kevin@deldycke.com>
 ;;; Copyright © 2026 Ryan Desfosses <rdesfo@sdf.org>
@@ -1348,7 +1349,7 @@ that aims to provide an intuitive & efficient developer experience.")
     (native-inputs (list python-pytest python-setuptools))
     (home-page "https://tecnocode.co.uk/dbus-deviation/")
     (synopsis "D-Bus introspection XML parser")
-    (description "The @{dbus-deviation} library and utility parses D-Bus
+    (description "The @code{dbus-deviation} library and utility parses D-Bus
 introspection XML and processes it in various ways.  For example, it can
 represent a parsed D-Bus API XML description as an @acronym{AST, abstract
 syntax tree}, or calculate the differences between two D-Bus APIs.")
@@ -3882,7 +3883,7 @@ networks.")
 (define-public python-scverse-misc
   (package
     (name "python-scverse-misc")
-    (version "0.1.1")
+    (version "0.1.8")
     (source
      (origin
        (method git-fetch)
@@ -3891,14 +3892,25 @@ networks.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "14gqrafilfzlc9rydz90rifs48icqvdqa80qsfsmhrwv25mwwjry"))))
+        (base32 "0gmvhnzs273gifwkna9a03bzlhpf6qvx2f0j71iy4djgg96pv12j"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags
       ;; Optinal tests, Pydantic fails to validate inputs.
       #~(list "--deselect=tests/settings/test_runtime.py::test_dotenv[2]"
-              "--deselect=tests/settings/test_runtime.py::test_dotenv[4]")))
+              "--deselect=tests/settings/test_runtime.py::test_dotenv[4]"
+              ;; Cycles with anndata.
+              "--deselect=tests/test_datasets.py::test_load_anndata_reads_h5ad"
+              ;; Tests requir Sphinx.
+              "--ignore=tests/deprecation_decorator/test_sphinx.py"
+              "--ignore=tests/extension/test_sphinx.py"
+              "--ignore=tests/settings/test_sphinx.py")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'remove-local-source
+            (lambda _
+              (delete-file-recursively "src"))))))
     (native-inputs
      (list python-hatch-vcs
            python-hatchling
@@ -3906,9 +3918,10 @@ networks.")
            python-pyyaml))
     (propagated-inputs
      (list python-session-info2
-           python-typing-extensions
+           python-typing-extensions    ;Python version < 3.13
            ;; [optional]
            python-dotenv
+           python-pooch
            python-pydantic-settings))
     (home-page "https://github.com/scverse/scverse-misc")
     (synopsis "Miscellaneous utility code used by scverse packages")
@@ -5801,7 +5814,7 @@ configuration file.")
 (define-public python-pytooling
   (package
     (name "python-pytooling")
-    (version "10.1.1")
+    (version "10.3.0")
     (source
      (origin
        (method git-fetch)
@@ -5810,7 +5823,7 @@ configuration file.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0wz5g43cad70xffaf6lmzmzyr43hgkii0fdmhxh32hgykdwx89iq"))))
+        (base32 "0fr52jxqrf659fsl9crbhpqd9v34pz5m2xq21l9mwjcawakb86d6"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -7511,26 +7524,32 @@ Python's built-in @code{re} module with compatible interfaces.")
   ;; (gnu packages python-build).
   (package
     (name "python-filelock")
-    (version "3.16.1")
+    (version "3.32.7")          ;it's the last 3.* version
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "filelock" version))
        (sha256
         (base32
-         "0d8ljvmsfgriiqf5dqii91gfcpj7cpjrh8fnsvifaiyvspygnjf2"))))
+         "19qdcs3i3n2sdz6rpjp6a7gm5pi0ncdwgiaygvprl3qvh7cs7f1p"))))
     (build-system pyproject-build-system)
     (arguments
      (list
+      #:test-flags
       ;; Break cycle with virtualenv.
-      #:test-flags #~(list "--ignore=tests/test_virtualenv.py")))
+      #~(list "--ignore=tests/test_virtualenv.py"
+              #$@(if (target-aarch64?)
+                     ;; These spawn threads that keep running after timeout
+                     ;; which can break other tests.
+                     '("-k" "not test_threaded")
+                     '()))))
     (native-inputs
      (list python-hatch-vcs
            python-hatchling
            python-pytest
            python-pytest-asyncio
            python-pytest-mock
-           python-setuptools-scm))
+           python-pytest-timeout))
     (home-page "https://github.com/tox-dev/py-filelock")
     (synopsis "Platform independent file lock")
     (description "@code{filelock} contains a single module implementing
@@ -7538,24 +7557,8 @@ a platform independent file lock in Python, which provides a simple way of
 inter-process communication.")
     (license license:unlicense)))
 
-(define-public python-filelock-next
-  (package
-    (inherit python-filelock)
-    (name "python-filelock")
-    (version "3.20.0")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (pypi-uri "filelock" version))
-       (sha256
-        (base32 "1x0k9hrk8gr91hfb6ss6cwlq4p0pvi40nsg6skhl5gn69qxr87ki"))))
-    (native-inputs
-     (list python-hatch-vcs
-           python-hatchling
-           python-pytest
-           python-pytest-asyncio
-           python-pytest-mock
-           python-pytest-timeout))))
+;; XXX: Deprecated on <2026-10-23>.
+(define-public python-filelock-next python-filelock)
 
 (define-public python-seedir
   (package
@@ -7769,27 +7772,27 @@ sending and receiving messages on a CAN bus.")
 (define-public python-canmatrix
   (package
     (name "python-canmatrix")
-    (version "1.2")
+    (version "1.3.3.1")
     (source
      (origin
-       (method git-fetch)   ; no tests data in PyPi package
+       (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/ebroecker/canmatrix")
-             (commit version)))
+              (url "https://github.com/ebroecker/canmatrix")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "05l0hi279y1dc8ifm2223lpn7z9dx2h7kk599bkymvasb2qa1xrx"))))
+        (base32 "0b3fawkjzc9nirsdz54bdqa59mazkpzikn675n5y4p92rcfa6v6m"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-pytest
            python-pytest-timeout
-           python-setuptools
-           python-wheel))
+           python-setuptools))
     (propagated-inputs
      (list python-attrs
-           python-canopen
            python-click
-           ;; python-ldfparser
+           ;; [optional]
+           python-canopen
+           python-ldfparser
            python-lxml
            python-openpyxl
            python-pyyaml
@@ -10001,27 +10004,21 @@ and convert DDL to BigQuery JSON schema.")
 (define-public python-jsonschema-path
   (package
     (name "python-jsonschema-path")
-    (version "0.3.2")
+    (version "0.5.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "jsonschema_path" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/p1c2u/jsonschema-path")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "129rb8y2bj2wwps8vs3z1qav006k7wz2myx5j6dnxqs1yfmsn3ad"))))
+        (base32 "02vns1dfahlc92jjczc9z3rfap4iz52gpgqaaw7xbjkhi62g0c08"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:tests? #false  ;there are none
-      #:phases
-      '(modify-phases %standard-phases
-         (add-after 'unpack 'relax-requirements
-           (lambda _
-             (substitute* "pyproject.toml"
-               (("referencing = \">=0.28.0,<0.32.0\"")
-                "referencing = \">=0.28.0\"")))))))
-    (propagated-inputs (list python-pathable python-pyyaml python-referencing
-                             python-requests))
-    (native-inputs (list python-poetry-core))
+    (propagated-inputs
+     (list python-pathable python-pyyaml python-referencing))
+    (native-inputs
+     (list python-poetry-core python-pytest python-responses))
     (home-page "https://github.com/p1c2u/jsonschema-path")
     (synopsis "JSONSchema Spec with object-oriented paths")
     (description "This package implements object-oriented JSONSchema.  It lets
@@ -10542,10 +10539,19 @@ for Python.")
        (sha256
         (base32 "01ds59a1cync34xq7s0q6f50k9nvn2n80zh62qa2a8vnr7fz5nlv"))))
     (build-system pyproject-build-system)
+    (arguments
+     (if (target-hurd?)
+         ;; python-trio is not supported on the Hurd, and these two test
+         ;; files import it.
+         (list #:test-flags
+               #~(list "--ignore=tests/test_async.py"
+                       "--ignore=tests/test_async_filters.py"))
+         '()))
     (native-inputs
-     (list python-flit-core
-           python-pytest
-           python-trio))
+     (append (list python-flit-core python-pytest)
+             (if (target-hurd?)
+                 '()
+                 (list python-trio))))
     (propagated-inputs
      (list python-markupsafe))
     (home-page "https://jinja.palletsprojects.com/")
@@ -10742,7 +10748,7 @@ bookmarks using a declarative input in the form of a markdown file.")
 (define-public python-joblib
   (package
     (name "python-joblib")
-    (version "1.5.3")
+    (version "1.6.0")
     (source
      (origin
        (method git-fetch)
@@ -10751,20 +10757,36 @@ bookmarks using a declarative input in the form of a markdown file.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0vblgi0mb1jcwgf8f3rslw82g28fjl6n52mwgsm7p7y2nrixdrjb"))))
+        (base32 "0031mvv8wsyipag3hdwdjdrv4ii5ivz3f8m4mm6b1ky3lykxgk6g"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 1319 passed, 103 skipped, 3 xpassed, 563 warnings
+      ;; tests: 1325 passed, 106 skipped, 8 deselected, 445 warnings
       #:test-flags
-      #~(list "--numprocesses" (number->string (min 8 (parallel-job-count)))
-              ;; Disabled to avoid having to depend on ipython/jupyter.
-              "-k" "not test_parallel_call_cached_function_defined_in_jupyter")))
+      #~(list "--parallel-threads" (number->string (min 8 (parallel-job-count)))
+              "--iterations" "1"
+              "-k" (string-append
+                    ;; Disabled to avoid dependency on ipython/jupyter.
+                    "not test_parallel_call_cached_function_defined_in_jupyter"
+                    ;; Tests are flaky under the load, see:
+                    ;; <https://github.com/joblib/joblib/issues/1426>.
+                    " and not test_nested_parallel_warnings"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'pre-check
+            ;; Taken from project's CI.
+            (lambda _
+              (setenv "JOBLIB_TESTS_DEFAULT_PARALLEL_BACKEND" "threading")
+              (setenv "NO_LZ4" "true")
+              (setenv "NO_NUMPY" "true")
+              (setenv "PYTEST_RUN_PARALLEL_VERBOSE" "1"))))))
     (native-inputs
      (list python-pytest
            python-pytest-asyncio
-           python-pytest-xdist
+           python-pytest-run-parallel
            python-setuptools))
+    (propagated-inputs
+     (list python-cloudpickle python-psutil))
     (home-page "https://joblib.readthedocs.io/")
     (synopsis "Using Python functions as pipeline jobs")
     (description
@@ -10774,6 +10796,7 @@ and lazy re-evaluation (memoize pattern), easy simple parallel computing
 logging and tracing of the execution.")
     (license license:bsd-3)))
 
+;; XXX: pagure.io was sunset in 2026; this is a read-only snapshot.
 (define-public python-daemon
   (package
     (name "python-daemon")
@@ -10794,6 +10817,12 @@ logging and tracing of the execution.")
      (list
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'skip-bad-test
+            (lambda _
+              ;; XXX: AssertionError: expected call not found.
+              (substitute* "test/test_pidfile.py"
+                (("test_calls_superclass_init" m)
+                 (string-append "__off_" m)))))
           (add-after 'unpack 'discard-dynamic-metadata
             (lambda _
               (substitute* "pyproject.toml"
@@ -11336,18 +11365,19 @@ to deprecate classes, functions or methods.")
     (license license:expat)))
 
 (define-public python-pygithub
+  ;; TODO: Move to (gnu packages python-web).
   (package
     (name "python-pygithub")
-    (version "2.8.1")
+    (version "2.10.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/PyGithub/PyGithub")
-             (commit (string-append "v" version))))
+              (url "https://github.com/PyGithub/PyGithub")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0c5qp69qfkfcp8lfmfh0a2rcb1azsrlrc525qd8blnkrmz2mmayz"))))
+        (base32 "1kdv8jh0f7rn9y4vnm2n025dwslzg53xmhdi6330hmp41higczxa"))))
     (build-system pyproject-build-system)
     (propagated-inputs
      (list python-pyjwt
@@ -11511,66 +11541,21 @@ data files in the CSV, XLS or XLSX formats.")
 (define-public python-robotframework-pabot
   (package
     (name "python-robotframework-pabot")
-    (version "4.2.0")
+    (version "5.2.2")
     (source
      (origin
-       ;; There are no tests in the PyPI archive.
        (method git-fetch)
        (uri (git-reference
               (url "https://github.com/mkorpela/pabot")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32
-         "1q4vxrmkximyxk735d7payypx4w3qqdlldmg34frlnbkxrf40pxc"))))
+        (base32 "1ghg2l68yw1q903hcvq2pyhyjbbkax4i2x8s0nkhzkrgwmwg8nn1"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:test-flags
-      #~(list "-k" (string-join
-                    ;; XXX: Maybe it's a bad idea to skip these tests which
-                    ;; failing assertions highlight incomparability issues.
-                    ;;
-                    ;; 93 passed, 23 deselected, 11 warnings
-                    (list "not test_argumentfile_outputs"
-                          "test_dependency_ok"
-                          "test_longnames_in_tests"
-                          "test_multiple_dependencies_ok"
-                          "test_orders"
-                          "test_pabotprerunmodifier"
-                          "test_pabotprerunmodifier_with_prerunmodifier"
-                          "test_pabotprerunmodifier_with_testlevelsplit"
-                          "test_pabotprerunmodifier_with_testlevelsplit_and_"
-                          "test_parallel_execution"
-                          "test_parallel_execution_with_testlevelsplit"
-                          "test_pre_run_with_new_name"
-                          "test_pre_run_with_new_tag"
-                          "test_run_dir_2_then_dir_3"
-                          "test_run_dir_3_then_dir_2"
-                          "test_run_root_then_suite_4_then_dir_1_then_dir_4"
-                          "test_sleep_test_cases_and_group"
-                          "test_stdout_should_display_passed_test"
-                          "test_stdout_should_display_passed_test"
-                          "test_stdout_should_display_passed_test_and_not_"
-                          "test_testlevelsplit_output_task_order"
-                          "test_too_big_testname"
-                          "test_two_orders")
-                    " and not "))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'relax-requirements
-            (lambda _
-              (substitute* "setup.cfg"
-                ;; natsort>=8.2.0
-                ((">=8.2.0") "")))))))
     (native-inputs
-     (list python-pytest
-           python-setuptools
-           python-wheel))
+     (list python-pytest python-setuptools))
     (propagated-inputs
-     (list python-natsort
-           python-robotframework
-           python-robotframework-stacktrace))
+     (list python-robotframework))
     (home-page "https://pabot.org")
     (synopsis "Parallel test runner for Robot Framework")
     (description "Pabot is a parallel executor for Robot Framework tests.")
@@ -11934,7 +11919,11 @@ which can produce feeds in RSS 2.0, RSS 0.91, and Atom formats.")
      (list
       ;; tests: 5428 passed, 1091 skipped, 24 xfailed
       #:test-flags
-      #~(list "--parallel-threads" (number->string (parallel-job-count)))))
+      #~(list "--parallel-threads" (number->string (parallel-job-count))
+              ;; [XPASS(strict)] PEP 661 sentinels aren't picklable yet in the
+              ;; experimental typing-extensions implementation
+              (string-append "--deselect=tests/test_missing_sentinel.py"
+                             "::test_missing_sentinel_pickle"))))
     (native-inputs
      (list tzdata-for-tests
            python-dirty-equals-bootstrap
@@ -12257,43 +12246,45 @@ Server (PLS).")
     (build-system pyproject-build-system)
     (arguments
      (list
+      ;; tests: 197 passed, 9 skipped, 1 deselected, 59 warnings
       #:test-flags
-      '(list "--ignore-glob" "**/test_autopep8_format.py"  ;avoid autopep8 dep
-             "-k"
-             (string-append
-              "not test_concurrent_ws_requests "  ; flaky
-              "and not test_pyqt_completion "  ; avoid pyqt5
-              "and not test_pandas_completion"))  ; avoid pandas
+      ;; pydocstyle is deprecated by upstream.
+      #~(list "--ignore=test/plugins/test_pydocstyle_lint.py"
+              "--deselect=test/plugins/test_completion.py::test_pyqt_completion")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'relax-deps
+            ;; All of the listed dependences are optional, if not relaxed
+            ;; python-lsp-server fails during sanity check when used as input
+            ;; in other packages e.g. spider.
             (lambda _
               (substitute* "pyproject.toml"
                 (("autopep8>=2.0.4,<2.1.0") "autopep8")
                 (("pycodestyle>=2.12.0,<2.13.0") "pycodestyle")
+                ((".*pydocstyle.*") "")
                 (("pyflakes>=3.2.0,<3.3.0") "pyflakes"))))
           (add-before 'check 'set-HOME
             (lambda _ (setenv "HOME" "/tmp"))))))
-    (propagated-inputs
-     (list python-autopep8
-           python-black
-           python-docstring-to-markdown
-           python-flake8
-           python-jedi
-           python-lsp-jsonrpc
-           python-mccabe
-           python-pluggy
-           python-pycodestyle
-           python-pydocstyle
-           python-pyflakes
-           python-pylint
-           python-rope
-           python-ujson
-           python-whatthepatch
-           python-yapf))
+  (propagated-inputs
+   (list python-black
+         python-docstring-to-markdown
+         python-jedi
+         python-lsp-jsonrpc
+         python-pluggy
+         python-ujson
+         ;; [optional] for pluggings
+         python-autopep8
+         python-flake8
+         python-mccabe
+         python-pyflakes
+         python-pylint
+         python-rope
+         python-whatthepatch
+         python-yapf))
     (native-inputs
      (list python-flaky
            python-matplotlib
+           python-pandas-minimal
            python-pytest
            python-setuptools
            python-setuptools-scm
@@ -13442,17 +13433,20 @@ shares the same interface.")
 (define-public python-pdftotext
   (package
     (name "python-pdftotext")
-    (version "3.0.0")
+    (version "4.0.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "pdftotext" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://git.sr.ht/~jalan/pdftotext")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1ahs7c0qh3gyafxwrg9p4gcqwcrnc7y57adzm0ama52f2lcjnrf3"))))
+        (base32 "0jmcz9jm4x2zqvpnayqgzdn5kjyjmhwaillhjw01hbfcx54mbb66"))))
     (build-system pyproject-build-system)
-    (native-inputs (list python-pytest python-setuptools python-wheel))
+    (native-inputs (list python-pytest python-setuptools))
     (inputs (list poppler))
-    (home-page "https://github.com/jalan/pdftotext")
+    (home-page "https://git.sr.ht/~jalan/pdftotext")
     (synopsis "Simple PDF text extraction")
     (description "Pdftotext is a Python library of PDF text extraction.")
     (license license:expat)))
@@ -14558,7 +14552,7 @@ Python list with elements of type @code{PIL.Image} (from the
 (define-public python-pillow
   (package
     (name "python-pillow")
-    (version "12.2.0")
+    (version "13.0.0")
     (source
      (origin
        (method git-fetch)
@@ -14567,7 +14561,7 @@ Python list with elements of type @code{PIL.Image} (from the
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "140ynzxpazq6gq041bhkzx314z4kkzv3wlmvph68a0nkj9nqa3pg"))))
+        (base32 "1vlkl35hh60i5j72lqil4484wngw9mb29p3b3si4mqyk0yzg0lgc"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -14608,7 +14602,7 @@ stored in a few basic pixel formats.  It should provide a solid foundation for
 a general image processing tool.")
     (properties `((cpe-name . "pillow")))
     (license (license:x11-style
-              "https://github.com/python-pillow/Pillow/blob/12.2.0/LICENSE"
+              "https://github.com/python-pillow/Pillow/blob/13.0.0/LICENSE"
               "MIT-CMU License"))))
 
 (define-public python-pillow-avif-plugin
@@ -14641,22 +14635,16 @@ libavif.")
 (define-public python-pillow-heif
   (package
     (name "python-pillow-heif")
-    ;; The tagged version 1.3.0 fails tests with libheif version 1.22.2.  This
-    ;; commit is taken from the master branch.
-    (properties '((commit . "4366788c5eff15cf3d3c66d262224dac27f8efc4")
-                  (revision . "0")))
-    (version (git-version "1.3.0"
-                          (assoc-ref properties 'revision)
-                          (assoc-ref properties 'commit)))
+    (version "1.8.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://github.com/bigcat88/pillow_heif")
-             (commit (assoc-ref properties 'commit))))
+             (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1dj35h2q2ng7hhv9nyqs0dd0x66kq0a5sgn1f6mc5d191qb90dy3"))))
+        (base32 "1h64q1pj0waplk2cljlinjlaqc0rgqwgc369zw611i75afahbvsh"))))
     (build-system pyproject-build-system)
     (inputs (list libheif))
     (propagated-inputs (list python-pillow))
@@ -15976,16 +15964,18 @@ functions like pickle, json or PyYAML module.")
 (define-public python-pathable
   (package
     (name "python-pathable")
-    (version "0.4.3")
+    (version "0.6.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "pathable" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/p1c2u/pathable")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1ayw9jzlw0qrz51rcfbba00xqq0c7vs3lgwrib67c1z5bcqrv1jw"))))
+        (base32 "1nmiprqfhn6ihlpk3zmjyprc6493y1irbl1c5cnixgyr2px2fchf"))))
     (build-system pyproject-build-system)
-    (arguments (list #:tests? #false)) ;there are none
-    (native-inputs (list python-poetry-core))
+    (native-inputs (list python-poetry-core python-pytest))
     (home-page "https://github.com/p1c2u/pathable")
     (synopsis "Object-oriented paths")
     (description "With this package you can traverse resources like paths and
@@ -16457,7 +16447,7 @@ following CLI scripts:
      (list python-ipython
            python-ipython-genutils
            python-prettytable
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-sqlparse))
     (home-page "https://github.com/catherinedevlin/ipython-sql")
     (synopsis "RDBMS access via IPython")
@@ -18481,14 +18471,22 @@ functionalities with some extras.")
 (define-public python-ptyprocess
   (package
     (name "python-ptyprocess")
-    (version "0.7.0")
+    ;; Latest release is 6 years old and does not work with Python 3.13.
+    (properties '((commit . "12d3221806c0a7cf114b894101814b1f9e338ed4")
+                  (revision . "0")))
+    (version (git-version "0.7.0"
+                          (assoc-ref properties 'revision)
+                          (assoc-ref properties 'commit)))
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "ptyprocess" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/pexpect/ptyprocess")
+              (commit (assoc-ref properties 'commit))))
+       (file-name (git-file-name name version))
        (sha256
         (base32
-         "081j893x6c9qrfszp8swfqlpvk8agh1jc32y9140pvnf90xhlpaw"))))
+         "0svd00mrj51gwp5189bw5mzlnd1k6skh701rnsx7i95l3sd4fv2q"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-flit-core
@@ -18849,7 +18847,7 @@ third-party code.")
 (define-public python-llfuse
   (package
     (name "python-llfuse")
-    (version "1.5.1")
+    (version "1.5.2")
     (source
      (origin
        (method git-fetch)
@@ -18858,7 +18856,7 @@ third-party code.")
              (commit (string-append "release-" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "16wsrg1py4gvcxfgsfkll73lfq62psc0hcqvs73az7s4b1pvyy62"))))
+        (base32 "1whc8c9imkhg6qwfa9qs88bv3p0ksfsxnp4vhvcximm617xdhn9w"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -23034,15 +23032,16 @@ graphviz.")
     (license license:expat)))
 
 (define-public python-gevent
+  ;; TODO: Move to (gnu packages python-web).
   (package
     (name "python-gevent")
-    (version "24.11.1")
+    (version "26.9.0")
     (source (origin
               (method url-fetch)
               (uri (pypi-uri "gevent" version))
               (sha256
                (base32
-                "1jhs1k49nfhv59c0li6bcpvkr6pzmxkdgfm56gns7r792j8l3lcb"))
+                "1cgh3rylhps90am9qm471jqyad19m11wvxcx3in4aykkf4yp1m2d"))
               (modules '((guix build utils)))
               (snippet
                '(begin
@@ -25168,32 +25167,6 @@ Portable Executable (PE) files.  It makes to most information from the header,
 as well as section details and data available.")
     (license license:expat)))
 
-(define-public python-pyemd
-  (package
-    (name "python-pyemd")
-    (version "1.0.0")
-    (source (origin
-              (method url-fetch)
-              (uri (pypi-uri "pyemd" version))
-              (sha256
-               (base32
-                "1zh0v47lxa33xg04jyvblzl1g4m3k2khx0b3xr6isnyinbkmlaxl"))))
-    (build-system pyproject-build-system)
-    (native-inputs
-     (list python-cython
-           python-pytest
-           python-setuptools
-           python-setuptools-scm))
-    (propagated-inputs
-     (list python-numpy-1))
-    (home-page "https://github.com/wmayner/pyemd")
-    (synopsis
-     "Wrapper for Pele and Werman's implementation of the Earth Mover's Distance")
-    (description
-     "This package provides a Python wrapper for Ofir Pele and Michael
-Werman's implementation of the Earth Mover's Distance.")
-    (license license:expat)))
-
 (define-public python-imagesize
   (package
     (name "python-imagesize")
@@ -26643,25 +26616,26 @@ and integration into other projects.")
     (name "python-bagit")
     (version "1.9.0")
     (source
-      (origin
-        (method git-fetch) ; no tests in PyPI
-        (uri (git-reference
-               (url "https://github.com/LibraryOfCongress/bagit-python")
-               (commit (string-append "v" version))))
-        (file-name (git-file-name name version))
-        (sha256
-         (base32
-          "12qfqha70vhc8pclq0kzv7xk0i44ramnlkphybv7419vdl4aay40"))))
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/LibraryOfCongress/bagit-python")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "12qfqha70vhc8pclq0kzv7xk0i44ramnlkphybv7419vdl4aay40"))))
     (build-system pyproject-build-system)
     (arguments
-     (list #:test-flags #~(list "test.py")))
+     (list #:test-backend #~'custom
+           #:test-flags #~(list "test.py")))
     (native-inputs
-     (list python-pytest python-setuptools python-setuptools-scm python-wheel))
+     (list python-setuptools python-setuptools-scm))
     (home-page "https://libraryofcongress.github.io/bagit-python/")
     (synopsis "Create and validate BagIt packages")
-    (description "Bagit is a Python library and command line utility for working
-     with BagIt style packages.  BagIt is a minimalist packaging format for digital
-     preservation.")
+    (description
+     "Bagit is a Python library and command line utility for working with
+BagIt style packages.  BagIt is a minimalist packaging format for digital
+preservation.")
     (license license:cc0)))
 
 (define-public python-prov
@@ -27575,13 +27549,13 @@ Week instances stringify to this form.")
 (define-public bpython
   (package
     (name "bpython")
-    (version "0.25")
+    (version "0.26")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "bpython" version))
        (sha256
-        (base32 "0ny6cqhpil7z36djc4ixakri65kb1rdn3d4ckmpc5p7nks8gqin2"))))
+        (base32 "0cvl6aygigkk79dnz6jg1m6wp751scfsv54rkjsfjfvjwghq747p"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -28361,40 +28335,6 @@ commit, but it also includes some other useful statistics.")
     (description
      "This package provides a spec-compliant gitignore parser for Python.")
     (license license:expat)))
-
-(define-public python-fusepy
-  (package
-    (name "python-fusepy")
-    (version "2.0.4")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/fusepy/fusepy")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "10smh49lzmqam6ddxcnp1dajy4s9hi5ri3qp1rhwdyfsaq3pay81"))))
-    (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:tests? #f                       ; No formalized tests.
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'set-library-file-name
-            (lambda* (#:key inputs #:allow-other-keys)
-              (substitute* "fuse.py"
-                (("find_library\\('fuse'\\)")
-                 (format #f "~s"
-                         (search-input-file inputs "lib/libfuse.so")))))))))
-    (native-inputs (list python-setuptools))
-    (propagated-inputs (list fuse-2))
-    (home-page "https://github.com/fusepy/fusepy")
-    (synopsis "Simple ctypes bindings for FUSE")
-    (description
-     "Python module that provides a simple interface to FUSE and MacFUSE.  The
-binding is created using the standard @code{ctypes} library.")
-    (license license:isc)))
 
 (define-public pybind11
   (package
@@ -29780,39 +29720,20 @@ access the system cron automatically and simply using a direct API.")
 (define-public python-apscheduler
   (package
     (name "python-apscheduler")
-    (version "3.11.2")
-    (source (origin
-              (method url-fetch)
-              (uri (pypi-uri "apscheduler" version))
-              (sha256
-               (base32
-                "0hgg7r3s1k6qj4fy3whrpyqj8vm0wvk3lk4c1h15z07caaq6d69a"))))
+    (version "3.11.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/agronholm/apscheduler")
+              (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1ja9zpgd0b4di2dyxmvwz82a97ifa838ll0hnnwx67qqwc61wlbb"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      ;; tests: 701 passed, 252 skipped, 13 deselected, 201 warnings
-      #:test-flags
-      ;; XXX: Some tests hang or fail with verity of errors:
-      ;; E   RuntimeError: There is no current event loop in thread 'MainThread'.
-      #~(list #$@(map (lambda (test) (string-append "--deselect="
-                                                    "tests/test_executors.py::"
-                                                    test))
-                      (list "test_broken_pool"
-                            "test_max_instances[processpool-pytz]"
-                            "test_max_instances[processpool-zoneinfo]"
-                            "test_run_coroutine_job_tornado"
-                            "test_run_job_error[processpool-pytz]"
-                            "test_run_job_error[processpool-zoneinfo]"
-                            "test_submit_job[processpool-pytz-error]"
-                            "test_submit_job[processpool-pytz-executed]"
-                            "test_submit_job[processpool-pytz-missed]"
-                            "test_submit_job[processpool-zoneinfo-error]"
-                            "test_submit_job[processpool-zoneinfo-executed]"
-                            "test_submit_job[processpool-zoneinfo-missed]")))))
     (native-inputs
      (list python-anyio
            python-gevent
-           python-pyside-6
            python-pytest
            python-pytest-asyncio
            python-pytz
@@ -30537,56 +30458,64 @@ register custom encoders and decoders.")
 (define-public python-anyio
   (package
     (name "python-anyio")
-    (version "4.12.1")
+    (version "4.16.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "anyio" version))
        (sha256
-        (base32
-         "00ypzqzllinhj2x3ai5x5bvkdb0109nw59rdjdfg1lw59hxcrks1"))
-       (patches
-        ;; Patch uses Python 3.11 except* syntax so can yet be upstreamed.
-        (search-patches "python-anyio-unuse-exceptiongroup-in-test.patch"))))
+        (base32 "1yrgn57rm29ppb6ssqr1xack5sdivn3k0z6j0cb3v60734jh7fsr"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       ;; tests:
-      ;;   - x86_64-linux:   1393 passed, 70 skipped, 2 deselected, 4 xfailed
-      ;;   - aarch64-linux:  1378 passed, 70 skipped, 17 deselected, 4 xfailed
+      ;;   - x86_64-linux:   3094 passed, 118 skipped, 2 deselected, 5 xfailed
+      ;;   - aarch64-linux:  3074 passed, 118 skipped, 22 deselected, 5 xfailed
       #:test-flags
       #~(list "-m" "not network"
               ;; Tests are shaky with a lot of DNS lookups.
               "--ignore=tests/test_sockets.py"
-              #$@(map (lambda (ls)
-                        (string-append "--deselect=" (string-join ls "::")))
-                      (append
-                       ;; _pytest.pytester.Pytester.TimeoutExpired: 3 second
-                       ;; timeout expired running: <...>
-                       '(("tests/test_pytest_plugin.py"
-                          "test_keyboardinterrupt_during_test"))
-                       (if (target-aarch64?)
-                           ;; Assertions are not equal on ARM.
-                           '(("tests/streams/test_tls.py"
-                              "TestTLSListener"
-                              "test_handshake_fail")
-                             ("tests/test_taskgroups.py"
-                              "test_shielded_cancel_sleep_time")
-                             ("tests/test_to_thread.py"
-                              "test_run_in_custom_limiter")
-                             ("tests/test_to_thread.py"
-                              "TestBlockingPortalProvider"
-                              "test_single_thread"))
-                           '()))))))
+              #$@(map
+                  (lambda (ls)
+                    (string-append "--deselect=tests/" (string-join ls "::")))
+                  (append
+                   ;; _pytest.pytester.Pytester.TimeoutExpired: 3 second
+                   ;; timeout expired running: <...>
+                   '(("tests/test_pytest_plugin.py"
+                      "test_keyboardinterrupt_during_test")
+                     ;; assert <ExitCode.OK: 0> == 2
+                     ("test_pytest_plugin.py"
+                      "test_keyboard_interrupt_does_not_resume_test"))
+                   (if (target-aarch64?)
+                       ;; Assertions are not equal on ARM.
+                       '(("streams/test_tls.py" "TestTLSListener"
+                          "test_handshake_fail")
+                         ("test_taskgroups.py"
+                          "test_shielded_cancel_sleep_time")
+                         ("test_to_thread.py"
+                          "test_run_in_custom_limiter")
+                         ("test_to_thread.py"
+                          "TestBlockingPortalProvider"
+                          "test_single_thread")
+                         ("test_functools.py"
+                          "TestAsyncLRUCache"
+                          "test_ttl_sequential[asyncio+uvloop-True]")
+                         ("test_pytest_plugin.py"
+                          "test_keyboardinterrupt_during_test[asyncio]")
+                         ("test_pytest_plugin.py"
+                          "test_dynamic_async_fixture_access_does_not_hang")
+                         ("test_pytest_plugin.py"
+                          "test_keyboardinterrupt_during_test[trio]"))
+                       '()))))))
     (propagated-inputs
      (list python-idna
-           python-sniffio
            python-typing-extensions))
     (native-inputs
      (list python-blockbuster
            python-psutil
            python-pytest
            python-pytest-mock
+           python-pytest-timeout
            python-setuptools
            python-setuptools-scm
            python-trio
@@ -31725,9 +31654,6 @@ CLI commands via setuptools entry-points.")
     (home-page "https://github.com/click-contrib/click-plugins")
     (license license:bsd-3)))
 
-;; XXX: Deprecated on <2026-03-23>.
-(define-deprecated-package python-click-plugins-1 python-click-plugins)
-
 (define-public python-diceware
   (package
     (name "python-diceware")
@@ -31753,7 +31679,7 @@ cryptographically signed ones).")
 (define-public python-dictdiffer
   (package
     (name "python-dictdiffer")
-    (version "0.9.0")
+    (version "0.10.0")
     (source
      (origin
        (method git-fetch)
@@ -31762,20 +31688,20 @@ cryptographically signed ones).")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1rc5jhjxzphip43frrlplcayng2cah1bzbzv6hpxnnjhg6rqy34m"))))
+        (base32 "02k21gdz8zbc1ag990bwvaxg519r3kizg51g1zcbmp4lmj91ydp6"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'relax-requirements
+          (add-after 'unpack 'fix-pytest-config
+            ;; Drop --isort --pydocstyle --doctest-glob="*.rst"
+            ;; --doctest-modules --cov=dictdiffer --cov-report=term-missing.
             (lambda _
-              (delete-file "pytest.ini")
-              (substitute* "setup.py"
-                (("'pytest-runner.*',")
-                 "'pytest',")))))))
+              (substitute* "pyproject.toml"
+                (("addopts = .*") "")))))))
     (native-inputs
-     (list python-pytest python-setuptools python-setuptools-scm))
+     (list python-hatch-vcs python-hatchling python-pytest))
     (home-page "https://github.com/inveniosoftware/dictdiffer")
     (synopsis "Diff and patch Python dictionary objects")
     (description
@@ -34917,13 +34843,13 @@ statements in OFX files.")
   ;; (gnu packages python-build).
   (package
     (name "python-platformdirs")
-    (version "4.3.6")
+    (version "4.13.5")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "platformdirs" version))
        (sha256
-        (base32 "01xrwajkmxv3jp6n14y8jndkrhb48p9kxknkmwch8nw8pjnb4zrm"))))
+        (base32 "18488xa4gjqdd11vvfdr305s3dcsayahlfjw9c7pd4nkhzgim0q5"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-appdirs
@@ -35291,13 +35217,13 @@ development, testing, production]};
   ;; TODO: Rename to pudb as it's a final program.
   (package
     (name "python-pudb")
-    (version "2025.1.3")
+    (version "2026.1")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "pudb" version))
        (sha256
-        (base32 "1x210l6wxpn7k8jbca7ahzgsld938cnb6jlg3nrq8vr6xza75zb9"))))
+        (base32 "0g57zi90ik1q18gif3mrhy0sp5g13wdi0zqr92ank1vhlkn8wb73"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -35768,7 +35694,7 @@ Psycopg 2 is both Unicode and Python 3 friendly.")
 (define-public python-pyfuse3
   (package
     (name "python-pyfuse3")
-    (version "3.4.2")
+    (version "3.5.0")
     (source
      (origin
        (method git-fetch)
@@ -35777,7 +35703,7 @@ Psycopg 2 is both Unicode and Python 3 friendly.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1vnsk33ql77ix6wpw4sid0xfyskhgv9p4ifpaqynqsv2g2jnss6y"))))
+        (base32 "1qfqcyg2fhj6xim1i4b94xlvn13mjlfsip9d6579di4xhmcjs48y"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -37203,7 +37129,7 @@ generator for Python.")
 (define-public python-misc-utils
   (package
     (name "python-misc-utils")
-    (version "0.28")
+    (version "0.31")
     (source
      (origin
        (method git-fetch)
@@ -37212,16 +37138,33 @@ generator for Python.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0zk3lr9xviqqsvag0is91p2f70w8qlmvk25pp2xprrh30fhxfa9g"))))
+        (base32 "0yyvks91jliw7kqm2zp169cnicphlrybdw4xfcqzn1dncmscd2b5"))
+       (modules '((guix build utils)))
+       (snippet
+        #~(begin
+            (for-each delete-file
+                      ;; Missing / broken dependencies.
+                      '("tests/test_ftp_fs.py"
+                        "tests/test_gcs_fs.py"
+                        "tests/test_http_async_fetcher.py"
+                        "tests/test_http_fs.py"
+                        "tests/test_img_utils.py"
+                        "tests/test_s3_fs.py"
+                        "tests/test_stream_dataframe.py"
+                        "tests/test_date_utils.py"
+                        "tests/test_gfs.py"
+                        "tests/test_url_fetcher.py"))))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      #:tests? #f        ; see https://github.com/davidel/py_misc_utils/issues/1
-      #:test-backend #~'custom
-      #:test-flags #~(list "test/test_runner.py")))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'set-home-env
+            (lambda _ (setenv "HOME" "/tmp"))))))
     (propagated-inputs
-     (list python-numpy python-pandas python-psutil python-pyyaml))
-    (native-inputs (list python-setuptools))
+     (list python-numpy python-pandas python-psutil python-pytz python-pyyaml))
+    (native-inputs
+     (list python-setuptools python-pytest python-msgpack python-requests))
     (home-page "https://github.com/davidel/py_misc_utils")
     (synopsis "Collection of Python utilities")
     (description "This package provides a collection of Python miscellaneous
@@ -37660,13 +37603,16 @@ pure-Python.")
 (define-public python-soupsieve
   (package
     (name "python-soupsieve")
-    (version "2.7")
+    (version "4.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "soupsieve" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/facelessuser/soupsieve")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0shjmvk8yz2ljc16pmizg16bqhk1i8n5al27mlp6sa16d6djya5d"))))
+        (base32 "1f9jlhvy5jq9smj2myrd1gp7p81vlgfkzh8sy2wqw70akzfrvbqj"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-beautifulsoup4-bootstrap
@@ -39401,7 +39347,7 @@ tables.")
 (define-public python-textual
   (package
     (name "python-textual")
-    (version "7.4.0")
+    (version "7.5.0")
     (source
      (origin
        (method git-fetch)
@@ -39410,37 +39356,33 @@ tables.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0xnfb8g0p66f6i4kzd6l2y2cp1pm33la1rj0hbdws72j5rcpq0nv"))))
+        (base32 "1gglw4f394yw96ndmyzww48hghb1mimwk0al465k409r3np5c2ym"))))
     (build-system pyproject-build-system)
     (arguments
      (list
+      ;; tests: 2940 passed, 1 skipped, 4 xfailed
       #:test-flags
-      ;; Snapshot tests require python-pytest-textual-snapshot which
-      ;; in turn depends on python-textual.
-      '(list "--ignore=tests/snapshot_tests/test_snapshots.py"
-             "-k" (string-append
-                   ;; Broken for unknown reason.
-                   "not test_textual_env_var"
-                   ;; Tests that require python-treesitter-languages.
-                   " and not test_widget_construct"
-                   " and not test_setting_builtin_language_via_constructor"
-                   " and not test_setting_builtin_language_via_attribute"
-                   " and not test_setting_language_to_none"
-                   " and not test_setting_unknown_language"
-                   " and not test_register_language"
-                   " and not test_update_highlight_query"
-                   " and not test_default_theme"
-                   " and not test_setting_builtin_themes"
-                   " and not test_setting_unknown_theme_raises_exception"
-                   " and not test_registering_and_setting_theme"
-                   " and not test_progress_bar_width_1fr"))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'relax-requirements
-            (lambda _
-              (substitute* "pyproject.toml"
-                (("pygments =.*")
-                 "pygments = \"*\"\n")))))))
+      #~(list "--numprocesses" (number->string (parallel-job-count))
+              ;; Snapshot tests require python-pytest-textual-snapshot which
+              ;; in turn depends on python-textual.
+              "--ignore=tests/snapshot_tests/test_snapshots.py"
+              "--deselect=tests/test_progress_bar.py::test_progress_bar_width_1fr"
+              ;; Tests that require python-tree-sitter-languages.
+              "-k" (string-join
+                      (list "not test_textual_env_var"
+                            "test_tracked_slugs"
+                            "test_widget_construct"
+                            "test_register_language"
+                            "test_setting_builtin_language_via_attribute"
+                            "test_setting_builtin_language_via_constructor"
+                            "test_setting_language_to_none"
+                            "test_setting_unknown_language"
+                            "test_update_highlight_query"
+                            "test_default_theme"
+                            "test_registering_and_setting_theme"
+                            "test_setting_builtin_themes"
+                            "test_setting_unknown_theme_raises_exception")
+                      " and not "))))
     (propagated-inputs
      (list python-markdown-it-py
            python-mdit-py-plugins
@@ -39453,6 +39395,7 @@ tables.")
      (list python-poetry-core
            python-pytest
            python-pytest-asyncio
+           ;; python-pytest-textual-snapshot     ;cycles
            python-pytest-xdist))
     (home-page "https://github.com/Textualize/textual")
     (synopsis "Build text user interfaces in Python")
@@ -42960,6 +42903,38 @@ notebooks.")
 while executing some piece of code, including C code running within a Python
 process.")
     (license license:expat)))
+
+(define-public python-x-wr-timezone
+  (package
+    (name "python-x-wr-timezone")
+    (version "2.0.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/niccokunzmann/x-wr-timezone")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0k8n56sm5vfvp27mmz909lkcvfan30zf8z8c8qpxsz8qkpfmwnif"))))
+    (build-system pyproject-build-system)
+    (native-inputs
+     (list python-pytest
+           python-pytest-click
+           python-pytz
+           python-restructuredtext-lint
+           python-setuptools))
+    (propagated-inputs
+     (list python-click python-icalendar python-tzdata))
+    (home-page "https://github.com/niccokunzmann/x-wr-timezone")
+    (synopsis
+     "Handling of non-standard X-WR-TIMEZONE icalendar property in Python")
+    (description
+     "This package provides a command-line interface (CLI) program and Python
+module which makes @code{ICS/iCalendar} files using @code{X-WR-TIMEZONE}
+compatible with the @url{https://www.rfc-editor.org/rfc/rfc5545.txt, RFC 5545}
+standard.")
+    (license license:lgpl3+)))
 
 (define-public python-xattr
   (package

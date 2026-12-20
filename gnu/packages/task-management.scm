@@ -37,6 +37,7 @@
   #:use-module (guix packages)
   #:use-module (gnu packages)
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages base)
   #:use-module (gnu packages check)
   #:use-module (gnu packages cmake)
   #:use-module (gnu packages freedesktop)
@@ -131,34 +132,45 @@ machines.")
     (license license:expat)))
 
 (define-public clikan
-  (let ((commit "55ab29e68263c6fed2844aef96fbebacda3eba9b")
-        (revision "1"))
+  ;; XXX: The project is no longer maintained, upstream suggests to look for
+  ;; alternative, see <https://github.com/kitplummer/clikan/issues/72>.
+  (let ((commit "da55a7e87bc25b0de8cc5adbb064bfff79ebbc15")
+        (revision "0"))
     (package
       (name "clikan")
       (version
-       (git-version "0.2.1" revision commit))
+       (git-version "0.4.4" revision commit))
       (source
        (origin
          (method git-fetch)
          (uri (git-reference
-               (url "https://github.com/kitplummer/clikan")
-               (commit commit)))
+                (url "https://github.com/kitplummer/clikan")
+                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "1nyx80z53xxlbhpb5k22jnv4jajxqhjm0gz7qb18w9pqqlrvkqd4"))))
+          (base32 "1r1sldysvhpqng0r6ra4f5hk2v3yk9wi38nh0jnqkh9vcyn9rhh1"))))
       (build-system pyproject-build-system)
       (arguments
        (list
         #:phases
         #~(modify-phases %standard-phases
+            (add-after 'unpack 'fix-compatibility
+              ;; See: <https://github.com/kitplummer/clikan/issues/72>.
+              (lambda _
+                (substitute* "clikan.py"
+                  (("import importlib")
+                   "import importlib_metadata")
+                  (("importlib\\.metadata")
+                   "importlib_metadata"))))
             (add-before 'check 'configure-tests
               (lambda _
                 (setenv "HOME" (getenv "TEMP")))))))
       (native-inputs
-       (list python-pytest python-click python-setuptools))
+       (list python-pytest python-setuptools))
       (inputs
        (list python-click
              python-click-default-group
+             python-importlib-metadata
              python-pyyaml
              python-rich))
       (home-page "https://github.com/kitplummer/clikan")
@@ -171,7 +183,7 @@ following the Japanese kanban (boarding) style.")
 (define-public git-bug
   (package
     (name "git-bug")
-    (version "0.10.1")
+    (version "0.12.0")
     (source
      (origin
        (method git-fetch)
@@ -180,14 +192,7 @@ following the Japanese kanban (boarding) style.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1s3y8ll2942d6my2wz6bbipram4l6brbwwfvp2nr8cchzrb23dl8"))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; git-bug supports v2, remove when a fresh release is tagged.
-            (substitute* (find-files "." "\\.go$")
-              (("github.com/blevesearch/bleve")
-               "github.com/blevesearch/bleve/v2"))))))
+        (base32 "15h1sz5z8wgnq7d8rg6zpajlprr95h8d48y6d4f073rhi9xc4845"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -195,44 +200,67 @@ following the Japanese kanban (boarding) style.")
       #:import-path "github.com/git-bug/git-bug"
       #:embed-files
       #~(list "prelude.graphql")
+      #:build-flags
+      #~(list (string-append
+               "-ldflags="
+               "-X github.com/git-bug/git-bug/commands.GitCommit=" #$version
+               " -X github.com/git-bug/git-bug/commands.GitLastTag=" #$version
+               " -X github.com/git-bug/git-bug/commands.GitExactTag=" #$version))
       #:test-flags
+      ;; These tests require network access.
       #~(list "-skip" (string-join
-                       (list
-                        ;; These tests require network access.
-                        "TestValidateProject"
-                        "TestValidateUsername"
-                        ;; This test is buggy. See
-                        ;; https://github.com/git-bug/git-bug/issues/809
-                        "TestGoGitRepo_Indexes")
-                       "|"))))
+                       (list "TestPeriodic"
+                             "TestStoreLoad"
+                             "TestSubCacheDerived"
+                             "TestValidateProject"
+                             "TestValidateUsername"
+                             ;; Test fails to find ssh comand.
+                             "TestGitRepoSSH"
+                             ;; An error is expected but got nil.
+                             "TestGoGitStorage_Config")
+                       "|"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'pre-check
+            (lambda _
+              (setenv "GODEBUG" "asynctimerchan=0"))))))
     (native-inputs
      (list go-github-com-99designs-gqlgen
            go-github-com-99designs-keyring
+           go-github-com-michaelmure-go-term-text
+           go-github-com-protonmail-go-crypto
            go-github-com-araddon-dateparse
            go-github-com-awesome-gocui-gocui
-           go-github-com-blevesearch-bleve-v2
+           go-github-com-blevesearch-snowballstem
+           go-github-com-coder-websocket
            go-github-com-dustin-go-humanize
            go-github-com-fatih-color
+           go-github-com-fsnotify-fsnotify
+           go-github-com-git-bug-gitconfig
            go-github-com-go-git-go-billy-v5
            go-github-com-go-git-go-git-v5
            go-github-com-gorilla-mux
            go-github-com-hashicorp-golang-lru-v2
-           go-github-com-michaelmure-go-term-text
+           go-github-com-icrowley-fake
+           go-github-com-mattn-go-isatty
            go-github-com-phayes-freeport
-           go-github-com-protonmail-go-crypto
            go-github-com-shurcool-githubv4
            go-github-com-skratchdot-open-golang
            go-github-com-spf13-cobra
            go-github-com-stretchr-testify
            go-github-com-vbauerster-mpb-v8
            go-github-com-vektah-gqlparser-v2
-           ;; The build fails with the latest (v1.28.1)
-           ;; go-gitlab-com-gitlab-org-api-client-go. See
-           ;; https://github.com/git-bug/git-bug/issues/1514 So, we use the
-           ;; version specified in go.mod.
-           go-gitlab-com-gitlab-org-api-client-go-0.116
+           go-gitlab-com-gitlab-org-api-client-go
+           go-golang-org-x-crypto
+           go-golang-org-x-mod
+           go-golang-org-x-net
            go-golang-org-x-oauth2
-           go-github-com-icrowley-fake
+           go-golang-org-x-sync
+           go-golang-org-x-sys
+           go-golang-org-x-term
+           go-golang-org-x-text
+           go-modernc-org-sqlite
+           go-resenje-org-singleflight
            ;; git is required only for tests.
            git-minimal/pinned))
     (home-page "https://github.com/git-bug/git-bug")
@@ -434,7 +462,7 @@ to finish tasks, not organize them.")
      (cons* corrosion
             rust
             `(,rust "cargo")
-            (cargo-inputs 'taskwarrior)))
+            (cargo-inputs/adjusted 'taskwarrior)))
     (home-page "https://taskwarrior.org")
     (synopsis "Command line task manager")
     (description
@@ -719,7 +747,7 @@ scheduling and background process execution.")
 (define-public vit
   (package
     (name "vit")
-    (version "2.3.4")
+    (version "2.3.5")
     (source
      (origin
        (method git-fetch)
@@ -728,18 +756,18 @@ scheduling and background process execution.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0045zys5iy08ijlfc92vd54x5x0kq5hy0pn4iqh2bbypfs46h5rb"))))
+        (base32 "0wmr5s2h4r53r35i2q063r0gmvf5mnk9y55kx5am9c132qh9nflr"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      #:test-backend #~'unittest
       #:phases
       #~(modify-phases %standard-phases
           (add-before 'sanity-check 'set-environment-variables
             (lambda* (#:key inputs #:allow-other-keys)
               (setenv "TERM" "xterm"))))))
     (inputs (list python-tasklib python-urwid))
-    (native-inputs (list ncurses python-setuptools))
+    (native-inputs
+     (list ncurses python-pytest python-setuptools tzdata-for-tests))
     (home-page "https://github.com/vit-project/vit")
     (synopsis "Visual Interactive Taskwarrior full-screen terminal interface")
     (description
@@ -785,41 +813,40 @@ on arbitrary tasks.  All the time data is saved in files residing in the
 (define-public todoman
   (package
     (name "todoman")
-    (version "4.4.0")
+    (version "4.7.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "todoman" version))
        (sha256
-        (base32 "1dlxmw919jvjxycf315vzs4f5q64gdjrp3988y8jkyivqywfwyqb"))))
+        (base32 "179q5g0i5z7yc76navzg7r4zp1nvnnzjs1bbl149q15a1ss6vwjr"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags
-      #~(list "--hypothesis-profile=ci"
-              "tests" "-k"
-              (string-append
-               ;; Test expects wrong output string.
-               "not test_bad_start_date "
-               ;; Unknown failure
-               "and not test_default_command_args"))))
+      #~(list "--hypothesis-profile=ci")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'build 'set-home
+            (lambda _
+              (setenv "HOME" "/tmp"))))))
     (native-inputs
      (list python-freezegun
            python-hypothesis
            python-pytest
            python-pytz
-           python-setuptools
-           python-wheel))
+           python-setuptools))
     (propagated-inputs
-     (list python-atomicwrites
-           python-click
+     (list python-click
            python-click-log
            python-dateutil
            python-humanize
            python-icalendar
            python-parsedatetime
            python-pyxdg
-           python-urwid))
+           python-urwid
+           ;; [optional]
+           python-click-repl))
     (home-page "https://todoman.readthedocs.io/")
     (synopsis "CalDav-based todo manager")
     (description "Todoman is a simple, standards-based, cli todo (aka: task)
@@ -830,39 +857,31 @@ them via CalDAV using, for example, @code{vdirsyncer}.")
 (define-public watson
   (package
     (name "watson")
-    (version "2.1.0")
+    (version "3.0.2")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/tailordev/watson")
-             (commit version)))
+              ;; Redirects from <https://github.com/tailordev/watson>.
+             (url "https://github.com/jmaupetit/Watson")
+             (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0j0gqnxf0smjs0sy7ipryj1sk0s59wrh4qwr7h55zdr4wdhi407w"))))
+        (base32 "0kw666ykyd9xq5584hfnaj7s5490y9q2pjn3gvy7bdjs8320wiz4"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:phases
-      #~(modify-phases %standard-phases
-          ;; FIXME This is an edge case to fix in the build system.
-          ;; The issue seems that sanity-check is unable to handle
-          ;; the case where the module and package have different names.
-          (delete 'sanity-check))))
     (native-inputs
-     (list python-mock
+     (list python-hatchling
+           python-mock
            python-pytest
            python-pytest-datafiles
-           python-pytest-mock
-           python-setuptools
-           python-wheel))
+           python-pytest-mock))
     (propagated-inputs
      (list python-arrow
            python-click
            python-click-didyoumean
            python-colorama
            python-requests))
-    (home-page "https://tailordev.github.io/Watson/")
+    (home-page "https://jmaupetit.github.io/Watson/")
     (synopsis "Command-line time tracker")
     (description
      "Watson is command-line interface to manage your time.  It supports

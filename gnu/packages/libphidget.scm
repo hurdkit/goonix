@@ -19,32 +19,71 @@
 ;;; along with GNU Guix.  If not, see <http://www.gnu.org/licenses/>.
 
 (define-module (gnu packages libphidget)
+  #:use-module (guix deprecation)
   #:use-module (guix gexp)
   #:use-module (guix packages)
   #:use-module (guix download)
   #:use-module (guix build-system gnu)
+  #:use-module (guix build-system pyproject)
   #:use-module (guix licenses)
-  #:use-module (gnu packages libusb))
+  #:use-module (gnu packages libusb)
+  #:use-module (gnu packages python-build))
 
-(define-public libphidget
+(define-public libphidget22
   (package
-   (name "libphidget")
-   (version "2.1.9.20190409")
+   (name "libphidget22")
+   ;; See file 'library_version' in the tarball for the version string.
+   (version "1.27.20261112")
    (source (origin
             (method url-fetch)
             (uri (string-append
-                  "https://www.phidgets.com/downloads/phidget21/libraries/"
-                  "linux/libphidget/libphidget_"
-                  version ".tar.gz"))
+                  "https://cdn.phidgets.com/downloads/phidget22/libraries/"
+                  "linux/libphidget22.tar.gz"))
             (sha256
-             (base32 "07w54dmr75vq2imngfy66nk1sxlvkzhl2p6g362q0a02f099jy0f"))))
+             (base32
+              "1w6h5h5x1b9fy8dzbc3h04m9v3h9v6a426iqarmgliz4rvza9jki"))))
    (build-system gnu-build-system)
    (arguments
-    (list #:configure-flags
-          #~(list "CFLAGS=-Wno-incompatible-pointer-types -O2 -g")))
+    (list #:configure-flags #~(list "--disable-static")))
    (inputs (list libusb))
    (outputs '("out" "debug"))
    (home-page "https://www.phidgets.com/")
    (license lgpl3+)
    (synopsis "C library to manipulate Phidgets")
    (description synopsis)))
+
+(define-deprecated-package libphidget libphidget22)
+
+(define-public python-phidget22
+  (package
+    (name "python-phidget22")
+    (version "1.27.20261112")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (pypi-uri "phidget22" version))
+       (sha256
+        (base32 "0xgg5gpwzx944gq2ahp7vagx920fn05hp59053qpahanbvlqcp2b"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'unpack 'record-libphidget-file-name
+                 (lambda* (#:key inputs #:allow-other-keys)
+                   (substitute* "Phidget22/_phidget_support.py"
+                     (("libs_path = .*")
+                      (let ((libphidget (search-input-file
+                                         inputs
+                                         "lib/libphidget22.so")))
+                        (string-append "libs_path = '"
+                                       (dirname libphidget)
+                                       "'\n")))))))
+       #:tests? #f))                              ;no tests
+    (inputs (list libphidget22))
+    (native-inputs (list python-setuptools))
+    (home-page "https://www.phidgets.com")
+    (synopsis "Python bindings for the Phidget library")
+    (description
+     "This package provides Python bindings to the libphidget library, which
+allows you to control Phidget devices.")
+    (license bsd-3)))

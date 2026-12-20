@@ -52,6 +52,7 @@
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system pyproject)
+  #:use-module (guix build-system trivial)
   #:use-module (guix gexp)
   #:use-module (guix deprecation)
   #:use-module (guix download)
@@ -272,13 +273,13 @@ matching of file paths.")
   ;; (gnu packages python-build).
   (package
     (name "python-platformdirs-bootstrap")
-    (version "4.3.6")
+    (version "4.13.5")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "platformdirs" version))
        (sha256
-        (base32 "01xrwajkmxv3jp6n14y8jndkrhb48p9kxknkmwch8nw8pjnb4zrm"))))
+        (base32 "18488xa4gjqdd11vvfdr305s3dcsayahlfjw9c7pd4nkhzgim0q5"))))
     (build-system pyproject-build-system)
     (arguments (list #:tests? #f))      ; avoid introducing more dependencies.
     (native-inputs
@@ -461,6 +462,45 @@ and functions, detailed info on failing assert statements, modular fixtures,
 and many external plugins.")
     (license license:expat)))
 
+(define-public python-pytest-guix
+  (package
+    (name "python-pytest-guix")
+    (version "0.0.1")
+    (source (local-file
+             (assume-source-relative-file-name
+              (search-auxiliary-file "python/pytest_guix.py"))))
+    (build-system trivial-build-system)
+    (arguments
+     (list
+      #:modules '((guix build utils))
+      #:builder
+      #~(begin
+          (use-modules (guix build utils))
+          (let* ((python-base #$(this-package-native-input "python"))
+                 (python-site (find-files python-base
+                                          "site-packages$"
+                                          #:directories? #t))
+                 (python-site (string-drop (car python-site)
+                                           (string-length python-base)))
+                 (site (string-append #$output python-site))
+                 (dist (string-append site "/pytest_guix-" #$version
+                                      ".dist.info")))
+            (mkdir-p dist)
+            (copy-file #$source (string-append site "/pytest_guix.py"))
+            (call-with-output-file (string-append dist "/entry_points.txt")
+              (lambda (port)
+                (format port "[pytest11]~%guix=pytest_guix~%")))))))
+    (native-inputs (list (module-ref (resolve-interface '(gnu packages python))
+                                     'python)))
+    (home-page "https://guix.gnu.org/")
+    (synopsis "Ignore selected pytest options")
+    ;; Maybe try to upstream it at some point, it's currently flavored for guix
+    ;; but the idea itself is more general.
+    (description
+     "This package provides the script to cleanly ignore pytest options at the
+build-system level.")
+    (license license:gpl3+)))
+
 (define-public python-pytoml
   (package
     (name "python-pytoml")
@@ -504,17 +544,19 @@ and many external plugins.")
 (define-public python-trove-classifiers
   (package
     (name "python-trove-classifiers")
-    (version "2025.5.9.12")
+    (version "2026.9.21.13")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "trove_classifiers" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/pypa/trove-classifiers")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1dawkrcc353rz1h4mazw25vkbhics5lpqrwc8qad6b3flykwi9vw"))))
+        (base32 "1kv4gdwkyj21pyz32vw6fnxrxk8pkf4s0acy46rk1agndiwcmdy7"))))
     (build-system pyproject-build-system)
     (arguments
-     (list #:build-backend "setuptools.build_meta"
-           #:tests? #f))      ;keep dependencies to a minimum
+     (list #:tests? #f))      ;keep dependencies to a minimum
     (native-inputs (list python-setuptools-bootstrap))
     (home-page "https://github.com/pypa/trove-classifiers")
     (synopsis "Canonical source for classifiers on PyPI")
@@ -525,17 +567,19 @@ PyPI (pypi.org).")
 (define-public python-typeguard
   (package
     (name "python-typeguard")
-    (version "4.4.4")
+    (version "4.6.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "typeguard" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/agronholm/typeguard")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0x2zkskia5lb1838ys0bhpp9v6y80jkhchzdz874spbhzggx4zrs"))))
+        (base32 "0pv701x5d9v6jp589n8ixbgbxj63m5dxa2j6amq1275dbcdgd5av"))))
     (build-system pyproject-build-system)
     (arguments
-     (list
-      #:test-flags #~(list "--ignore-glob=tests/mypy/*.py")))
+     (list #:test-flags #~(list "--ignore=tests/mypy/")))
     (native-inputs
      (list python-pytest-bootstrap
            python-setuptools-bootstrap
@@ -552,17 +596,19 @@ with PEP 484 argument (and return) type annotations.")
 (define-public python-typing-extensions
   (package
     (name "python-typing-extensions")
-    (version "4.15.0")
+    (version "4.16.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "typing_extensions" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/python/typing_extensions")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0rhlhs28jndgp9fghdhidn6g7xiwx8vvihxbxhlgl4ncfg8lishc"))))
+        (base32 "1p712cgvsychdrmhpv5k676rpc4i90y2j7l82fc8ml9k6qh52l1g"))))
     (build-system pyproject-build-system)
-    ;; Disable the test suite to keep the dependencies to a minimum.  Also,
-    ;; the test suite requires Python's test module, not available in Guix.
-    (arguments (list #:tests? #f))
+    (arguments (list #:test-backend #~'unittest
+                     #:test-flags #~(list "discover" "-s" "src")))
     (native-inputs (list python-flit-core))
     (home-page "https://github.com/python/typing_extensions")
     (synopsis "Experimental type hints for Python")
@@ -1125,14 +1171,14 @@ compatible build front-ends to build Poetry managed projects.")
   ;; (gnu packages python-build).
   (package
     (name "python-filelock-bootstrap")
-    (version "3.16.1")
+    (version "3.32.7")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "filelock" version))
        (sha256
         (base32
-         "0d8ljvmsfgriiqf5dqii91gfcpj7cpjrh8fnsvifaiyvspygnjf2"))))
+         "19qdcs3i3n2sdz6rpjp6a7gm5pi0ncdwgiaygvprl3qvh7cs7f1p"))))
     (build-system pyproject-build-system)
     (arguments (list #:tests? #f))      ; avoid extra dependencies.
     (native-inputs

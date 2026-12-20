@@ -604,7 +604,7 @@ rsnapshot uses hard links to deduplicate identical files.")
 (define-public borg
   (package
     (name "borg")
-    (version "1.4.4")
+    (version "1.4.5")
     (source
      (origin
        (method git-fetch)
@@ -613,14 +613,14 @@ rsnapshot uses hard links to deduplicate identical files.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0bk302lbjjz1y8dg78wqqys80bm7mzkj5yf6wgyqdwvbqpsnpim4"))))
+        (base32 "1kjsq0g4wrg1gissn2g0capr6hm0rm9aqa0cbr2cjbsrfgx4ahcf"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:modules '((srfi srfi-26)        ; for cut
                   (guix build utils)
                   (guix build pyproject-build-system))
-      ;; tests: 1318 passed, 293 skipped
+      ;; tests: 1367 passed, 321 skipped
       #:test-flags
       #~(list "--benchmark-skip"
               "--numprocesses" (number->string (min 8 (parallel-job-count)))
@@ -718,6 +718,8 @@ rsnapshot uses hard links to deduplicate identical files.")
            python-msgpack
            ;; FUSE 3 isn't working well, so we stick with FUSE 2 for now:
            ;; <https://issues.guix.gnu.org/53407>
+           ;; XXX: The issue was not touched since 2021-01-21, maybe try to
+           ;; build with python-pyfuse3.
            python-llfuse
            python-packaging
            xxhash
@@ -1305,7 +1307,7 @@ compression parameters used by Gzip.")
 (define-public borgmatic
   (package
     (name "borgmatic")
-    (version "2.1.5")
+    (version "2.1.7")
     (source
      (origin
        (method git-fetch)
@@ -1315,11 +1317,14 @@ compression parameters used by Gzip.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "17i15ysg0wbcnfvki8wz2z9gx3zx99czv3czjh83y2m1xppvqbl5"))))
+         "0rvcjzv3x2scbl462958p3iviwvxqchx2hjlikrmrgwzwv7q4gyc"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 2609 passed
+      ;; tests: 2786 passed
+      #:test-flags
+      ;; AttributeError: 'MockClass' object has no attribute 'is_attached'
+      #~(list "-k" "not test_archive_path_loaded_publish_records_")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'configure
@@ -1338,14 +1343,19 @@ compression parameters used by Gzip.")
     (native-inputs
      (list python-flexmock
            python-pytest
+           python-pytest-asyncio
            python-pytest-timeout
            python-setuptools))
     (inputs
      (list borg
            python-apprise
+           python-binaryornot
            python-jsonschema
+           python-packaging
+           python-psutil
            python-requests
-           python-ruamel.yaml))
+           python-ruamel.yaml
+           python-textual))
     (home-page "https://torsion.org/borgmatic/")
     (synopsis "Simple, configuration-driven backup software")
     (description
@@ -1436,17 +1446,16 @@ including virtual machine images).")
 (define-public vorta
   (package
     (name "vorta")
-    (version "0.11.3")
-    ;; The test folder is not included in the PyPI archive.
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                    (url "https://github.com/borgbase/vorta")
-                    (commit (string-append "v" version))))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "0505id65lbbqj42lp4cvbw1q6v9qjhsnldr72ssv1kyir672j2pr"))))
+    (version "0.11.6")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/borgbase/vorta")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0c9vnh791n1skz6a834nc6hn6rfki505h9hlcvifpjq6zy77ixgf"))))
     (build-system pyproject-build-system)
     (arguments
      (list

@@ -8,6 +8,7 @@
 ;;; Copyright © 2021, 2024, 2025 Efraim Flashner <efraim@flashner.co.il>
 ;;; Copyright © 2024 Herman Rimm <herman@rimm.ee>
 ;;; Copyright © 2024 Maxim Cournoyer <maxim@guixotic.coop>
+;;; Copyright © 2026 Hilton Chain <hako@ultrarare.space>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -32,12 +33,14 @@
   #:use-module (guix utils)
   #:use-module (guix gexp)
   #:use-module (guix monads)
+  #:use-module (guix memoization)
   #:use-module (guix packages)
   #:use-module (guix download)
   #:use-module (guix platform)
   #:use-module (guix build-system)
   #:use-module (guix build-system gnu)
   #:use-module (ice-9 match)
+  #:use-module (ice-9 regex)
   #:use-module (ice-9 vlist)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-26)
@@ -51,8 +54,13 @@
             crate-uri
             crate-name->package-name
             crate-source
+            crate-source-name
+            crate-source-version
+            crate-source-commit
+            crate-source-revision
             define-cargo-inputs
             cargo-inputs
+            cargo-inputs/adjusted
             cargo-triplet))
 
 (define %crate-base-url
@@ -82,6 +90,32 @@ to NAME and VERSION."
     (patches patches)
     (snippet snippet)))
 
+(define %crate-source-regexp
+    (make-regexp
+      "^rust-([a-z0-9-]+)-([0-9]+\\.[0-9]+\\.[0-9]+)((.*).tar.gz|([^.]*)(\\.([0-9a-f]+)-checkout))$"))
+
+(define crate-source->name+version+commit+revision
+  (mlambdaq (source)
+    (let* ((matched  (regexp-exec %crate-source-regexp
+                                  (origin-file-name source)))
+           (name     (match:substring matched 1))
+           (version  (match:substring matched 2))
+           (commit   (match:substring matched 7))
+           (revision (match:substring matched (if commit 5 4))))
+      (vector name
+              version
+              commit
+              (if (string-null? revision) #f revision)))))
+
+(define crate-source-name
+  (compose (cut vector-ref <> 0) crate-source->name+version+commit+revision))
+(define crate-source-version
+  (compose (cut vector-ref <> 1) crate-source->name+version+commit+revision))
+(define crate-source-commit
+  (compose (cut vector-ref <> 2) crate-source->name+version+commit+revision))
+(define crate-source-revision
+  (compose (cut vector-ref <> 3) crate-source->name+version+commit+revision))
+
 (define-syntax define-cargo-inputs
   (syntax-rules (=>)
     ((_ lookup inputs ...)
@@ -107,6 +141,12 @@ unavailable."
         (begin
           (warning (G_ "no Cargo inputs available for '~a'~%") name)
           '()))))
+
+(define* (cargo-inputs/adjusted name #:key (module '(gnu packages rust-crates)))
+  "Modify Cargo inputs for NAME defined in MODULE, return an empty list if
+unavailable."
+  (let ((adjust (module-ref (resolve-interface module) 'adjust-cargo-inputs)))
+    (adjust (cargo-inputs name #:module module))))
 
 (define (default-rust target)
   "Return the default Rust package, resolved lazily."

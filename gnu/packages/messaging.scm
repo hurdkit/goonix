@@ -47,7 +47,7 @@
 ;;; Copyright © 2025 Evgeny Pisemsky <mail@pisemsky.site>
 ;;; Copyright © 2025 Janneke Nieuwenhuizen <janneke@gnu.org>
 ;;; Copyright © 2025, 2026 Adrien 'neox' Bourmault <neox@gnu.org>
-;;; Copyright © 2026 orahcio <orahcio@gmail.com>
+;;; Copyright © 2026 Orahcio Felício de Sousa <orahcio@gmail.com>
 ;;; Copyright © 2026 Sughosha <sughosha@disroot.org>
 ;;; Copyright © 2026 Tomás Ortín Fernández (quanrong) <quanrong@mailbox.org>
 ;;; Copyright © 2026 Goran Vukoman <g@odyss3us.net>
@@ -1366,7 +1366,14 @@ basic IRC protocol, CTCP, and DCC connections.")
                                "test_rename_from_contact_with_forbidden_char"
                                "test_unassigned_code_points"
                                "test_control_chars_and_unassigned_code_points")
-                         " and not "))))
+                         " and not "))
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'unpack 'relax-requirements
+                 (lambda _
+                   (substitute* "pyproject.toml"
+                     ;; Pillow 13: 92b5e8c5efdb2f9b83269bf0f0e048a3936c1ab7
+                     (("\"pillow~=.*\"") "\"pillow\"")))))))
     (propagated-inputs (list python-aiohttp
                              python-alembic
                              python-configargparse
@@ -1375,7 +1382,7 @@ basic IRC protocol, CTCP, and DCC connections.")
                              python-pillow
                              python-qrcode
                              python-slixmpp
-                             python-sqlalchemy-2
+                             python-sqlalchemy
                              python-thumbhash
                              python-typing-extensions))
     (native-inputs
@@ -1552,7 +1559,7 @@ of xmpppy.")
            python-pyopenssl
            python-pysequoia
            python-qrcode
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-truststore))
     (propagated-inputs
      (list dconf))
@@ -1675,14 +1682,14 @@ default.")
 (define-public prosody
   (package
     (name "prosody")
-    (version "13.0.6")
+    (version "13.0.8")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://prosody.im/downloads/source/"
                                   "prosody-" version ".tar.gz"))
               (sha256
                (base32
-                "03q5jdywcjsjzkfgv4m3d57crv8wdarkyzdh0i5azhv2ynf6ysgc"))))
+                "09k2kkmjzq42wz533ff59jx2x15vk50g8pwi6kphx3g3d5rxmn0l"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -1749,8 +1756,8 @@ protocols.")
     (license license:x11)))
 
 (define (prosody-module module-name)
-  (let ((changeset "15a7749c7acb")
-        (revision "4")
+  (let ((changeset "493849d17e9a")
+        (revision "5")
         (package-name (string-append
                        "prosody-"
                        (string-replace-substring
@@ -1769,7 +1776,7 @@ protocols.")
                 (file-name (string-append name "-" version "-checkout"))
                 (sha256
                  (base32
-                  "06wqazdb5zn0aw8g006grv9pl63wryjsdqg145qhqxqclrblzy26"))))
+                  "18885w4ngj3hydj8q6ccmqm28s5xb9pfm00di4fj4sh1m5hsfl77"))))
       (build-system copy-build-system)
       (arguments
        `(#:install-plan '((,(string-append module-name "/") "."))))
@@ -1903,6 +1910,15 @@ connected.")))
     (synopsis "Password policy enforcement")
     (description "This package provides a password policy enforcement")))
 
+(define-public prosody-privilege
+  (package
+    (inherit (prosody-module "mod_privilege"))
+    (synopsis "XEP-0356: Privileged Entity")
+    (description "This module allows an entity/component to have privileged
+access to the server (set/get roster, send message on behalf of server, send
+IQ stanza on behalf of user, access presence information).  It can be used to
+build services independently of server (e.g.: PEP service).")))
+
 (define-public prosody-register-apps
   (package
     (inherit (prosody-module "mod_register_apps"))
@@ -1921,6 +1937,13 @@ them over HTTP for other modules to reference when serving web pages.")))
     (synopsis "REST API support")
     (description "This module adds an API for sending and receiving XMPP
 stanzas.")))
+
+(define-public prosody-s2s-keepalive
+  (package
+    (inherit (prosody-module "mod_s2s_keepalive"))
+    (synopsis "XEP-0199: XMPP Ping")
+    (description "This module periodically sends XEP-0199 ping requests to
+remote servers to keep your connection alive.")))
 
 (define-public prosody-smacks
   (package
@@ -2475,7 +2498,7 @@ are both supported).")
 (define-public profanity
   (package
     (name "profanity")
-    (version "0.19.0")
+    (version "0.20.0")
     (source
      (origin
        (method git-fetch)
@@ -2486,20 +2509,18 @@ are both supported).")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1vi630g10ws91z2lv7jz6lcna141m8alq1jzji7b7vp7yr0m55vc"))))
+         "1iql9pgd79r0lbdzaxa63661yb70chicjpw3lsm2d5kiksd1a04m"))))
     (build-system meson-build-system)
     (arguments
      (list
        #:configure-flags
          #~(list
            "-Dnotifications=enabled"
-           "-Dpython-plugins=enabled"
-           "-Dc-plugins=enabled"
+           "-Dplugins=enabled"
            "-Dotr=enabled"
            "-Dpgp=enabled"
            "-Domemo=enabled"
            "-Domemo-backend=libomemo-c"
-           "-Dicons-and-clipboard=enabled"
            "-Dinstall_themes=true"
            "--buildtype=release")
        #:glib-or-gtk? #t))
@@ -2517,9 +2538,9 @@ are both supported).")
            libotr
            libomemo-c
            libstrophe
+           lua
            ncurses
            openssl
-           python-wrapper
            readline
            sqlite))
     (synopsis "Console-based XMPP client")

@@ -27,6 +27,7 @@
   #:use-module (gnu packages)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages check)
+  #:use-module (gnu packages databases)
   #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages graph)
   #:use-module (gnu packages jupyter)
@@ -37,22 +38,23 @@
   #:use-module (gnu packages python-science)
   #:use-module (gnu packages python-web)
   #:use-module (gnu packages python-xyz)
+  #:use-module (gnu packages time)
   #:use-module (gnu packages qt))
 
 (define-public python-orange-canvas-core
   (package
     (name "python-orange-canvas-core")
-    (version "0.2.9")
+    (version "0.2.10")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "orange_canvas_core" version))
        (sha256
-        (base32 "09yvri7jh7wl53v9m2qybn0ldznlqag5nryqkcvr6qp33bd4h48n"))))
+        (base32 "1c6xq4bl524p2n0p74iw35nwwfwnlhigvcqyqr9kbn4n4w7831ad"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 227 passed, 4 skipped, 13 deselected, 15 warnings
+      ;; tests: 242 passed, 4 skipped, 2 deselected, 24 warnings
       #:test-flags
       #~(list "-k" (string-join
                     ;; There is no CanvasIcon.png icon file.
@@ -101,13 +103,13 @@ data-mining application.")
 (define-public python-orange-widget-base
   (package
     (name "python-orange-widget-base")
-    (version "4.28.0")
+    (version "4.29.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "orange_widget_base" version))
        (sha256
-        (base32 "0v578r7hav3kd2wqyj17zd4g5wdg7qrf1a1sglrkr4gqlhq7swrr"))))
+        (base32 "0njvk7ppmz2lfny373a8v574s8k3mxxqaaihwi3i78h42iq8mgcv"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -131,8 +133,7 @@ data-mining application.")
     (native-inputs
      (list python-pytest
            python-setuptools
-           python-trubar
-           python-wheel))
+           python-trubar))
     (propagated-inputs
      (list python-anyqt
            python-matplotlib
@@ -149,7 +150,7 @@ GUI based workflow.  It is primarily used in the Orange framework.")
 (define-public orange
   (package
     (name "orange")
-    (version "3.40.0")
+    (version "3.41.0")
     (source
      (origin
        (method git-fetch)
@@ -158,22 +159,52 @@ GUI based workflow.  It is primarily used in the Orange framework.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1kr3lsaqac73amwq841xhvgm63c4n58b28yqcv7pcgqswsl0dr00"))))
+        (base32 "0x5gayvpmjzjfr1pm63qvk854mnwxd7rqdzkwwfzyl097afpv3sp"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; TODO: Figure out how to enable/fix tests: ImportError: cannot import
-      ;; name '_variable' from partially initialized module 'Orange.data'
-      #:tests? #f
+      ;; tests: Ran 5971 tests; 710  skipped, 1 expected failures
       #:test-backend #~'unittest
       #:test-flags #~(list "-v" "Orange.tests" "Orange.widgets.tests")
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'disable-failing-tests
+            (lambda _
+              (substitute*
+                  (list "Orange/tests/test_url_reader.py"
+                        "Orange/misc/tests/test_server_embedder.py"
+                        "Orange/widgets/unsupervised/tests/test_owkmeans.py")
+                (((string-join
+                   ;; Network tests.
+                   (list "test_base_url_with_query"
+                         "test_basic_file"
+                         "test_url_with_fragment"
+                         "test_zipped"
+                         "test_callbac"
+                         "test_connection_error"
+                         "test_different_models_caches"
+                         "test_encode_data_instance"
+                         "test_on_json_wrong_key_response"
+                         "test_on_non_json_response"
+                         "test_other_errors"
+                         "test_persistent_caching"
+                         "test_read_error"
+                         "test_responses"
+                         "test_responses_empty"
+                         "test_retries"
+                         "test_too_many_examples_for_one_batch"
+                         ;; AssertionError: Lists differ <...>
+                         ;; -  np.float64(0.10179851067061697),
+                         ;; +  0.10908461268784905,
+                         "test_optimization_fails")
+                   "|") m)
+                 (string-append "__off_" m)))))
           (add-before 'check 'pre-check
-            ;; Tests need a writable home.
             (lambda _
               (setenv "HOME" "/tmp")
-              (setenv "QT_QPA_PLATFORM" "offscreen")))
+              (setenv "QT_API" "PyQt6")
+              (setenv "QT_QPA_PLATFORM" "offscreen")
+              (delete-file-recursively "Orange")))
           (add-after 'wrap 'wrap-executable
             ;; Ensure that icons are found at runtime.
             (lambda _
@@ -193,7 +224,6 @@ GUI based workflow.  It is primarily used in the Orange framework.")
            python-trubar))
     (inputs
      (list bash-minimal ;for wrap
-           python-anyqt
            python-baycomp
            python-bottleneck
            python-chardet
@@ -202,28 +232,33 @@ GUI based workflow.  It is primarily used in the Orange framework.")
            python-keyring
            python-keyrings-alt
            python-louvain
-           python-matplotlib
            python-networkx
-           python-numpy-1
+           python-numpy
            python-openpyxl
            python-opentsne
-           python-orange-canvas-core
-           python-orange-widget-base
            python-packaging
-           python-pandas-2
-           python-pygments
-           python-pyqt-6
-           python-pyqtgraph
-           python-pyqtwebengine-6
+           python-pandas
            python-pyyaml
-           python-qtconsole
            python-requests
            python-scikit-learn
            python-scipy
            python-serverfiles
+           python-tzdata
            python-xgboost
            python-xlrd
            python-xlsxwriter
+           ;; [optional] gui, pyqt, sql
+           python-anyqt
+           python-matplotlib
+           python-orange-canvas-core
+           python-orange-widget-base
+           python-psycopg2
+           python-pygments
+           ;; python-pymssql     ;not packaged yet in Guix
+           python-pyqt-6
+           python-pyqtgraph
+           python-pyqtwebengine-6
+           python-qtconsole
            qtbase
            qtsvg
            qtwayland

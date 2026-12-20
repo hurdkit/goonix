@@ -38,6 +38,7 @@
 ;; Copyright © 2026 Sergio Pastor Pérez <sergio.pastorperez@gmail.com>
 ;; Copyright © 2026 Andreas Enge <andreas@enge.fr>
 ;; Copyright © 2026 Untrusem <mysticmoksh@riseup.net>
+;; Copyright © 2026 Luca Kredel <luca.kredel@web.de>
 ;;
 ;; Copying and distribution of this file, with or without modification, are
 ;; permitted in any medium without royalty provided the copyright notice and
@@ -45,6 +46,56 @@
 
 (channel-news
  (version 0)
+
+ (entry (commit "23d191c3824341a7d4d074bebe60f3bf7aa9ccf0")
+        (title
+         (en "Default Bash profile skeleton no longer resets search paths")
+         (de "Voreingestelltes Bash-Profilgerüst setzt Suchpfade nicht länger
+zurück")
+         (pt "O esqueleto padrão de perfil Bash não mais reinicia os caminhos de busca"))
+        (body
+         (en "Previously on Guix System, the default Bash profile skeleton
+@file{/etc/skel/.bash_profile} (@code{%default-bash-profile}, part of
+@code{default-skeletons}) included a command to merge and set search paths via
+@command{guix package --search-paths}.  Now it's removed.")
+         (de "Das auf Guix System voreingestellte Bash-Profilgerüst
+@file{/etc/skel/.bash_profile} (@code{%default-bash-profile}, Teil von
+@code{default-skeletons}), beinhaltete in der Vergangenheit einen Befehl zum
+Zusammenführen und Setzen von Suchpfaden via @command{guix package
+--search-paths}.  Dieser ist nun entfernt.")
+         (pt "Anteriormente no Sistema Guix, o esqueleto padrão de perfil Bash
+@file{/etc/skel/.bash_profile} (@code{%default-bash-profile}, parte de
+@code{default-skeletons}) incluía um comando para mesclar e atribuir caminhos
+de busca via @command{guix package --search-paths}.  Agora este comando foi
+removido.")))
+
+ (entry (commit "1aa75f08e1cc35c89044f73708e5f42d2fc1172c")
+        (title
+         (en "@command{guix pull} reworked to speed up its initial steps")
+         (de "@command{guix pull} für schnellere Ausführung initialer Schritte
+             überarbeitet ")
+         (pt "@command{guix pull} retrabalhado de modo a acelerar seus passos iniciais"))
+        (body
+         (en "The @command{guix pull} command has been reworked in a way that
+reduces the amount of content it needs to fetch from the channels and
+simplifies the initial computations that it needs to perform on these
+retrieved content.
+
+The command can now be optionally passed @option{--full} to fallback to the
+old behavior.")
+         (de "Der Befehl @command{guix pull} wurde dahingehend überarbeitet,
+dass er weniger Inhalte beim Holen von Kanälen herunterladen muss und die
+initialen Berechnungen, welche er auf diesen Inhalten durchführen muss,
+vereinfacht wurden.
+
+Das ursprüngliche Verhalten des Befehls @command{guix pull} kann mit
+@option{--full} wiederhergestellt werden.")
+         (pt "O comando @command{guix pull} foi retrabalhado de forma a
+reduzir o montante de conteúdo que precisa ser baixado dos canais e simplifica
+as computações iniciais que necessitam ser feitas neste conteúdo recuperado.
+
+O comando agora pode receber opcionalmente a opção @option{--full} para
+retornar ao comportamento anterior.")))
 
  (entry (commit "50976635a2cd3224975c27fe65ba57cf916f1312")
         (title

@@ -2606,7 +2606,7 @@ capture.")
 (define-public vlc
   (package
     (name "vlc")
-    (version "3.0.23")
+    (version "3.0.24")
     (source (origin
               (method url-fetch)
               (uri (string-append
@@ -2615,7 +2615,7 @@ capture.")
                     "/vlc-" version ".tar.xz"))
               (sha256
                (base32
-                "1q77ygpnjvk646diplmiv6kwfmdwbh8daws1z6dsdk9wmbkcm4g8"))))
+                "1psz4b6c1kxr8jv92xs02b8gc3hdwqg0xkyji6dq9mfps41vbjp7"))))
     (build-system gnu-build-system)
     (native-inputs
      (list flex bison gettext-minimal pkg-config))
@@ -3198,7 +3198,7 @@ hosting sites.")
 (define-public mpv-mpris
   (package
     (name "mpv-mpris")
-    (version "1.2")
+    (version "1.3")
     (source
       (origin
         (method git-fetch)
@@ -3207,7 +3207,7 @@ hosting sites.")
                (commit version)))
         (file-name (git-file-name name version))
         (sha256
-         (base32 "1vnkiy4f1mpx1g6m9i5qivi6lxl888gd7x37qwzaa8vdfrlhssa3"))))
+         (base32 "05dhx1gwz7gpfh7b1flh89dgql3vkndxyl0qa4rqaz1naqgdrycc"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -3415,7 +3415,7 @@ video streaming services of the Finnish national broadcasting company Yle.")
 (define-public yt-dlp
   (package
     (name "yt-dlp")
-    (version "2026.10.21")
+    (version "2026.11.23")
     (source
      (origin
        (method git-fetch)
@@ -3424,7 +3424,7 @@ video streaming services of the Finnish national broadcasting company Yle.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0s7ay24d2d6glijsgx42kbn61x46s9h69h4v6sp6l6dvzawm180b"))))
+        (base32 "1kc10qq5rbbk3iwxlcnsaznm48la3065ingz9rncyfj6iz6ng706"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -4223,6 +4223,7 @@ from sites like Twitch.tv and pipes them into a video player of choice.")
       #:tests? #f                       ;requires "Kwalify"
       #:configure-flags #~(list "-DSWIG_PYTHON=On"
                                 "-DMOD_DECKLINK=OFF" ; needs nonfree software
+                                "-DMOD_OPENCV=ON" ;for motion tracking
                                 "-DMOD_QT6=ON")
       #:phases
       #~(modify-phases %standard-phases
@@ -4248,7 +4249,7 @@ from sites like Twitch.tv and pipes them into a video player of choice.")
            fftw
            gdk-pixbuf
            gtk+
-           jack-1
+           jack-2
            ladspa
            libebur128
            libexif
@@ -4257,6 +4258,7 @@ from sites like Twitch.tv and pipes them into a video player of choice.")
            libxml2
            lilv
            movit
+           opencv
            pulseaudio
            qt5compat
            qtbase
@@ -6203,7 +6205,10 @@ tools for styling them, including a built-in real-time video preview.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "12sbl9dlw9rh44mbyfx6pzan4jkhcxidrcbfqih10cyyv50cqjkb"))))
+        (base32 "12sbl9dlw9rh44mbyfx6pzan4jkhcxidrcbfqih10cyyv50cqjkb"))
+       (patches
+        ;; Cherry-picked upstream, to be removed in next release.
+        (search-patches "pitivi-fix-preview-video-sink.patch"))))
     (build-system meson-build-system)
     (native-inputs
      (list gettext-minimal
@@ -6244,6 +6249,12 @@ tools for styling them, including a built-in real-time video preview.")
      `(#:glib-or-gtk? #t
        #:phases
        (modify-phases %standard-phases
+         (add-after 'unpack 'make-build-reproducible
+           (lambda _
+             (substitute* "meson.build"
+               ;; Do not record the build directory.
+               (("cdata.*BUILDDIR.*")
+                "cdata.set('BUILDDIR', '')\n"))))
          (add-after 'glib-or-gtk-wrap 'wrap-other-dependencies
            (lambda* (#:key outputs #:allow-other-keys)
              (wrap-program (search-input-file outputs "bin/pitivi")

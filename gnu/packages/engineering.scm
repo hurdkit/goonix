@@ -323,68 +323,6 @@ plans and designs.")
 @url{https://en.wikipedia.org/wiki/Modbus, ModBus} slave (RTU or TCP).")
     (license license:gpl3)))
 
-(define-public geda-gaf
-  (package
-    (name "geda-gaf")
-    (version "1.10.2")
-    (source (origin
-              (method url-fetch)
-              (uri (string-append
-                    "http://ftp.geda-project.org/geda-gaf/stable/v"
-                    (version-major+minor version) "/"
-                    version "/geda-gaf-" version ".tar.gz"))
-              (sha256
-               (base32
-                "19688b0671imy2i3jphcnq1120b8ymhr4wz2psiqylr82ljanqp8"))))
-    (build-system gnu-build-system)
-    (arguments
-     (list
-      #:phases
-      '(modify-phases %standard-phases
-         ;; tests require a writable HOME
-         (add-before 'check 'set-home
-           (lambda _
-             (setenv "HOME" (getenv "TMPDIR"))))
-         (add-after 'unpack 'disable-failing-tests
-           (lambda _
-             (substitute* "xorn/tests/Makefile.in"
-               (("-Werror") ""))
-             ;; This test returns its correct result in an unexpected order.
-             (substitute* "libgeda/scheme/unit-tests/t0402-config.scm"
-               (("\\(begin-config-test 'config-keys" m)
-                (string-append "#;" m))))))
-      #:configure-flags
-      #~(let ((pcb #$(this-package-input "pcb")))
-          (list (string-append "--with-pcb-datadir=" pcb "/share")
-                (string-append "--with-pcb-lib-path="
-                               pcb "/share/pcb/pcblib-newlib:"
-                               pcb "/share/pcb/newlib")))))
-    (inputs
-     (list gamin
-           gdk-pixbuf
-           glib
-           gtk+-2
-           guile-2.0
-           libxcrypt
-           shared-mime-info
-           m4
-           pcb
-           python-2)) ; for xorn
-    (native-inputs
-     (list groff pkg-config desktop-file-utils perl)) ; for tests
-    (home-page "http://geda-project.org/")
-    (synopsis "Schematic capture, netlister, symbols, symbol checker, and utils")
-    (description
-     "Gaf stands for “gschem and friends”.  It is a subset of the entire tool
-suite grouped together under the gEDA name.  gEDA/gaf is a collection of tools
-which currently includes: gschem, a schematic capture program; gnetlist, a
-netlist generation program; gsymcheck, a syntax checker for schematic symbols;
-gattrib, a spreadsheet programme that manipulates the properties of symbols of
-a schematic; libgeda, libraries for gschem gnetlist and gsymcheck; gsch2pcb, a
-tool to forward annotation from your schematic to layout using PCB; some minor
-utilities.")
-    (license license:gpl2+)))
-
 (define-public pcb
   (package
     (name "pcb")
@@ -610,7 +548,7 @@ multipole-accelerated algorithm.")
 (define-public csxcad
   (package
     (name "csxcad")
-    (version "0.6.3")
+    (version "0.7.0")
     (source
      (origin
        (method git-fetch)
@@ -619,7 +557,7 @@ multipole-accelerated algorithm.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1c383zsv4fp40kmpawamfi9zg3b8x3d4m091ldwk15mii3467hp3"))))
+        (base32 "0iqg2bpd1jw2qv5xkdh3qrm9312p3f0zmqvzmzj5cvv2rhdr4v78"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -680,9 +618,9 @@ and their physical or non-physical properties for electromagnetics simulations."
               (chdir "./python")
               (setenv "CSXCAD_INSTALL_PATH"
                       #$(this-package-input "csxcad")))))))
-    (native-inputs (list python-minimal python-cython python-numpy
-                         python-setuptools))
-    (inputs (list csxcad fparser hdf5 python-numpy tinyxml))
+    (native-inputs (list python-cython python-setuptools))
+    (propagated-inputs (list python-numpy python-matplotlib))
+    (inputs (list csxcad fparser hdf5 tinyxml))
     (synopsis "Python bindings for @code{csxcad}")
     (description "Library for describing geometrical objects and their
 physical and non-physical properties.")
@@ -691,7 +629,7 @@ physical and non-physical properties.")
 (define-public qcsxcad
   (package
     (name "qcsxcad")
-    (version "0.6.3")
+    (version "0.7.0")
     (source
      (origin
        (method git-fetch)
@@ -700,7 +638,7 @@ physical and non-physical properties.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0ag1shyhsmfsvqm35fi2kfnbcngmln8rjsv88f97gyx9wiqc808y"))))
+        (base32 "1nnwlnrkk59lj8m44wvd1apsk1193cc01igyygr7wbkln1rcqivp"))))
     (build-system qt-build-system)
     (arguments
      (list
@@ -756,7 +694,7 @@ physical and non-physical properties.")
 (define-public appcsxcad
   (package
     (name "appcsxcad")
-    (version "0.2.3")
+    (version "0.7.0")
     (source
      (origin
        (method git-fetch)
@@ -765,7 +703,7 @@ physical and non-physical properties.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "145awcsg4vl2xmrh5yf9fcasmghrai3x6ivgdxmrm1w3v9gyaccf"))))
+        (base32 "0fxgv303zfkrcsky9z8xvsxbhpzssfiqfsjywpgij57qb6kax2gb"))))
     (build-system qt-build-system)
     (arguments
      (list
@@ -1103,8 +1041,8 @@ fonts to gEDA.")
       (license license:gpl2+))))
 
 (define-public libfive
-  (let ((commit "8d7e15dcb1aa77deaba771856a3dc10ec0ca46b1")
-        (revision "6"))
+  (let ((commit "ea5096faaa12a2953b4480ec94b1c8151e641212")
+        (revision "7"))
     (package
       (name "libfive")
       (version (git-version "0" revision commit))
@@ -1115,9 +1053,8 @@ fonts to gEDA.")
                       (commit commit)))
                 (sha256
                  (base32
-                  "1zzq831gxhr6d79glvkhmcfxsq8liagg5hfix0yaqn1nfqdrqrdj"))
-                (file-name (git-file-name name version))
-                (patches (search-patches "libfive-quaternion-header.patch"))))
+                  "1v2z3slfjn57nmxcg8cg94kwxrns6wclkb7pvlacpdd00mrp8g36"))
+                (file-name (git-file-name name version))))
       (build-system cmake-build-system)
       (arguments
        (list
@@ -1199,7 +1136,11 @@ fonts to gEDA.")
       (native-inputs
        (list pkg-config))
       (inputs
-       (list bash-minimal boost eigen guile-3.0 libpng python-wrapper qtbase))
+       (list bash-minimal boost eigen guile-3.0 libpng python-wrapper
+             ;; Rendering in Studio is broken with Qt6.
+             ;; Use Qt5 until this is fixed: <https://github.com/libfive/libfive/issues/599>
+             ;; Discussion about this: <https://codeberg.org/guix/guix/pulls/13204>
+             qtbase-5))
       (home-page "https://libfive.com")
       (synopsis "Tool for programmatic computer-aided design")
       (description
@@ -1475,14 +1416,14 @@ use on a given system.")
 (define-public libredwg
   (package
     (name "libredwg")
-    (version "0.14")
+    (version "0.15")
     (source
      (origin
        (method url-fetch)
        (uri (string-append "mirror://gnu/libredwg/libredwg-"
                            version ".tar.xz"))
        (sha256
-        (base32 "0x8jm16ki6151aj8y27xwgaqk1szx8cndlhfy9h5k1jgk0xvgsv2"))))
+        (base32 "1b44fxpayjwfm5qk7r8xw3wy5srwxy4zxzfh5hkyzwb4fhw21qqb"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -1793,7 +1734,7 @@ developed at MIT to model electromagnetic systems.")
      '((release-commit . "01f3d4f2ba7c2eaafb5dc710c8a1903af7762fea")
        (release-date . "2026-06-05T09:39:33Z")))
     (name "arduino-cli")
-    (version "1.5.1")
+    (version "1.6.0")
     (source
      (origin
        (method git-fetch)
@@ -1802,7 +1743,7 @@ developed at MIT to model electromagnetic systems.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "15iqly4clwxp8l3kd7gfnmszbyq1586rjymc6a4zi6bh2q8zm59i"))))
+        (base32 "05n8xkvwx470pzp3cs2fm8qfi5jmmgyq79nj225n4bfyilqdbdwp"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -1914,8 +1855,10 @@ developed at MIT to model electromagnetic systems.")
             go-github-com-djherbis-nio-v3
             go-github-com-fatih-color
             go-github-com-go-git-go-git-v5
+            go-github-com-goccy-go-json
             go-github-com-gofrs-uuid-v5
             go-github-com-leonelquinteros-gotext
+            go-github-com-mailru-easyjson
             go-github-com-marcinbor85-gohex
             go-github-com-mattn-go-colorable
             go-github-com-mattn-go-isatty
@@ -1928,7 +1871,6 @@ developed at MIT to model electromagnetic systems.")
             go-github-com-spf13-viper
             go-github-com-stretchr-testify
             go-github-com-xeipuuv-gojsonschema
-            go-go-bug-st-cleanup
             go-go-bug-st-downloader
             go-go-bug-st-f
             go-go-bug-st-relaxed-semver
@@ -1939,8 +1881,7 @@ developed at MIT to model electromagnetic systems.")
             go-google-golang-org-genproto-googleapis-rpc
             go-google-golang-org-grpc
             go-google-golang-org-protobuf
-            go-gopkg-in-yaml-v3
-            go-github-com-mailru-easyjson)))
+            go-gopkg-in-yaml-v3)))
     (home-page "https://github.com/arduino/arduino-cli")
     (synopsis "Tools to manage Arduino compatible boards")
     (description
@@ -2132,7 +2073,7 @@ bindings for Python, Java, OCaml and more.")
                              python-redis
                              python-requests
                              python-rsa
-                             python-sqlalchemy-2
+                             python-sqlalchemy
                              python-tornado
                              python-urllib3
                              python-watchdog

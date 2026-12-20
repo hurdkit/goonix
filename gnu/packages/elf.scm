@@ -16,7 +16,7 @@
 ;;; Copyright © 2025 John Kehayias <john.kehayias@protonmail.com>
 ;;; Copyright © 2025 Nicolas Graves <ngraves@ngraves.fr>
 ;;; Copyright © 2025, 2026 Maxim Cournoyer <maxim@guixotic.coop>
-;;; Copyright © 2025 Artyom V. Poptsov <poptsov.artyom@gmail.com>
+;;; Copyright © 2025, 2026 Artyom V. Poptsov <poptsov.artyom@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -40,6 +40,7 @@
   #:use-module (guix download)
   #:use-module (guix git-download)
   #:use-module (guix build-system cmake)
+  #:use-module (guix build-system cargo)
   #:use-module (guix build-system meson)
   #:use-module (guix build-system gnu)
   #:use-module ((guix licenses) #:prefix license:)
@@ -48,6 +49,7 @@
   #:use-module (gnu packages compression)
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages check)
   #:use-module (gnu packages cpp)
   #:use-module (gnu packages digest)
   #:use-module (gnu packages docbook)
@@ -58,6 +60,7 @@
   #:use-module (gnu packages m4)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages python)
+  #:use-module (gnu packages rust)
   #:use-module (gnu packages sphinx)
   #:use-module (gnu packages texinfo)
   #:use-module (gnu packages textutils)
@@ -87,6 +90,37 @@
 dynamic library load path (RPATH and RUNPATH) of compiled programs and
 libraries.")
     (license license:gpl2+)))
+
+(define-public elfio
+  ;; Version 3.12 was released in in 2023 and the upstream has a lot of
+  ;; changes (including bug fixes) since then.
+  (let ((commit "660e90514a2e80fba1c55f2cee07bbeda3d1c601")
+        (revision "0"))
+    (package
+      (name "elfio")
+      (version (git-version "3.12" revision commit))
+      (source (origin
+                (method git-fetch)
+                (uri (git-reference
+                       (url "https://github.com/serge1/ELFIO")
+                       (commit commit)))
+                (file-name (git-file-name name version))
+                (sha256
+                 (base32
+                  "003yi02bnv02083ygq5s2swnq5drw2ablm0vkya3qnf9bqn8x8ky"))))
+      (build-system cmake-build-system)
+      (arguments
+       (list
+        #:configure-flags #~(list "-DELFIO_BUILD_TESTS=ON")))
+      (native-inputs (list googletest))
+      (home-page "https://elfio.sourceforge.net/")
+      (synopsis "Header-only C++ library for reading and generating ELF files")
+      (description "@code{elfio} and @code{ario} are robust, header-only C++
+libraries designed to make binary file and archive manipulation effortless,
+efficient, and portable.  Allows listing, changing or removing the dynamic
+library load path (@code{RPATH} and @code{RUNPATH}) of compiled programs and
+libraries.")
+      (license license:expat))))
 
 (define-public elfutils
   (package
@@ -317,6 +351,49 @@ static analysis of the ELF binaries at hand.")
     (description "Libelf is a C library to access ELF object files.")
     (license license:lgpl2.0+)))
 
+(define-public libelfin
+  ;; It is the version that is required by the ripes package.
+  (let ((commit "c06ecb09c0d2145091119d15b911c54d2d378ea7")
+        (revision "0"))
+    (package
+      (name "libelfin")
+      (version (git-version "0.0.0" revision commit))
+      (source (origin
+                (method git-fetch)
+                (uri (git-reference
+                       (url "https://github.com/mortbopet/libelfin")
+                       (commit commit)))
+                (file-name (git-file-name name version))
+                (sha256
+                 (base32
+                  "1p81y84w7rbh5m5mipdma04iw2zd2gzf10bhdnsnmn1bmvq3srv1"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        ;; Tests seems to require specific versions of GCC to run.
+        #:tests? #f
+        #:make-flags #~(list "CXXFLAGS=-I../"
+                             (string-append "PREFIX=" #$output))
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-after 'unpack 'patch-makefile
+              (lambda _
+                (substitute* (list "Makefile"
+                                   "elf/Makefile"
+                                   "dwarf/Makefile")
+                  (("-std=c\\+\\+0x") "-std=c++14"))))
+            (add-after 'patch-makefile 'patch-sources
+              (lambda _
+                (substitute* "elf/mmap_loader.cc"
+                  ;; Patch the file to use unbundled version of "cpp-mmaplib".
+                  (("\"external/cpp-mmaplib/mmaplib.h\"") "<mmaplib.h>"))))
+            (delete 'configure))))
+      (native-inputs (list cpp-mmaplib python-minimal-wrapper))
+      (home-page "https://github.com/mortbopet/libelfin")
+      (synopsis "C++11 ELF/DWARF parser")
+      (description "@code{libelfin} is a C++11 library for reading ELF
+binaries and DWARFv4 debug information.")
+      (license license:expat))))
 
 ;; This is a shared library version of libelf, currently only needed for ROCm
 ;; packages in (gnu packages rocm).
@@ -394,6 +471,144 @@ The LIEF API is available for C/C++ (this package), Python (@code{python-lief}),
 and other languages.
 @end table")
     (license license:asl2.0)))
+
+(define-public lief-patchelf
+  (package
+    (inherit lief)
+    (name "lief-patchelf")
+    (outputs '("out" "precompiled" "sdk"))
+    (arguments
+     (substitute-keyword-arguments (package-arguments lief)
+       ((#:imported-modules _ ''())
+        `(,@%cargo-build-system-modules
+          ,@%cmake-build-system-modules))
+       ((#:modules _ ''())
+        '(((guix build cargo-build-system) #:prefix cargo:)
+          (guix build cmake-build-system)
+          (guix build utils)
+          (srfi srfi-1))) ;for append
+       ((#:build-type _ ''())
+        "Release")
+       ((#:configure-flags flags ''())
+        #~(append (list "-DLIEF_PYTHON_API=OFF" ;Separated into the python-lief package
+                        "-DLIEF_RUST_API=ON"
+                        (string-append "-DCMAKE_INSTALL_PREFIX="
+                                       (assoc-ref %outputs "sdk")))
+                  (delete "-DBUILD_SHARED_LIBS=ON"
+                          #$flags)))
+       ((#:phases phases '%standard-phases)
+        (with-extensions (list (cargo-guile-json))
+          #~(modify-phases #$phases
+              (add-after 'configure 'prepare-cargo-build-system
+                  (lambda args
+                    (for-each (lambda (phase)
+                                (format #t
+                                        "Running cargo phase: ~a~%"
+                                        phase)
+                                (apply (assoc-ref
+                                        cargo:%standard-phases
+                                        phase) args))
+                              '(prepare-rust-crates
+                                unpack-rust-crates
+                                configure
+                                check-for-pregenerated-files
+                                patch-cargo-checksums))))
+                (add-after 'install 'finish-sdk-build
+                  (lambda _
+                    (chdir "../source")))
+                (add-after 'finish-sdk-build 'use-guix-vendored-dependencies
+                  (lambda _
+                    ;; Delete Cargo.lock files, the cargo configure phase would do
+                    ;; this, but the package is built from multiple directories.
+                    (delete-file
+                     "api/rust/crates/Cargo.lock")
+                    (delete-file "tools/Cargo.lock")
+                    (substitute* '("api/rust/crates/lief-ffi/Cargo.toml"
+                                   "api/rust/crates/lief-ffigen/Cargo.toml")
+                      (("git[^,]+,")
+                       "")
+                      (("branch[^,]+, (version.*)$" _ end)
+                       end)
+                      (("branch = \"([^\"]+)\"" _ branch)
+                       (string-append "version = \""
+                                      branch "\"")))
+                    (substitute* "tools/lief-patchelf/Cargo.toml"
+                      (("path = \"[^\"]+\"")
+                       (string-append "version = \""
+                                      #$(package-version
+                                         this-package)
+                                      "\"")))))
+                (add-after 'use-guix-vendored-dependencies 'build-lief-ffigen
+                  (lambda* (#:key cargo:cargo-build-flags
+                            #:allow-other-keys #:rest args)
+                    (chdir "api/rust/crates")
+                    ;; Only build lief-ffigen, this is the prerequisite for
+                    ;; everything else.
+                    (apply (assoc-ref
+                            cargo:%standard-phases
+                            'build)
+                           (append args
+                                   (list
+                                    #:cargo-build-flags '
+                                    ("--release" "-p"
+                                     "lief-ffigen"))))
+                    (chdir "../../../")))
+                (add-after 'build-lief-ffigen 'build-rust-precompiled
+                  (lambda _
+                    (setenv "RUSTFLAGS" "-l dylib=spdlog")
+                    ;; First compile the C++ bridge files
+                    (invoke "api/rust/crates/target/release/lief-ffigen"
+                            "--output-dir" "cxx-bridge"
+                            "--source-dir" "api/rust/crates/lief-ffi")
+                    (substitute* '("api/rust/cmake-ffi/rust_cpp_bridge.cpp")
+                      (("#include \"asm/config.hpp\"")
+                       "#include <asm/config.hpp>"))
+                    ;; Second, compile the results with CMake
+                    (invoke "cmake"
+                            "-GNinja"
+                            "-S" "api/rust/cmake-ffi"
+                            "-B" "cxx-bridge-build"
+                            (string-append "-DLIEF_DIR=" #$output:sdk "/lib/cmake/LIEF/")
+                            (string-append "-DLIEF_RUST_FFI_SRC=" (getcwd) "/cxx-bridge")
+                            (string-append "-DCMAKE_CXX_FLAGS=-I" (getcwd) "/cxx-bridge")
+                            "-DCMAKE_INSTALL_PREFIX=cxx-bridge-out")
+                    (invoke "ninja" "-C" "cxx-bridge-build/")))
+                (add-after 'build-rust-precompiled 'install-rust-precompiled
+                  (lambda _
+                    (install-file (string-append #$output:sdk
+                                                 "/lib/libLIEF.a")
+                                  (string-append #$output:precompiled
+                                                 "/lib"))
+                    (install-file
+                     "cxx-bridge-build/liblief-sys.a"
+                     (string-append #$output:precompiled
+                                    "/lib"))))
+                (add-after 'install-rust-precompiled 'build-patchelf
+                  (lambda args
+                    ;; The lief-ffi lib checks for some precompiled lief files,
+                    ;; if not found it tries to download them from github.
+                    (setenv "LIEF_RUST_PRECOMPILED"
+                            #$output:precompiled)
+                    (setenv "RUSTFLAGS"
+                            (string-join (list "fmt"
+                                               "mbedtls"
+                                               "mbedcrypto"
+                                               "mbedx509"
+                                               "spdlog")
+                                         " -l dylib="
+                                         'prefix))
+                    (chdir "tools")
+                    (apply (assoc-ref
+                            cargo:%standard-phases
+                            'build) args)))
+                (add-after 'build-patchelf 'install-patchelf
+                  (lambda _
+                    (install-file
+                     "target/release/lief-patchelf"
+                     (string-append #$output:out "/bin")))))))))
+    (native-inputs (cons* rust
+                          `(,rust "cargo")
+                          (cargo-inputs 'lief-patchelf)))))
 
 (define-public patchelf
   (package

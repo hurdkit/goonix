@@ -17,7 +17,7 @@
 ;;; Copyright © 2016, 2017 Troy Sankey <sankeytms@gmail.com>
 ;;; Copyright © 2016, 2017, 2018 Nikita <nikita@n0.is>
 ;;; Copyright © 2016 Clément Lassieur <clement@lassieur.org>
-;;; Copyright © 2016–2025 Arun Isaac <arunisaac@systemreboot.net>
+;;; Copyright © 2016–2026 Arun Isaac <arunisaac@systemreboot.net>
 ;;; Copyright © 2016 John Darrington <jmd@gnu.org>
 ;;; Copyright © 2016, 2018, 2026 Marius Bakke <mbakke@fastmail.com>
 ;;; Copyright © 2017 Thomas Danckaert <post@thomasdanckaert.be>
@@ -2090,18 +2090,18 @@ delivery.")
     (uri (exim-uri (string-append "exim-texinfo-" version ".tar.gz")))
     (sha256
      (base32
-      "0ygv640k06f3sjnhrml9n53jzn312rfd3abpf6mq7bzlsayapbwj"))))
+      "0a7jrfsx3jlh1hmxcp3dckvvrx13hk9mzrsm6ahk2r4dja8f5dkb"))))
 
 (define-public exim
   (package
     (name "exim")
-    (version "4.100.1")
+    (version "4.100.2")
     (source
      (origin
        (method url-fetch)
        (uri (exim-uri (string-append "exim-" version ".tar.xz")))
        (sha256
-        (base32 "03gsg6m9wqwi1wcy7rx3g7w4lj96byy9vlf9cini6nsafbv43yz9"))))
+        (base32 "1xhn20fd3cg2kfd6kg0jf928jixs7hs8npxmix8kszjyy65rbj84"))))
     (build-system gnu-build-system)
     (arguments
      (list #:phases
@@ -4086,7 +4086,7 @@ on the fly.  Both programs are written in C and are very fast.")
                    zlib
                    openssl
                    `(,zstd "lib")
-                   (cargo-inputs 'stalwart)))
+                   (cargo-inputs/adjusted 'stalwart)))
     (home-page "https://stalw.art")
     (synopsis "All in one Mail and Collaboration server")
     (description
@@ -4481,7 +4481,7 @@ It is a replacement for the @command{urlview} program.")
 (define-public mumi
   (package
     (name "mumi")
-    (version "0.14.0")
+    (version "0.15.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -4490,7 +4490,7 @@ It is a replacement for the @command{urlview} program.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1v5gjzh8idz926518c0bv0qsmyggr6lvqn5vksf5j0qdh6r6dar7"))))
+                "0i30rck5dzizml062401idwa12gvrj646sprzhjbm406zhixmxb9"))))
     (build-system gnu-build-system)
     (arguments
      (list

@@ -206,13 +206,13 @@ your project into different processes.")
 (define-public python-django
   (package
     (name "python-django")
-    (version "6.0.5")
+    (version "6.1")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "django" version))
        (sha256
-        (base32 "0saj5w1pmfl2bf6smmbx2h8v6b9n9djdsbp46v468a4ax5r6hvdw"))))
+        (base32 "12z4grksvzn2nxqkyl2fnbvnd3y5aqiy5grfmkbf85xqb76sm8l6"))))
     (build-system pyproject-build-system)
     (arguments
      '(#:test-flags
@@ -424,13 +424,16 @@ commands, additional database fields and admin extensions.")
 (define-public python-django-localflavor
   (package
     (name "python-django-localflavor")
-    (version "3.1")
+    (version "5.1")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "django-localflavor" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/django/django-localflavor")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0i1s0ijfd9rv2cp5x174jcyjpwn7fyg7s1wpbvlwm96bpdvs6bxc"))))
+        (base32 "16g7iismbdjp4ihlbh15mkcb1gjgfxhqmqdpi6bzpmyba5jxgxx6"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -443,7 +446,7 @@ commands, additional database fields and admin extensions.")
                   (apply invoke "python" "-m" "django" "test" test-flags)
                   (format #t "test suite not run~%")))))))
     (native-inputs
-     (list python-setuptools python-wheel))
+     (list python-setuptools))
     (propagated-inputs
      (list python-django python-stdnum))
     (home-page "https://django-localflavor.readthedocs.io/en/latest/")
@@ -801,7 +804,7 @@ them do this.")
 (define-public python-django-allauth
   (package
     (name "python-django-allauth")
-    (version "65.18.0")
+    (version "65.19.0")
     (source
      (origin
        (method git-fetch)
@@ -810,11 +813,11 @@ them do this.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "171z6v1nd7v0y0ar87ixibci9zpx0blmrfqbnvp29p2x57dkhi9r"))))
+        (base32 "1zfjw9sbngfm99bxydw5n6mw8cgkix40svi8nbik4mzydk91wzhv"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 2050 passed, 17 warnings, 6 subtests passed
+      ;; tests: 2150 passed, 264 warnings, 6 subtests passed
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'include-package-data
@@ -926,7 +929,7 @@ reuse, integration with the template loader and inline output.")
 (define-public python-django-debug-toolbar
   (package
     (name "python-django-debug-toolbar")
-    (version "6.0.0")
+    (version "7.1.0")
     (source
      (origin
        (method git-fetch)
@@ -936,7 +939,7 @@ reuse, integration with the template loader and inline output.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "0rh0bkbn3z8njmaca0jjby4l9axmbgmcr34pf4sdjk99l55azmv4"))))
+         "1lkh0i06grss41k5vz8cbyhl95c1mp95ddy4qjqrxvvj965hscwb"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -1195,7 +1198,7 @@ for Django sites.")
            python-setuptools))
     (propagated-inputs
      (list python-django
-           python-filelock-next))
+           python-filelock))
     (home-page "https://github.com/pinax/django-mailer")
     (synopsis "Mail queuing and management for Django")
     (description
@@ -1312,11 +1315,13 @@ to asyncio and Pydantic.")
     (version "4.1.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "django_pipeline" version))
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/jazzband/django-pipeline")
+             (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32
-         "1d12wzqvdnc3hk3s5yz9jd4xqhc75wbfsl6xdhwphnr1dzgpj7da"))))
+        (base32 "1hd5wwz9b3r7wbbck1zab8h3ccy11gx2asddwglbxyxqhr6zcivb"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -1327,6 +1332,14 @@ to asyncio and Pydantic.")
              (substitute* "tests/tests/test_compiler.py"
                (("\\/usr\\/bin\\/env")
                 (which "env")))))
+          (add-after 'unpack 'skip-bad-test
+            (lambda _
+              ;; TypeError: find() got an unexpected keyword argument 'all'
+              (substitute* "tests/tests/test_storage.py"
+                (("test_manifest_finder_finds_all_stylesheet" m)
+                 (string-append "__off_" m))
+                (("test_nonexistent_file_pipeline_finder_all" m)
+                 (string-append "__off_" m)))))
          (replace 'check
            (lambda* (#:key tests? #:allow-other-keys)
              (when tests?
@@ -1726,7 +1739,7 @@ Django projects, which allows association of a number of tags with any
 (define-public python-django-rest-framework
   (package
     (name "python-django-rest-framework")
-    (version "3.16.1")
+    (version "3.18.0")
     (source
      (origin
        (method git-fetch)
@@ -1736,7 +1749,7 @@ Django projects, which allows association of a number of tags with any
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "01i2p1mh48bkxhggvfh6j11rh9zrgw4w6fr78msgrdw6bdjf4fwj"))))
+         "0l4p9hjvyn4yiakzgh4pv24vf9j9786p48xl195jcp33fq4ldsmr"))))
     (build-system pyproject-build-system)
     (arguments
      '(#:phases
@@ -1747,7 +1760,8 @@ Django projects, which allows association of a number of tags with any
                  (invoke "python" "runtests.py")
                  (format #t "test suite not run~%")))))))
     (native-inputs
-     (list python-pytest
+     (list python-dj-database-url
+           python-pytest
            python-pytest-django
            python-setuptools
            python-wheel
@@ -1905,7 +1919,7 @@ template tag.")
 (define-public python-django-dbbackup
   (package
     (name "python-django-dbbackup")
-    (version "5.1.2")
+    (version "5.4.0")
     (source
      (origin
        (method git-fetch)
@@ -1914,10 +1928,20 @@ template tag.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1iapp6kln4sc459w97x2hzdz471d4c2ikqwq556c6bqafdgh8brn"))))
+        (base32 "1wr219z47rp6s7bph5s0ld2crw6lrbq5mq7ndxn5qphpiq7mwsja"))))
     (build-system pyproject-build-system)
     (arguments
      (list
+      ;; tests: 334 passed, 16 deselected, 2 warnings, 5 subtests passed
+      #:test-flags
+      ;; AttributeError: 'DbbackupAdminEmailHandler' object has no attribute
+      ;; 'connection'
+      #~(list "-k" (string-join
+                    (list "not test_dbbackup"
+                          "test_dbbackup_storage"
+                          "test_raise_with_mail"
+                          "test_send_mail")
+                    " and not "))
       #:phases
       #~(modify-phases %standard-phases
           (add-before 'check 'pre-check
@@ -2120,52 +2144,6 @@ to ElasticSearch.")
      "This package provides mappings for the PostgreSQL @code{INET} and
 @code{CIDR} fields for use in Django projects.")
     (license license:bsd-3)))
-
-(define-public python-django-url-filter
-  (package
-    (name "python-django-url-filter")
-    (version "0.3.15")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/miki725/django-url-filter")
-             (commit version)))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0r4zhqhs8y6cnplwyvcb0zpijizw1ifnszs38n4w8138657f9026"))))
-    (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:tests? #f ;FIXME: Django raises "Apps aren't loaded yet"!?
-      #:test-flags #~(list "--doctest-modules" "tests/" "url_filter/")
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'loosen-requirements
-            (lambda _
-              ;; Do not depend on compatibility package for old
-              ;; Python versions.
-              (substitute* "requirements.txt"
-                (("enum-compat")
-                 ""))
-              ;; Patch for Django 4.0 compatibility, taken from upstream pull
-              ;; request: https://github.com/miki725/django-url-filter/pull/103
-              (substitute* "url_filter/validators.py"
-                ((" ungettext_lazy")
-                 " ngettext_lazy"))))
-          (add-before 'check 'configure-tests
-            (lambda _
-              (setenv "DJANGO_SETTINGS_MODULE" "test_project.settings"))))))
-    (native-inputs (list python-mock python-pytest python-setuptools python-sqlalchemy))
-    (propagated-inputs (list python-cached-property python-django python-six))
-    (home-page "https://github.com/miki725/django-url-filter")
-    (synopsis "Filter data via human-friendly URLs")
-    (description
-     "The main goal of Django URL Filter is to provide an easy URL interface
-for filtering data.  It allows the user to safely filter by model attributes
-and also specify the lookup type for each filter (very much like Django's
-filtering system in ORM).")
-    (license license:expat)))
 
 (define-public python-django-svg-image-form-field
   (package

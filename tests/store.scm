@@ -291,6 +291,16 @@
            (remove-permanent-root p)
            (->bool (member p (dead-paths %store)))))))
 
+(test-assert "delete-paths passed an invalid store item"
+  ;; Since the error causes the connection to be closed, open a fresh
+  ;; connection.
+  (with-store store
+    (guard (c ((store-protocol-error? c)
+               (string-contains (store-protocol-error-message c)
+                                "not a valid store path")))
+      (delete-paths store (list (string-append (%store-prefix) "/..")))
+      #f)))
+
 (test-assert "dead path can be explicitly collected"
   (let ((p (add-text-to-store %store "random-text"
                               (random-text) '())))
@@ -387,6 +397,15 @@
            (o  (derivation->output-path d)))
       (with-derivation-narinfo d
         (substitutable-path-info s (list o))))))
+
+(test-assert "substitutable-paths passed an invalid store item"
+  (with-store store
+    (guard (c ((nix-protocol-error? c)
+               (string-contains (store-protocol-error-message c)
+                                "not a valid store path")))
+      (substitutable-paths store
+                           (list (string-append (%store-prefix)
+                                                "/.links"))))))
 
 (test-equal "substitutable-paths when substitutes are turned off"
   '()
@@ -1334,6 +1353,39 @@ System: x86_64-linux~%"
                          #:substitute-urls (%test-substitute-urls))
       (ensure-path s item)
       (path-info-nar-size (query-path-info s item)))))
+
+(test-assert "substitute, one output not substitutable"
+  ;; Create a derivation with two outputs: "out" and "lib".  "out" is
+  ;; substitutable and has a reference on "lib", but "lib" is not
+  ;; substitutable.  Consequently, the derivation must be built from source.
+  ;; This used to cause an infinite loop:
+  ;; <https://codeberg.org/guix/cuirass/issues/127#issuecomment-28390269>.
+  (with-store store
+    (let* ((text (random-text))
+           (drv  (build-expression->derivation
+                  store "substitute-one-of-my-outputs"
+                  `(begin
+                     (call-with-output-file (assoc-ref %outputs "lib")
+                       (lambda (p)
+                         (display ,text p)))
+                     (mkdir (assoc-ref %outputs "out"))
+                     (symlink (assoc-ref %outputs "lib")
+                              (string-append (assoc-ref %outputs "out")
+                                             "/lib")))
+                  #:outputs '("out" "lib")
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (out (derivation->output-path drv))
+           (lib (derivation->output-path drv "lib")))
+      ;; Create a substitute only for "out", with a reference to "lib".
+      (with-derivation-substitute drv text
+        (references => (list lib))
+        (set-build-options store #:use-substitutes? #t
+                           #:substitute-urls (%test-substitute-urls)
+                           #:verbosity 4)
+        (and (build-derivations store (list drv))
+             (string=? (readlink (string-append out "/lib")) lib)
+             (equal? text (call-with-input-file lib get-string-all)))))))
 
 (test-assert "export/import several paths"
   (let* ((texts (unfold (cut >= <> 10)

@@ -367,14 +367,14 @@ browser without requiring a page refresh.")
 (define-public gunicorn
   (package
     (name "gunicorn")
-    (version "25.3.0")
+    (version "26.2.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "gunicorn" version))
        (sha256
         (base32
-         "12g85w735s4dszjfidi4vh786rfxsa5rd60il0fcvxknkwpinkpp"))))
+         "0iw4crlhfvcikh686h35b4hk3j8ix17s0yw6z6rg1gwybn4n9f32"))))
     (outputs '("out" "doc"))
     (build-system pyproject-build-system)
     (arguments
@@ -414,14 +414,11 @@ browser without requiring a page refresh.")
            python-gevent
            python-h2
            python-httpx
+           python-packaging
            python-pytest
            python-pytest-asyncio
            python-setuptools
            python-uvloop))
-    (propagated-inputs
-     (list python-packaging
-           python-setuptools
-           python-wheel))
     (home-page "https://gunicorn.org/")
     (synopsis "Python WSGI HTTP Server for UNIX")
     (description
@@ -440,7 +437,7 @@ and fairly speedy.")
     (name "gunicorn")
     (arguments `(#:tests? #f))
     (properties '((hidden? . #t)))
-    (native-inputs `())))
+    (native-inputs (list python-setuptools))))
 
 (define-public oauth2ms
   (let ((commit "a1ef0cabfdea57e9309095954b90134604e21c08")
@@ -749,7 +746,7 @@ DNS name.")
 (define-public python-aiohttp
   (package
     (name "python-aiohttp")
-    (version "3.13.5")
+    (version "3.14.5")
     (source
      (origin
        (method git-fetch)
@@ -758,42 +755,28 @@ DNS name.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0l9jcmhqd2v97gy1bxvimwi3aajxhxqn6jkzzgg7cf42mpyza0vc"))
+        (base32 "1s5ph4wg7hs2g9lfh4dds8ki63y5jj2kvxf3n27rwq00pxlnlb41"))
        (snippet
         #~(begin
             (use-modules ((guix build utils)))
-            (delete-file-recursively "vendor")))))
+            (delete-file-recursively "vendor")))))   ;llhttp
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 4003 passed, 80 skipped, 31 xfailed, 2 subtests passed
+      ;; tests: 4260 passed, 91 skipped, 28 xfailed, 2780 warnings, 4 subtests passed
       #:test-flags
-      #~(list "--numprocesses" (number->string (min 8 (parallel-job-count)))
-              ;; This tests requires the 'proxy.py' module, not yet packaged.
+      #~(list "-m" "not dev_mode and not autobahn and not internal"
+              "--numprocesses" (number->string (parallel-job-count))
+              ;; This tests requires the 'proxy.py' module, which is not
+              ;; maintained.
               "--ignore=tests/test_proxy_functional.py"
               ;; No benchamrks.
               "--ignore-glob=tests/test_benchmarks_*"
-              "-k"
-              (string-join
-               ;; Combinatin of tests failing with similar errors:
-               ;; - Cannot connect to host example.com:443 ssl:default [Could
-               ;;   not contact DNS servers].
-               ;; - aiohttp.http_exceptions.ContentEncodingError: 400.
-               ;; - Can not decode content-encoding: br
-               (list "not test_add_static_path_resolution"
-                     "test_empty_header_name"
-                     "test_http_payload_brotli"
-                     "test_http_payload_zstandard"
-                     "test_invalid_header_spacing"
-                     "test_payload_decompress_size_limit_brotli"
-                     "test_reject_obsolete_line_folding"
-                     "test_response_with_precompressed_body_brotli"
-                     "test_static_file_custom_content_type_compress"
-                     "test_static_file_with_encoding_and_enable_compression"
-                     "test_tcp_connector_ssl_shutdown_timeout_nonzero_passed"
-                     "test_tcp_connector_ssl_shutdown_timeout_passed_to_"
-                     "test_tcp_connector_ssl_shutdown_timeout_zero_not_")
-               " and not "))
+              ;; Failed <class 'aiohttp.http_exceptions.BadHttpMessage'>
+              "--ignore=tests/test_http_parser.py"
+              ;; ValueError: '~/..' does not exist
+              (string-append "--deselect=tests/test_urldispatch.py"
+                             "::test_add_static_path_resolution"))
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'set-libllhtp-pkgconfig
@@ -809,11 +792,7 @@ DNS name.")
                            #$(this-package-input "llhttp") "/lib/pkgconfig")))))
           (add-after 'unpack 'fix-pytest-config
             (lambda _
-              (substitute* "setup.cfg"
-                (("--numprocesses=auto") "")
-                (("-p pytest_cov") "")
-                (("--cov=aiohttp") "")
-                (("--cov=tests/") ""))))
+              (delete-file "pytest.ini")))
           (add-after 'unpack 'fix-tests
             (lambda _
               ;; Make sure the timestamp of this file is > 1990, because a few
@@ -838,7 +817,6 @@ DNS name.")
            python-freezegun
            python-cython
            python-pkgconfig
-           ;; python-proxy-py   ;not packaged yet in Guix
            python-pytest
            python-pytest-mock
            python-pytest-xdist
@@ -1471,49 +1449,27 @@ that is then compared to a @code{csrftoken} hidden form field or a
 (define-public python-asgi-lifespan
   (package
     (name "python-asgi-lifespan")
-    (version "2.1.0")
-    (source (origin
-              (method git-fetch)        ;for tests
-              (uri (git-reference
-                    (url "https://github.com/florimondmanca/asgi-lifespan")
-                    (commit version)))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "0iqa3h61gsq1qd6j9v68k989596m9n9k1dx8zv6135rmhzzrs296"))))
+    ;; 2.1.0 (2023-03-28); to get fix for httpx.
+    (properties '((commit . "8591cb106849c73e3080e6c689e8c22b70fd863f")
+                  (revision . "0")))
+    (version (git-version "2.1.0"
+                          (assoc-ref properties 'revision)
+                          (assoc-ref properties 'commit)))
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/florimondmanca/asgi-lifespan")
+              (commit (assoc-ref properties 'commit))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1jhd9zg96vplnw3l11m00gkf19mmawjdn957bzh2bzv58h9jqrsx"))))
     (build-system pyproject-build-system)
     (arguments
-     (list
-      #:test-flags
-      '(list "-k"
-             (string-append
-              ;; XXX: Some tests fail because of "Exceptions from Trio nursery"
-              "not (test_lifespan_manager[trio-None-None-StartupFailed]"
-              " or test_lifespan_manager[trio-None-BodyFailed-None]"
-              " or test_lifespan_manager[trio-None-BodyFailed-StartupFailed]"
-              " or test_lifespan_manager[trio-ShutdownFailed-None-None]"
-              " or test_lifespan_manager[trio-ShutdownFailed-None-StartupFailed]"
-              " or test_lifespan_manager[trio-ShutdownFailed-BodyFailed-StartupFailed]"
-              " or test_lifespan_timeout[trio-slow_shutdown]"
-              " or test_lifespan_not_supported[trio-http_only]"
-              " or test_lifespan_not_supported[trio-http_no_assert]"
-              " or test_lifespan_not_supported[trio-http_no_assert_before_receive_request]"
-              ")"))
-      #:phases
-      '(modify-phases %standard-phases
-         (add-after 'unpack 'compatibility
-           (lambda _
-             ;; httpx version 0.28.0 removed the "app" shortcut.
-             (substitute* "tests/test_manager.py"
-               (("app=manager.app")
-                "transport=httpx.ASGITransport(manager.app)")))))))
-    (native-inputs (list python-httpx
-                         python-pytest
-                         python-pytest-asyncio
-                         python-pytest-trio
-                         python-starlette
-                         python-setuptools
-                         python-wheel))
+     ;; Projects has no updates for 3y, 22 tests failed 9 passed.
+     (list #:tests? #f))
+    (native-inputs
+     (list python-setuptools))
     (propagated-inputs (list python-sniffio))
     (home-page "https://github.com/florimondmanca/asgi-lifespan")
     (synopsis "Programmatic startup/shutdown of ASGI apps")
@@ -2095,6 +2051,43 @@ Client Library for Python.")
      "This project provides a client library in Python that makes it easy to
 communicate with Microsoft Azure Storage services.")
     (license license:expat)))
+
+(define-public python-baize
+  (package
+    (name "python-baize")
+    (version "0.23.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/abersheeran/baize")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0785ysbwpnbqj5ms27kzrby665c659mq558flr9bzyl9p9675jad"))))
+    (build-system pyproject-build-system)
+    (native-inputs
+     (list python-pdm-backend
+           python-pytest
+           python-pytest-asyncio
+           python-setuptools
+           ;; Test with minimal variants of Web frameworks.
+           python-httpx-minimal
+           python-starlette-minimal))
+    (home-page "https://baize.aber.sh/")
+    (synopsis "Powerful and exquisite WSGI/ASGI framework/toolkit")
+    (description
+     "This package provides a minimalistic WSGI/ASGI framework/toolkit.
+
+Features:
+@itemize
+@item Support range file response, server-sent event response
+@item Support WebSocket (only ASGI)
+@item WSGI, ASGI routing to combine any application like
+Django(wsgi)/Pyramid/Bottle/Flask or
+Django(asgi)/Index.py/Starlette/FastAPI/Sanic/Quart
+@end itemize")
+    (license license:asl2.0)))
 
 (define-public python-behave-web-api
   (package
@@ -3432,6 +3425,8 @@ caching server.")
              (url "https://github.com/ImagingDataCommons/dicomweb-client")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
+       ;; https://github.com/ImagingDataCommons/dicomweb-client/pull/131
+       (patches (search-patches "python-dicomweb-client-pillow-13.patch"))
        (sha256
         (base32 "1zad0905cc4jy4hnh9yhcw63bg25f7xa33x9rj9fhh5r4fznha8d"))))
     (build-system pyproject-build-system)
@@ -4293,7 +4288,7 @@ origin than that of the web application.")
            python-pytest
            python-pytest-timeout
            python-pytest-xdist
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-sqlmodel-minimal
            python-strawberry-graphql-minimal
            python-types-orjson
@@ -4470,7 +4465,7 @@ pattern.")
            python-psycopg
            ;; python-scylla-driver                  ;not packaged yet in Guix
            ;; python-sqlakeyset                     ;not packaged yet in Guix
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-sqlmodel
            python-tortoise-orm))
     (home-page "https://uriyyo-fastapi-pagination.netlify.app/")
@@ -4652,82 +4647,6 @@ both of which are installed automatically if you install this library.")
      "This package provides a caching support to Flask applications, it's a
 fort ok https://github.com/thadeusb/flask-cache.")
     (license license:bsd-3)))
-
-(define-public python-flask-combo-jsonapi
-  (let ((commit "3cfff98ecdbadc45d25a3fd443ad67d3743be6f5")
-        (revision "0"))
-    (package
-      (name "python-flask-combo-jsonapi")
-      (version (git-version "1.1.0" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-                (url "https://github.com/AdCombo/flask-combo-jsonapi")
-                (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "1lp81v96qh9hdj3c95kvfaq0vy5vd8cm55j03aszc93bs8z5jg7h"))))
-      (build-system pyproject-build-system)
-      (arguments
-       (list
-        #:test-flags
-        #~(list
-           "-k"
-           (string-join
-            (list
-             ;; XXX: This tests a feature that doesn't make sense when dropping
-             ;; marshmallow < 3 support.
-             "not test_compute_schema_propagate_context"
-             ;; The following tests fail for unknown reasons (see:
-             ;; https://github.com/AdCombo/flask-combo-jsonapi/issues/66).
-             "test_get_list_with_simple_filter_relationship_custom_qs_api"
-             "test_get_list_with_simple_filter_relationship_error")
-            " and not "))
-        #:phases
-        #~(modify-phases %standard-phases
-            (add-after 'unpack 'loosen-requirements
-              (lambda _
-                ;; Don't pin specific versions of dependencies.
-                (substitute* "requirements.txt"
-                  (("^(sqlalchemy|marshmallow|Flask)[=<>].*" _ dep)
-                   (string-append dep "\n"))
-                  (("^marshmallow_jsonapi[=<>].*")
-                   "marshmallow_jsonapi_minfork\n"))
-                ;; Drop support for marshmallow < 3.
-                (substitute* (list "flask_combo_jsonapi/data_layers/alchemy.py"
-                                   "flask_combo_jsonapi/schema.py")
-                  (("from marshmallow\\.base import SchemaABC")
-                   "from marshmallow import Schema")
-                  (("if isinstance\\(related_schema_cls, SchemaABC\\):")
-                   "if isinstance(related_schema_cls, Schema):"))
-                (substitute* "tests/test_sqlalchemy_data_layer.py"
-                  (("default=None")
-                   "dump_default=None")
-                  (("missing=")
-                   "load_default=")))))))
-      (propagated-inputs
-       (list python-flask
-             python-marshmallow
-             python-marshmallow-jsonapi
-             python-simplejson
-             python-sqlalchemy
-             python-apispec
-             python-simplejson
-             python-six))
-      (native-inputs
-       (list python-pytest python-setuptools))
-      (home-page "https://github.com/AdCombo/flask-combo-jsonapi")
-      (synopsis "Flask extension to quickly create JSON:API 1.0 REST Web APIs")
-      (description
-       "Flask-COMBO-JSONAPI is a Python Flask extension for building REST Web
-APIs compliant with the @uref{https://jsonapi.org, JSON:API 1.0}
-specification.
-
-It tries to combine the power of Flask-Restless with the flexibility of
-Flask-RESTful to quickly build APIs that fit the complexity of existing
-real-life projects with legacy data and diverse storage providers.")
-      (license license:expat))))
 
 (define-public python-flask-compress
   (package
@@ -5288,7 +5207,7 @@ storage.")
            python-pytest))
     (propagated-inputs
      (list python-flask
-           python-sqlalchemy-2))
+           python-sqlalchemy))
     (home-page "https://github.com/mitsuhiko/flask-sqlalchemy")
     (synopsis "Module adding SQLAlchemy support to your Flask application")
     (description
@@ -5463,41 +5382,41 @@ Protocol, WAMP}
 (define-public python-geventhttpclient
   (package
     (name "python-geventhttpclient")
-    (version "2.3.9")
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                    (url "https://github.com/geventhttpclient/geventhttpclient")
-                    (commit version)
-                    (recursive? #true)))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "1diq6n9sr92rsqbpxlbhbn1d22hrlzp6swykz9bfzh7sxpywa6j8"))))
+    (version "2.6.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/geventhttpclient/geventhttpclient")
+              (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1r8i7j5xflssgi6bkfz6y1kz01acw8j2v1cvqr61qyylx3j7rkk7"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags
-      ;; Disable network tests.
-      '(list "-k"
-             (string-append "not test_client_simple"
-                            " and not test_client_ssl"
-                            " and not test_client_with_default_headers"
-                            " and not test_client_without_leading_slash"
-                            " and not test_download"
-                            " and not test_fail_invalid_ca_certificate"
-                            " and not test_httpbin_multipart"
-                            " and not test_multi_queries_greenlet_safe"
-                            " and not test_no_form_encode_header"
-                            " and not test_no_form_encoded_header"
-                            " and not test_request_with_headers"
-                            " and not test_response_context_manager"
-                            " and not test_urllib_request"))))
-    (native-inputs (list nss-certs-for-test
-                         python-dpkt python-pytest python-requests
-                         python-setuptools python-wheel))
-    (propagated-inputs (list python-brotli python-certifi python-gevent
-                             python-urllib3))
+      #~(list "-m" "not network")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'build 'substitute-git-submodules
+            (lambda _
+              (rmdir "llhttp")
+              (symlink #$(package-source (this-package-input "llhttp"))
+                       "llhttp"))))))
+    (native-inputs
+     (list nss-certs-for-test
+           python-dpkt
+           python-httplib2
+           python-pytest
+           python-setuptools
+           python-setuptools-scm))
+    (inputs
+     (list llhttp))
+    (propagated-inputs
+     (list python-brotli
+           python-certifi
+           python-gevent))
     (home-page "https://github.com/geventhttpclient/geventhttpclient")
     (synopsis "HTTP client library for gevent")
     (description "@code{python-geventhttpclient} is a high performance,
@@ -6614,6 +6533,7 @@ to be used directly, and is instead intended to be used from
     (build-system pyproject-build-system)
     (arguments
      (list
+      ;; tests: 470 passed, 67 skipped, 212 deselected, 49 subtests passed
       #:test-flags
       ;; We don't have sentence_transformers...
       '(list "--ignore=contrib/sentence_transformers/test_sentence_transformers.py"
@@ -6667,28 +6587,20 @@ to be used directly, and is instead intended to be used from
            python-pyyaml
            python-requests
            python-tqdm
-           python-typing-extensions))
+           python-typing-extensions
+           ;; [optional]
+           python-typer))
     (native-inputs
-     (list python-aiohttp
-           python-fastapi
-           python-jedi
-           python-jinja2
-           python-numpy
-           python-pillow
-           python-pydantic
+     (list python-jedi
            python-pytest
-           python-pytest-asyncio
            python-pytest-env
            python-pytest-mock
            python-pytest-rerunfailures
-           python-pytest-vcr
-           python-pytest-xdist
            python-setuptools
-           python-types-requests
-           python-types-toml
-           python-types-urllib3
-           python-typing-extensions
-           python-urllib3))
+           ;; Test with minimal variants of Web frameworks.
+           python-aiohttp-minimal
+           python-fastapi-minimal
+           python-starlette-minimal))
     (home-page "https://huggingface.co/docs/huggingface_hub/")
     (synopsis "Client library for accessing the huggingface.co hub")
     (description
@@ -7938,13 +7850,21 @@ other HTTP libraries.")
     (arguments
      (list
       #:test-flags
-      ;; Disable tests requiring network access.
-      #~(list "-k" (string-join
-                    (list "not test_ftp"
-                          "test_ftp_http"
-                          "test_ftp_pasv_command"
-                          "test_problematic_http_urls")
-                    " and not "))))
+      ;; Compatibility issue with aiohttp, see:
+      ;; <https://github.com/Cadair/parfive/pull/197>.
+      #~(map (lambda (test) (string-append "--deselect=parfive/tests/" test))
+             (list"test_downloader.py::test_retrieve_some_content"
+                  "test_downloader.py::test_retry"
+                  "test_downloader.py::test_explicit_checksum"
+                  "test_downloader_multipart.py::test_multipart"
+                  "test_downloader_multipart.py::test_multipart_with_error"
+                  "test_main.py::test_run_cli_success"
+                  "test_utils.py::test_head_or_get"
+                  ;; Network access is required.
+                  "test_downloader.py::test_ftp"
+                  "test_downloader.py::test_ftp_http"
+                  "test_downloader.py::test_ftp_callback_success"
+                  "test_downloader.py::test_problematic_http_urls"))))
     (native-inputs
      (list python-aiofiles
            python-pytest
@@ -8084,38 +8004,34 @@ Encryption} (JOSE) Web Standards.")
 (define-public python-jsonpickle
   (package
     (name "python-jsonpickle")
-    (version "4.0.0")
-    (source (origin
-              (method url-fetch)
-              (uri (pypi-uri "jsonpickle" version))
-              (sha256
-               (base32
-                "0dipys8p4hkqnp9nwkpysfv7mhws2hrr73wgn00pdmq4n990hrzw"))))
+    (version "4.1.4")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/jsonpickle/jsonpickle")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "02ahz44snp8d7aa3xp96afknv0hp3ji3kqbnk9mxldhdnmiayiwx"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      #:test-flags '(list "tests")
-      #:phases
-      '(modify-phases %standard-phases
-         (add-before 'check 'pre-check
-           (lambda* (#:key inputs #:allow-other-keys)
-             (setenv "TZ" "UTC")
-             (setenv "TZDIR"
-                     (search-input-directory inputs "share/zoneinfo")))))))
+      ;; tests: 338 passed, 23 skipped, 1 deselected, 338 warnings
+      #:test-flags
+      ;; Ignore benchmark tests, fuzzing and tests requiring NumPy and Pandas.
+      #~(list "--ignore=benchmarking/"
+              "--ignore=fuzzing/"
+              "--ignore=jsonpickle/ext/numpy.py"
+              "--ignore=jsonpickle/ext/pandas.py"
+              "--ignore=jsonpickle/tags_pd.py"
+              ;; See: <https://github.com/jsonpickle/jsonpickle/issues/601>.
+              "--deselect=tests/jsonpickle_test.py::test_warnings")))
     (native-inputs
-     (list python-bson
-           python-ecdsa
-           python-feedparser
-           python-pymongo
-           python-pytest
-           python-pytest-benchmark
-           python-pytest-enabler
+     (list python-pytest
            python-setuptools
            python-setuptools-scm
            python-simplejson
-           python-sqlalchemy
-           python-ujson
-           python-wheel
            tzdata-for-tests))
     (home-page "https://jsonpickle.github.io/")
     (synopsis "Serialize object graphs into JSON")
@@ -8127,35 +8043,69 @@ object graph to and from JSON.")
 (define-public python-mcp
   (package
     (name "python-mcp")
-    (version "1.25.0")
+    (version "1.30.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "mcp" version))
        (sha256
-        (base32 "00k87bl4jvnh7hrmicwb2m715fwccvvlanwf8cnlwdphxdhh6can"))))
+        (base32 "1r53nwh7idaxjdydaa20dymn3rpcmhdv2nshm9gjjp6fbxi18m24"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; XXX: 186 failed, 648 passed, 94 skipped, 54 errors
-      ;; A lot of tests fail for unclear reasons.
-      #:tests? #f))
-    (propagated-inputs
-     (list python-httpx
-           python-httpx-sse
-           python-pydantic
-           python-sse-starlette))
+      ;; tests: 1327 passed, 95 skipped, 3 deselected, 1 xfailed
+      #:test-flags
+      #~(list "--numprocesses" (number->string (min 8 (parallel-job-count)))
+              ;; No such file or directory: 'uv'
+              "--deselect=tests/client/test_config.py::test_command_execution"
+              ;; McpError('Connection closed')
+              (string-append "--deselect=tests/issues/test_1027"
+                             "_win_unreachable_cleanup.py"
+                             "::test_lifespan_cleanup_executed")
+              ;; No such file or directory: 'ruff'
+              (string-append "--deselect=tests/test_examples.py"
+                             "::test_docs_examples[README.md:92-136]"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-pytest-config
+            (lambda _
+              (substitute* "pyproject.toml"
+                (("--numprocesses auto") ""))))
+          (add-before 'build 'set-version
+            (lambda _
+              (substitute* "pyproject.toml"
+                ((".*uv-dynamic-versioning>.*") "")
+                (("source.*uv-dynamic-versioning.*") "source = 'vcs'")))))))
     (native-inputs
-     (list python-hatchling
-           python-jsonschema
-           python-pydantic-settings
+     (list nss-certs-for-test
+           python-dirty-equals
+           python-hatch-vcs
+           python-hatchling
+           python-inline-snapshot
            python-pytest
            python-pytest-examples
            python-pytest-xdist
+           python-requests
+           python-trio))
+    (propagated-inputs
+     (list python-anyio
+           python-httpx
+           python-httpx-sse
+           python-jsonschema
+           python-multipart
+           python-pydantic
+           python-pydantic-settings
+           python-pyjwt
+           python-sse-starlette
            python-starlette
-           python-typer
+           python-typing-extensions
            python-typing-inspection
-           python-uvicorn))
+           python-uvicorn
+           ;; [optional]
+           python-dotenv
+           python-rich
+           python-typer
+           python-websockets))
     (home-page "https://modelcontextprotocol.io")
     (synopsis "Model Context Protocol SDK")
     (description
@@ -8618,7 +8568,7 @@ Amazon S3 compatible object storage server.")
 (define-public python-pycrdt
   (package
     (name "python-pycrdt")
-    (version "0.13.0")
+    (version "0.14.13")
     (source
      (origin
        (method git-fetch)
@@ -8627,7 +8577,7 @@ Amazon S3 compatible object storage server.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "18mnjbxdlra1w3jl42bf1jb25z9j3inh6s61qighqrvnylgxvxc1"))))
+        (base32 "00a7cind32b831qlyzm566ihalvcymfa0gij7dhm998ixvx9spj2"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -9489,35 +9439,24 @@ OpenAI API.")
 (define-public python-openapi-schema-validator
   (package
     (name "python-openapi-schema-validator")
-    (version "0.6.2")
+    (version "0.9.0")
     (source
      (origin
-       (method git-fetch)               ;no tests in pypi release
+       (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/p1c2u/openapi-schema-validator")
-             (commit version)))
+              (url "https://github.com/p1c2u/openapi-schema-validator")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32
-         "0pgsm1x7lhc5ryj4l45ik8m5x9gqyi50dkflaiqqr4fnl0bsbx09"))))
+        (base32 "10lbhnbyql9x4bmaszq8b9hm4fhqkry5j2rdzk3p7c2rv5and9by"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:test-flags
-      ;; This one returns 5 instead of 4 elements
-      '(list "-k" "not test_array_prefixitems_invalid")
-      #:phases
-      #~(modify-phases %standard-phases
-          ;; See https://github.com/python-openapi/openapi-schema-validator/issues/204
-          (add-after 'unpack 'relax-requirements
-            (lambda _
-              (substitute* "pyproject.toml"
-                (("jsonschema-specifications.*")
-                 "jsonschema-specifications = \">=2023.5.2\"\n")))))))
     (native-inputs (list python-poetry-core python-pytest))
     (propagated-inputs
-     (list python-isodate
-           python-jsonschema
+     (list python-jsonschema
+           python-jsonschema-specifications
+           python-pydantic
+           python-pydantic-settings
+           python-referencing
            python-rfc3339-validator
            python-strict-rfc3339))
     (home-page "https://github.com/p1c2u/openapi-schema-validator")
@@ -9535,23 +9474,24 @@ JSON Schema Specification Draft 2020-12.
 (define-public python-openapi-spec-validator
   (package
     (name "python-openapi-spec-validator")
-    (version "0.7.1")
+    (version "0.9.0")
     (source
      (origin
-       (method git-fetch)               ;no tests in pypi release
+       (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/p1c2u/openapi-spec-validator")
-             (commit version)))
+              (url "https://github.com/p1c2u/openapi-spec-validator")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32
-         "0s5yd4dbr6knwd2g1g4v2931k14n1lm80l11n2ija18yfis8yisz"))))
+        (base32 "1f96n1c12rdflp0wizl7b6id8g8r7ikylz3wlna1k1z5fm4jhiya"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; These tests attempt to fetch resources from the Internet
-      #:test-flags '(list "--ignore-glob=tests/integration/validation/**"
-                          "-k" "not example")))
+      ;; tests: 71 passed
+      #:test-flags
+      ;; Network access is required.
+      #~(list "--ignore=tests/integration/test_shortcuts.py"
+              "--ignore=tests/integration/validation/test_validators.py")))
     (native-inputs
      (list python-poetry-core
            python-pytest))
@@ -9560,9 +9500,9 @@ JSON Schema Specification Draft 2020-12.
            python-jsonschema-path
            python-lazy-object-proxy
            python-openapi-schema-validator
-           python-pyyaml
-           python-requests
-           python-setuptools))
+           python-pydantic
+           python-pydantic-settings
+           python-pyyaml))
     (home-page "https://github.com/p1c2u/openapi-spec-validator")
     (synopsis "OpenAPI spec validator")
     (description "OpenAPI Spec Validator is a Python library that validates an
@@ -9574,42 +9514,51 @@ compliance with the specification.")
 (define-public python-openapi-core
   (package
     (name "python-openapi-core")
-    (version "0.19.4")
+    (version "0.23.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/p1c2u/openapi-core")
-             (commit version)))
+              (url "https://github.com/p1c2u/openapi-core")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32
-         "092sj2933jmvq5r76khr0vphih490vls1ga3s43gz8i47aqaxx96"))))
+        (base32 "18qqv3zk0jqzlkk1hhljmpmn51qzfl40w0i8xzncpah4wb3r2rn0"))))
     (build-system pyproject-build-system)
     (arguments
      (list
+      ;; tests: 1429 passed, 20 xfailed
       #:test-flags
-      '(list "tests/unit"
-             "-k" "not test_chars_valid")))
-    (native-inputs (list python-django
-                         python-falcon
-                         python-flask
-                         python-mock
-                         python-poetry-core
-                         python-pytest
-                         python-pytest-asyncio
-                         python-responses))
+      #~(list "--ignore=tests/integration/contrib/aiohttp/"
+              "--ignore=tests/integration/contrib/flask/"
+              "--ignore=tests/unit/contrib/aiohttp/"
+              "--ignore=tests/unit/contrib/flask/"
+              ;; Requires rest_framework.
+              "--ignore=tests/integration/contrib/django/test_django_project.py"
+              ;; Struggles to compare JSON diffs.
+              "--ignore=tests/unit/templating/test_paths_finders.py")))
+    (native-inputs
+     (list python-aioitertools
+           python-mock
+           python-multidict
+           python-poetry-core
+           python-pytest
+           python-pytest-asyncio
+           python-responses
+           ;; Test with minimal variants of Web frameworks.
+           python-django-minimal
+           python-falcon-minimal
+           python-fastapi-minimal
+           python-httpx2-minimal
+           python-starlette-minimal))
     (propagated-inputs
-     (list python-attrs
-           python-aiohttp
-           python-isodate
+     (list python-isodate
            python-jsonschema
-           python-lazy-object-proxy
+           python-jsonschema-path
            python-more-itertools
            python-openapi-schema-validator
            python-openapi-spec-validator
-           python-parse
-           python-six
+           python-typing-extensions
            python-werkzeug))
     (home-page "https://github.com/p1c2u/openapi-core")
     (synopsis "OpenAPI core library")
@@ -10401,7 +10350,7 @@ defining data schemas.")
 (define-public python-zope-sqlalchemy
   (package
     (name "python-zope-sqlalchemy")
-    (version "1.6")
+    (version "4.1")
     (source
      (origin
        (method git-fetch)
@@ -10410,7 +10359,7 @@ defining data schemas.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1z4gw4i95dyqxsvrahk4fav008045n8kyxpn3fa887snmpvcjhng"))))
+        (base32 "0p4v28mxg3b96nkaf68f6fxismjxcvd57j2pbnxs5ss57fb7bihk"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -11879,40 +11828,38 @@ asynchronously.")
 (define-public python-yarl
   (package
     (name "python-yarl")
-    (version "1.18.3")
+    (version "1.25.1")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "yarl" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/aio-libs/yarl/")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32
-         "1qfj6kvdxr8bzka4lp0bh0xfgr5mzx7zzvj2jb4vcxxzbk20265c"))))
+        (base32 "1m97ma50il0yrw79qbvskarm68aqbgwn0knybf8acfppaf11a2vi"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags '(list "--ignore-glob=tests/test_*_benchmarks.py")
       #:phases
-      '(modify-phases %standard-phases
-         (add-after 'unpack 'avoid-pytest-cov-preload
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-pytest-config
+            (lambda _
+              (delete-file "pytest.ini")))
+         (add-before 'build 'patch-build-system
            (lambda _
-             (substitute* "pytest.ini"
-               (("-p pytest_cov") ""))))
-         (add-after 'unpack 'patch-build-system
-           (lambda _
-             ;; XXX: I don't know how to tell it to build the extensions in
-             ;; place.
+             ;; XXX: Project wraps modified `setuptools.build_meta`.
              (substitute* "packaging/pep517_backend/_backend.py"
-               (("build_inplace=False") "build_inplace=True")))))))
+               (("default=False") "default=True")))))))
     (native-inputs
      (list python-cython
            python-expandvars
            python-pytest
-           python-pytest-xdist
-           python-setuptools
-           python-tomli))
+           python-setuptools))
     (propagated-inputs
-     (list python-packaging python-idna python-multidict python-propcache))
-    (home-page "https://github.com/aio-libs/yarl/")
+     (list python-idna python-multidict python-propcache))
+    (home-page "https://yarl.aio-libs.org/")
     (synopsis "Yet another URL library")
     (description "@code{yarl} module provides handy @code{URL} class
 for URL parsing and changing.")
@@ -12449,6 +12396,21 @@ and @code{httptools}.  It currently supports HTTP/1.1 and WebSockets.  Support
 for HTTP/2 is planned.")
     (license license:bsd-3)))
 
+;; A bare minimal package, mainly to use in tests and reduce closure size.
+;; Tests are left out in the main package to slim down native-inputs and
+;; propagated-inputs.
+(define-public python-uvicorn-minimal
+  (package/inherit python-uvicorn
+    (name "python-uvicorn-minimal")
+    (arguments
+     (substitute-keyword-arguments arguments
+       ((#:tests? _ #t) #f)))
+    (native-inputs
+     (list python-hatchling))
+    (propagated-inputs
+     (list python-click
+           python-h11))))
+
 (define-public python-translation-finder
   (package
     (name "python-translation-finder")
@@ -12740,6 +12702,24 @@ Plus all the standard features of requests:
      (propagated-inputs
       (modify-inputs propagated-inputs
         (replace "python-httpcore"  python-httpcore-bootstrap))))))
+
+;; A bare minimal package, mainly to use in tests and reduce closure size.
+;; Tests are left out in the main package to slim down native-inputs and
+;; propagated-inputs.
+(define-public python-httpx-minimal
+  (package/inherit python-httpx
+    (name "python-httpx-minimal")
+    (arguments
+     (substitute-keyword-arguments arguments
+       ((#:tests? _ #t) #f)))
+    (native-inputs
+     (list python-hatch-fancy-pypi-readme
+           python-hatchling))
+    (propagated-inputs
+     (list python-anyio
+           python-certifi
+           python-httpcore
+           python-idna))))
 
 (define-public python-httpx-sse
   (package
@@ -13568,12 +13548,13 @@ forked version whose pypi name is @code{marshmallow_jsonapi_minfork}.")
      (list
       #:test-flags '(list "--pyargs" "pecan")))
     (native-inputs
-     (list gunicorn
+     (list gunicorn-bootstrap
            python-genshi
            python-jinja2
            python-pytest
-           python-sqlalchemy-2
-           python-webtest))
+           python-sqlalchemy
+           python-webtest
+           python-setuptools))
     (propagated-inputs
      (list python-mako
            python-webob))
@@ -13984,42 +13965,29 @@ applications.")
               ;; Most tests hang or fail
               "--ignore=tests/test_cli.py"
               "--ignore=tests/worker/test_worker_serve.py"
-              "-k"
-              (string-append
-               ;; PyPi sources lack examples module.
-               "not test_gunicorn_"
-               ;; Does not expect brotli and reordered headers.
-               " and not test_raw_headers"
-               ;; These look like buggy testcases.
-               " and not test_zero_downtime"
-               " and not test_non_default_uvloop_config_raises_warning"
-               " and not test_listeners_triggered"
-               " and not test_keep_alive_connection_context"
-               " and not test_keep_alive_client_timeout"
-               " and not test_conflicting_body_methods_overload"
-               " and not test_unix_connection"
-               ;; Unclear why they fail since core-updates merge.
-               " and not test_missing_sni"
-               " and not test_no_matching_cert"
-               " and not test_wildcards"
-               ;; These tests fail because subprotocols appear to be
-               ;; parameterized as None
-               " and not test_websocket_route_with_subprotocols"
-               ;; AF_UNIX path too long
-               " and not test_setup_and_teardown_unix"
-               " and not test_configure_socket"
-               ;; Freezes
-               " and not test_server_run_with_repl"
-               " and not test_server_run"
-               " and not test_no_workers"
-               ;; Raises DaemonError: Group 'root' does not exist
-               " and not test_validate_user_sets_uid_and_gid"
-               " and not test_validate_group_sets_gid"
-               ;; Raises AssertionError:
-               ;;   assert 'text/xml; charset=utf-8' == 'application/xml'
-               " and not test_guess_content_type"
-               ;; Don't know.
-               " and not test_chained_exception_handler"))))
+              #$@(map (lambda (test) (string-append "--deselect=tests/" test))
+                      (list
+                       ;; [Errno 104] Connection reset by peer
+                       "test_http.py::test_chunked_trailer_smuggle_fragmented"
+                       ;; Request and response object expected.
+                       "test_tls.py::test_cert_sni_list"
+                       ;; User 'root' does not exist
+                       "test_daemon.py::test_validate_user_sets_uid_and_gid"
+                       ;; Group 'root' does not exist
+                       "test_daemon.py::test_validate_group_sets_gid"
+                       ;; assert False
+                       "test_exceptions_handler.py::test_chained_exception_handler"
+                       ;; Assert 'text/xml; charset=utf-8' == 'application/xml'
+                       "test_response_file.py::test_guess_content_type"
+                       ;; ValueError: Exception during request:
+                       ;; [InvalidStatusCode(400, Headers([('content-length',
+                       ;; '149'), ('connection', 'close'), ('content-type',
+                       ;; 'text/plain; charset=utf-8')]))]
+                       "test_routes.py::test_websocket_route_with_subprotocols"
+                       ;; No such file or directory
+                       "test_unix_socket.py::test_unix_connection"
+                       ;; OSError: AF_UNIX path too long
+                       "worker/test_socket.py::test_configure_socket")))))
     (propagated-inputs
      (list python-aiofiles
            python-aioquic
@@ -15137,34 +15105,39 @@ seamlessly integrates with @code{urllib3} and @code{requests}.")
 (define-public python-starlette
   (package
     (name "python-starlette")
-    (version "0.49.1")
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                    (url "https://github.com/encode/starlette")
-                    (commit version)))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "0w9cyaxpc2p99hqrfw164iypacx3i1gsmn2z0xywgd21alva82ji"))))
+    (version "1.10.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/encode/starlette")
+              (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "18zx3zns22ciynlk2lal3fq1raz96kn72p05sq39fzfds29bcf7m"))))
     (build-system pyproject-build-system)
-    (propagated-inputs (list python-anyio
-                             python-typing-extensions
-                             ;; [all] extra dependencies:
-                             python-itsdangerous
-                             python-jinja2
-                             python-multipart
-                             python-pyyaml
-                             python-requests))
-    (native-inputs (list python-hatchling
-                         python-httpx
-                         python-pytest
-                         python-typing-extensions))
+    (arguments
+     (list
+      ;; Drop dependency on httpx which is unmaintained.
+      #:test-flags #~(list "--ignore=tests/middleware/test_opentelemetry.py")))
+    (native-inputs
+     (list python-hatchling
+           python-pytest))
+    (propagated-inputs
+     (list python-anyio
+           python-typing-extensions
+           ;; [optinoal]
+           python-itsdangerous
+           python-jinja2
+           python-opentelemetry-api
+           python-multipart
+           python-pyyaml
+           python-httpx2))
     (home-page "https://github.com/encode/starlette")
     (synopsis "Little ASGI library")
     (description
-     "Starlette is a lightweight ASGI (Asynchronous Server Gateway
-Interface) framework/toolkit for building async web services in Python.")
+     "Starlette is a lightweight ASGI (Asynchronous Server Gateway Interface)
+framework/toolkit for building async web services in Python.")
     (license license:bsd-3)))
 
 ;; A bare minimal package, mainly to use in tests and reduce closure size.

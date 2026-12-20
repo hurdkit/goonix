@@ -278,7 +278,7 @@ possibility to differentiate functions that contain matrix functions as
 (define-public python-anndata
   (package
     (name "python-anndata")
-    (version "0.13.0rc3")
+    (version "0.13.4")
     (source
      (origin
        (method git-fetch)
@@ -287,12 +287,12 @@ possibility to differentiate functions that contain matrix functions as
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0hbnp4pw8wpn2lcds0wa92kb8x4bdkiv76dijg7g4pj0v86qm034"))))
+        (base32 "0nblv85iqhayg9gz78ii7qqzw2w8719xwp8a2as2sc3dc1dvlq4c"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 6677 passed, 1842 skipped, 195 xfailed, 4842 warnings, 98
-      ;; subtests passed
+      ;; tests: 6508 passed, 1837 skipped, 191 xfailed, 4856 warnings, 98
+      ;;        subtests passed
       #:test-flags
       #~(list "-m" "not gpu"
               "--numprocesses" (number->string (min 8 (parallel-job-count)))
@@ -1333,7 +1333,7 @@ learning frameworks.")
 (define-public python-fast-array-utils
   (package
     (name "python-fast-array-utils")
-    (version "1.4.1")
+    (version "1.5.1")
     (source
      (origin
        (method git-fetch)
@@ -1342,11 +1342,13 @@ learning frameworks.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "07qbsbsmzycxa5nib39zp7rfwcj3cvqyg4mpfkdn7xg2bmqprl7n"))))
+        (base32 "0wrb1h3x700dfkycgaksdr0hyd50a3yimqd299k2kvz23k9nmqd8"))))
     (build-system pyproject-build-system)
     (arguments
-     ;; tests: 1455 passed, 1621 skipped, 232 deselected
-     (list #:test-flags #~(list "-m" "not benchmark")))
+     (list
+      #:test-flags
+      #~(list "-m" "not benchmark"
+              "--numprocesses" (number->string (min 8 (parallel-job-count))))))
     (native-inputs
      (list python-dask-minimal
            python-hatch-docstring-description
@@ -1356,10 +1358,11 @@ learning frameworks.")
            python-numba
            python-packaging
            python-pytest
+           python-pytest-xdist
            python-pytest-doctestplus
            python-scipy-minimal))
     (propagated-inputs
-     (list python-numpy))
+     (list python-array-api-compat python-numpy))
     (home-page "https://fast-array-utils.scverse.org/")
     (synopsis "Fast array utilities")
     (description
@@ -1685,7 +1688,7 @@ necessary for reproducing the experiments in the paper.")
 (define-public python-hepunits
   (package
     (name "python-hepunits")
-    (version "2.4.6")
+    (version "2.4.7")
     (source
      (origin
        (method git-fetch)
@@ -1694,7 +1697,7 @@ necessary for reproducing the experiments in the paper.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0xkgaf7kmj1zrr8vd65xnam43xb9bd70q3kg7fvlshmd51k8z35r"))))
+        (base32 "1p86cdwl5krl3wav9gi4zv5kay22gh0w4x0ghsfgrnmm5258750y"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-hatch-vcs
@@ -1711,13 +1714,16 @@ originally defined by the CLHEP project.")
 (define-public python-hist
   (package
     (name "python-hist")
-    (version "2.10.1")
+    (version "2.12.1")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "hist" version))
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/scikit-hep/hist")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0bhv8bf7zizxf7nsps5hyfppjk1ry0z6pwrwhz44xmm6g6nfdj6y"))))
+        (base32 "1yc74vbz7wmhnq0ydd1nfpg1jr6q2b91h4i1k0bp76x8sp3bwqb5"))))
     (build-system pyproject-build-system)
     (propagated-inputs (list python-boost-histogram
                              python-histoprint
@@ -3153,7 +3159,8 @@ doing practical, real world data analysis in Python.")
        (file-name (git-file-name name version))
        (sha256
         (base32 "0qf4frgj31kd9i544n8v03a0bv9mgml3f7n9n1rik187q3r8ygfg"))
-       (patches (search-patches "python-pandas-2-no-pytz_datetime.patch"))))
+       (patches (search-patches "python-pandas-2-no-pytz_datetime.patch"
+                                "python-pandas-2-backport-63046.patch"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -3327,7 +3334,7 @@ of Pandas
            python-pytest
            python-pytz
            python-scipy
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-tables
            python-tabulate
            python-typing-extensions
@@ -3456,7 +3463,7 @@ production-critical data pipelines or reproducible research settings.  With
 (define-public python-particle
   (package
     (name "python-particle")
-    (version "1.0.1")
+    (version "1.1.0")
     (source
      (origin
        (method git-fetch)
@@ -3465,7 +3472,7 @@ production-critical data pipelines or reproducible research settings.  With
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0sfv7d5l1f6vgv4aliq0swvswpz580zk0zp7frbkq786jmx9zxs7"))))
+        (base32 "1fqgipy55qnm78a9brg6vkr552yylfpkmvi48jj5f1hy6zlwgjzk"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-hatch-vcs
@@ -4219,6 +4226,68 @@ search in Python.")
     (description "A @acronym{LEMS, Low Entropy Model Specification} simulator
 written in Python which can be used to run NeuroML2 models.")
     (license license:lgpl3)))
+
+(define-public python-pylhe
+  (package
+    (name "python-pylhe")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/scikit-hep/pylhe")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1q6s7yxkgh9byhjirgm7rmkanvdmbl33lbf76ffbhys7z418mf8f"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list
+      ;; tests: 51 passed, 13 deselected, 2 warnings
+      #:test-flags
+      ;; Network access is required.
+      #~(list "--ignore=tests/test_awkward.py"
+              "--ignore=tests/test_backwards_compatibility.py"
+              "--ignore=tests/test_classes.py"
+              "--ignore=tests/test_lhe_reader.py"
+              "--ignore=tests/test_lhe_writer.py"
+              "--ignore=tests/test_scales.py"
+              "-k" (string-join
+                    (list "not test_LHEEvent_graph_render"
+                          "test_LHEEvent_graph_source"
+                          "test_LHEEvent_graph_source_nonstandard_pdg"
+                          "test_count_events_matches_hdf5_events_dataset_l"
+                          "test_get_particles_returns_lheparticles"
+                          "test_iterate_read_file"
+                          "test_lhe_to_lheh5_roundtrip_preserves_weights"
+                          "test_lheh5_hpcgen_roundtrip"
+                          "test_mime"
+                          "test_read_init_matches_lheinit_specification"
+                          "test_read_iter_events_reads_nominal_weight_and_p")
+                    " and not "))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'pre-check
+            (lambda _
+              (setenv "HOME" "/tmp"))))))
+    (native-inputs
+     (list python-hatch-vcs
+           python-hatchling
+           python-pytest
+           python-scikit-hep-testdata))
+    (propagated-inputs
+     (list python-awkward
+           python-graphviz
+           python-h5py
+           python-numpy
+           python-particle
+           python-vector))
+    (home-page "https://scikit-hep.org/pylhe/")
+    (synopsis "Lightweight Python interface to read and write LHE files")
+    (description
+     "This package provides a small package to get structured data out of
+@acronym{Les Houches Event files, LHE} files.")
+    (license license:asl2.0)))
 
 (define-public python-pymcubes
   (package
@@ -5242,6 +5311,41 @@ and linear forms into vectors.")
 logic, also known as grey logic.")
     (license license:bsd-3)))
 
+(define-public python-scikit-hep-testdata
+  (package
+    (name "python-scikit-hep-testdata")
+    (version "0.6.9")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/scikit-hep/scikit-hep-testdata")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1q431b8c9frbxhfjvls5zy58qd0vwg6cc8f8hghkk2d2nnjwr88x"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list
+      #:test-flags
+      ;; Network access is required.
+      #~(list "--deselect=tests/test_local_files.py::test_data_path")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'pre-check
+            (lambda _
+              (setenv "HOME" "/tmp"))))))
+    (native-inputs (list python-pytest python-setuptools python-setuptools-scm))
+    (propagated-inputs (list python-pyyaml python-requests))
+    (home-page "https://github.com/scikit-hep/scikit-hep-testdata")
+    (synopsis "Example HEP files for testing and demonstrating")
+    (description
+     "This package is to provide example files (e.g, ROOT, LHE) for testing
+and developing packages against.  The sample of files is representative of
+typical files found \"in the wild\", augmented by files added for specific
+repository issues and tests.")
+    (license license:bsd-3)))
+
 (define-public python-scikit-image
   (package
     (name "python-scikit-image")
@@ -5752,30 +5856,39 @@ to do spectral analysis in Python.")
 (define-public python-snakemake-executor-plugin-slurm
   (package
     (name "python-snakemake-executor-plugin-slurm")
-    (version "1.7.0")
-    (home-page "https://github.com/snakemake/snakemake-executor-plugin-slurm/")
+    (version "2.8.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url home-page)
+              (url "https://github.com/snakemake/snakemake-executor-plugin-slurm")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0x7ghrkvmxqbcjl69hxp5axa1av3s0mdc0i9xjg8qjnd3hgd82r3"))))
+        (base32 "1w0qd67ddyr75w6913l0xn2z270vjf7jdb8ddw9k4v3dlfpn9a6a"))))
     (build-system pyproject-build-system)
     (arguments
-     (list #:phases
-           #~(modify-phases %standard-phases
-               (replace 'check
-                 (lambda* (#:key tests? #:allow-other-keys)
-                   (when tests?
-                     (invoke "python3" "tests/tests.py")))))))
-    (native-inputs (list python-pandas
-                         python-poetry-core
-                         python-pytest
-                         python-snakemake-executor-plugin-slurm-jobstep
-                         snakemake))
+     (list
+      ;; tests: 132 passed
+      #:test-flags
+      #~(list "--ignore=tests/tests.py")   ;requires running cluster
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'pre-check
+            (lambda* (#:key tests?  #:allow-other-keys)
+              (when tests?
+                (setenv "HOME" "/tmp")))))))
+    (propagated-inputs
+     (list python-numpy
+           python-pandas
+           python-pyyaml
+           python-snakemake-executor-plugin-slurm-jobstep
+           python-snakemake-interface-common
+           python-snakemake-interface-executor-plugins
+           python-throttler))
+    (native-inputs
+     (list python-hatchling python-pytest snakemake which))
+    (home-page "https://github.com/snakemake/snakemake-executor-plugin-slurm/")
     (synopsis "Snakemake executor plugin: slurm")
     (description "A Snakemake executor plugin for running SLURM jobs.")
     (license license:expat)))
@@ -5783,28 +5896,20 @@ to do spectral analysis in Python.")
 (define-public python-snakemake-executor-plugin-slurm-jobstep
   (package
     (name "python-snakemake-executor-plugin-slurm-jobstep")
-    (version "0.3.0")
-    (home-page "https://github.com/snakemake/snakemake-executor-plugin-slurm-jobstep")
+    (version "0.6.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url home-page)
+              (url "https://github.com/snakemake/snakemake-executor-plugin-slurm-jobstep")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0ly15ywmbfcm5z7jy7dxiidpw3immsdd2k80vrm4pza721irxcar"))))
+        (base32 "08h6glaz4mq2swlfdscp4mgb7pv733lg3l23m6b2w4cxwl9j1lmm"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list #:phases
-           #~(modify-phases %standard-phases
-               (replace 'check
-                 (lambda* (#:key tests? #:allow-other-keys)
-                   (when tests?
-                     (invoke "python3" "tests/tests.py")))))))
-    (native-inputs (list python-poetry-core
-                         python-pytest
-                         snakemake))
+    (arguments (list #:test-flags #~(list "tests/tests.py")))
+    (native-inputs (list python-poetry-core python-pytest snakemake))
+    (home-page "https://github.com/snakemake/snakemake-executor-plugin-slurm-jobstep")
     (synopsis "Snakemake executor plugin: slurm-jobstep")
     (description "A Snakemake executor plugin for running srun jobs inside of
 SLURM jobs (meant for internal use by python-snakemake-executor-plugin-slurm).")
@@ -5813,32 +5918,30 @@ SLURM jobs (meant for internal use by python-snakemake-executor-plugin-slurm).")
 (define-public python-snakemake-interface-common
   (package
     (name "python-snakemake-interface-common")
-    ;; This commit fixes a python-packaging sanity-check failure.
-    (properties '((commit . "d585b5c0c7c0ec0df60a1a26d5d413f3ee88e63f")
-                  (revision . "0")))
-    (version (git-version "1.23.0"
-                          (assoc-ref properties 'revision)
-                          (assoc-ref properties 'commit)))
+    (version "1.24.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
               (url "https://github.com/snakemake/snakemake-interface-common")
-              (commit (assoc-ref properties 'commit))))
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1zxks3jjwc5addx5wxgfb5zn2y2jzxz53n739b9w8qba3nwnzyj2"))))
+        (base32 "1g1vhy3gdamjasdfrbv4lm65xim9bw65y4gvmz7bxj3x9lz0b1s4"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      #:test-backend #~'custom
-      #:test-flags #~(list "tests/tests.py")))
+      #:test-flags
+      ;; Cycles with snakemake.
+      #~(list "--deselect=tests/tests.py::test_snakemake_version"
+              "tests/tests.py")))
     (propagated-inputs
      (list python-argparse-dataclass
            python-configargparse
            python-packaging))
     (native-inputs
      (list python-pytest
+           python-connection-pool
            python-setuptools))
     (home-page "https://github.com/snakemake/snakemake-interface-common")
     (synopsis "Common functions and classes for Snakemake and its plugins")
@@ -6535,13 +6638,13 @@ tissue-specificity metrics for gene expression.")
     (arguments
      (list
       #:test-flags
-      ;; Tests are time sensitive.
-      #~(map (lambda (test) (string-append "--deselect=test_perf/" test))
-             (list "test_value_performance.py::test_perf_divmod"
-                   "test_value_performance.py::test_perf_parse_atom"
-                   "test_value_performance.py::test_perf_scale"))
+      #~(list "--ignore=test_perf/")        ;compute instance benchmark tests
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-pytest-config
+            (lambda _
+              (substitute* "pyproject.toml"
+                ((".*test_perf.*") ""))))
           (add-after 'unpack 'patch-requirements
             (lambda* (#:key inputs #:allow-other-keys)
               (substitute* "requirements.txt"
@@ -6565,7 +6668,7 @@ for static dimensionality checking and protobuffer serialization.")
 (define-public python-uhi
   (package
     (name "python-uhi")
-    (version "1.1.1")
+    (version "1.2.1")
     (source
      (origin
        (method git-fetch)
@@ -6574,7 +6677,7 @@ for static dimensionality checking and protobuffer serialization.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1hrk39w6mim91kk70vclh7k3fpwn8d1h6g9gh0jx16f5ii8py8i6"))))
+        (base32 "08h7nyxnnpxq8yx1fc4h5i1487q3j057h6nqfb0bk65r9javnca2"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -6609,15 +6712,14 @@ docs dependency in support of other libraries.")
 (define-public python-unyt
   (package
     (name "python-unyt")
-    (version "3.1.0")
+    (version "3.2.0")
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "unyt" version))
        (sha256
-        (base32 "07g5rasgikp8a4x0cylz8xxzgh3536djdjppcadiqlhygyl845bp"))))
+        (base32 "0hn8zgilfqpvid8g14b998ndy3h8rxvkk3sl4hqcnqwz44wpqv06"))))
     (build-system pyproject-build-system)
-    ;; tests: 764 passed, 37 skipped, 2 xfailed
     (native-inputs
      (list python-flit-core
            python-pytest))
@@ -6817,7 +6919,7 @@ tabular datasets.  This package provides the core modules of Vaex.")
 (define-public python-vector
   (package
     (name "python-vector")
-    (version "1.8.1")
+    (version "1.9.0")
     (source
      (origin
        (method git-fetch)
@@ -6826,7 +6928,7 @@ tabular datasets.  This package provides the core modules of Vaex.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0gxcihgs2cxxhfayv9ixis4pgjnp45c33pqym6cdp0n8j4y6y6zm"))))
+        (base32 "1ja2kra9xsykamrav8h0hg562ixlvix5bg94cz6kazj9b0624ysj"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list ;; python-dask-awkward   ;not packaged yet in Guix
@@ -7147,6 +7249,28 @@ and plotting data with a lot of dimensions, of the type that often occurs in
 numerical simulations.  It stands wholly atop the labelled N-dimensional array
 library @code{xarray}.")
     (license license:expat)))
+
+(define-public python-zernike
+  (package
+    (name "python-zernike")
+    (version "0.0.33")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (pypi-uri "zernike" version))
+       (sha256
+        (base32 "0hr0x7z0r1np1bx1k7ak1xnxcm4178jr3aspw4r2k583wmvpxd8w"))))
+    (build-system pyproject-build-system)
+    (arguments (list #:test-backend #~'unittest))
+    (native-inputs (list python-setuptools))
+    (propagated-inputs (list python-h5py python-numpy))
+    (home-page "https://github.com/jacopoantonello/zernike")
+    (synopsis "Python code for Zernike polynomials")
+    (description
+     "This package provides a Python code to handle complex- and real-valued
+Zernike polynomials, formly was part of
+@url{https://github.com/jacopoantonello/enzpy, enzpy}.")
+    (license license:asl2.0)))
 
 (define-public pyzo
   (package

@@ -287,7 +287,7 @@ This package tracks the Extended Support Release (ESR) channel.")
   (package
    (inherit nss)
    (name "nss-rapid")
-   (version "3.131.1")
+   (version "3.133")
    (source
     (origin
       (inherit (package-source nss))
@@ -298,13 +298,22 @@ This package tracks the Extended Support Release (ESR) channel.")
               "releases/NSS_" version-with-underscores "_RTM/src/"
               "nss-" version ".tar.gz")))
       (sha256
-       (base32 "0mlh6lghixifxxlrx6k21i2sin19fa7yqn3dzdflby7kwzcw3nxi"))
+       (base32 "0r9hayifhc4asmbr3ggz9rm4yancnw4vvkw84nb1ssl4p4k2axad"))
       (patches
        (search-patches "nss-3.56-pkgconfig.patch"
                        "nss-getcwd-nonnull.patch"
                        "nss-increase-test-timeout.patch"
                        "nss-3.115-disable-pkix-ocsp-tests.patch"))))
-
+    (arguments
+     (substitute-keyword-arguments (package-arguments nss)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-before 'check 'prepare-nss-test-layout
+              (lambda* (#:key tests? make-flags #:allow-other-keys)
+                (when tests?
+                  (apply invoke "make"
+                         (append make-flags
+                                 (list "latest"))))))))))
    (synopsis "Network Security Services (Rapid Release)")
    (description
     "Network Security Services (@dfn{NSS}) is a set of libraries designed to
@@ -315,11 +324,29 @@ security standards.
 
 This package tracks the Rapid Release channel, which updates frequently.")))
 
+;; Needed for Librewolf 162+.
+;; Deduplicate once Torbrowser, Mullbad Browser & co have caught up.
+(define-public nss-next
+  (package
+   (inherit nss-rapid)
+   (name "nss-rapid")
+   (version "3.134")
+   (source
+    (origin
+     (inherit (package-source nss-rapid))
+     (uri (let ((version-with-underscores
+                 (string-join (string-split version #\.) "_")))
+            (string-append
+             "https://ftp.mozilla.org/pub/security/nss/"
+             "releases/NSS_" version-with-underscores "_RTM/src/"
+             "nss-" version ".tar.gz")))
+     (sha256
+      (base32 "0l4w8f4hi256b6khmxndwdd97idv6cxpr4c6jjddli3z8l5k0fxv"))))))
+
 (define-public nss-certs
   (package
     (inherit nss)
     (name "nss-certs")
-    (replacement nss-certs/fixed)
     (build-system gnu-build-system)
     (outputs '("out"))
     (native-inputs
@@ -347,6 +374,11 @@ This package tracks the Rapid Release channel, which updates frequently.")))
                        ;; Copy .pem files into the output.
                        (for-each (cut install-file <> certsdir)
                                  (find-files "." ".*\\.pem$")))
+                     ;; Remove compromised certificates.
+                     (with-directory-excursion certsdir
+                       (for-each delete-file
+                                 '("Comodo_AAA_Services_root.pem"
+                                   "emSign_ECC_Root_CA_-_G3.pem")))
                      (invoke "openssl" "rehash" certsdir)))))))
     (synopsis "CA certificates from Mozilla")
     (description
@@ -354,21 +386,6 @@ This package tracks the Rapid Release channel, which updates frequently.")))
 taken from the NSS package and thus ultimately from the Mozilla project.")
     (home-page "https://developer.mozilla.org/en-US/docs/Mozilla/Projects/NSS")
     (license license:mpl2.0)))
-
-(define nss-certs/fixed
-  (package
-    (inherit nss-certs)
-    (arguments
-     (substitute-keyword-arguments arguments
-       ((#:phases phases '%standard-phases)
-        #~(modify-phases #$phases
-            (add-after 'install 'remove-compromised-certs
-              (lambda _
-                (with-directory-excursion
-                    (string-append #$output "/etc/ssl/certs")
-                  (for-each delete-file
-                            '("Comodo_AAA_Services_root.pem"
-                              "emSign_ECC_Root_CA_-_G3.pem")))))))))))
 
 (define-public nss-certs-for-test
   (hidden-package

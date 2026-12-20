@@ -23,7 +23,8 @@
   #:use-module ((guix diagnostics) #:select (warning))
   #:use-module (guix i18n)
   #:export (update-from-download-cache
-            call-with-download-cache-fallback))
+            call-with-download-cache-fallback
+            with-download-cache-fallback))
 
 ;;; Commentary:
 ;;;
@@ -90,17 +91,35 @@ failure nothing is left that was not there before."
                (delete-file-recursively directory)))
            #f))))
 
-(define (call-with-download-cache-fallback mirrored? url thunk)
+(define* (call-with-download-cache-fallback mirrored? url thunk
+                                            #:key (git-cli-error? #f))
   "Call THUNK, which fetches from the Git repository at URL.  When MIRRORED?
 is true, the download cache's copy has been fetched already: if THUNK fails
-with a Git error, warn and return #f, so that what the copy gave is used."
+with a Git error, warn and return #f, so that what the copy gave is used.
+GIT-CLI-ERROR? is a predicate on conditions; a condition it accepts is treated
+the same way.  Other exceptions are not caught."
   (if mirrored?
-      (catch 'git-error
+      (catch #t
         thunk
-        (lambda (key error . rest)
-          (warning (G_ "~a: ~a; using the download cache's copy~%")
-                   url (git-error-message error))
-          #f))
+        (lambda (key . args)
+          (cond
+           ((eq? key 'git-error)
+            (warning (G_ "~a: ~a; using the download cache's copy~%")
+                     url (git-error-message (car args)))
+            #f)
+           ((and (eq? key '%exception) (pair? args)
+                 git-cli-error? (git-cli-error? (car args)))
+            (warning (G_ "~a: Git command failed; using the download cache's copy~%")
+                     url)
+            #f)
+           (else (apply throw key args)))))
       (thunk)))
+
+(define-syntax-rule (with-download-cache-fallback mirrored? url git-cli-error?
+                              body ...)
+  "Evaluate BODY ... as THUNK for 'call-with-download-cache-fallback'."
+  (call-with-download-cache-fallback mirrored? url
+                                     (lambda () body ...)
+                                     #:git-cli-error? git-cli-error?))
 
 ;;; git.scm ends here

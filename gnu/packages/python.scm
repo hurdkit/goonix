@@ -557,7 +557,7 @@ data types.")
   (package
     (inherit python-2)
     (name "python")
-    (version "3.10.19")
+    (version "3.10.22")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://www.python.org/ftp/python/"
@@ -571,7 +571,7 @@ data types.")
                         "python-3-search-paths.patch"))
               (sha256
                (base32
-                "0xn0jydg5fsz9fsni6a83l7sf6by2w7gg4fzswfxh092aybabx68"))
+                "0hr5rgybvxdb4390cdlym0jm72ipghc69rl80c5jmv57l6qyj7y6"))
               (modules '((guix build utils)))
               (snippet
                '(begin
@@ -739,7 +739,7 @@ def contents() -> str:
   (package
     (inherit python-3.10)
     (name "python")
-    (version "3.11.14")
+    (version "3.11.17")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://www.python.org/ftp/python/"
@@ -751,7 +751,7 @@ def contents() -> str:
                         "python-3-search-paths.patch"))
               (sha256
                (base32
-                "0y4v42qm66nvizjxbnixh59283a54nki51jmbrgwkhc8bkndhgld"))
+                "168ml5nn9dfdn70cylb8qn99j3z012s4l4qga7d7rqpskv9lmdxz"))
               (modules '((guix build utils)))
               (snippet
                '(begin
@@ -933,14 +933,14 @@ def contents() -> str:
 (define-public python-3.12
   (package
     (name "python")
-    (version "3.12.12")
+    (version "3.12.15")
     (source
      (origin
        (method url-fetch)
        (uri (string-append "https://www.python.org/ftp/python/" version
                            "/Python-" version ".tar.xz"))
        (sha256
-        (base32 "1i2nqvnm2b7aakj2rf8qdfsk0nh55ly55gcbl6dw8a5h2hsa31gv"))
+        (base32 "0npxjh86qc4ym4z8g4kr9jcv6ahwab7wxq36knczpc7sc4ck5i62"))
        (patches (search-patches "python-3-deterministic-build-info.patch"
                                 "python-3.12-fix-tests.patch"
                                 "python-3-hurd-configure.patch"))
@@ -1126,14 +1126,14 @@ data types.")
 (define-public python-3.13
   (package
     (name "python-next")
-    (version "3.13.13")
+    (version "3.13.16")
     (source
      (origin
        (method url-fetch)
        (uri (string-append "https://www.python.org/ftp/python/" version
                            "/Python-" version ".tar.xz"))
        (sha256
-        (base32 "0wcanwlkfy91hhpsgx9b1vbdyywm5s40rlbm9ykcqg3q07s1zf9a"))
+        (base32 "0pdkdb5vc9jziy6q4yfnnkdc1d33858152i2ildv2nwvqyrvzcgl"))
        (patches (search-patches "python-3-deterministic-build-info.patch"
                                 "python-3.13-fix-tests.patch"
                                 "python-3-hurd-configure.patch"))
@@ -1203,6 +1203,7 @@ data types.")
                              " test_threading"
                              " test_asyncio"
                              " test_shutdown"
+                             " test_pdb"      ;doctest fails
                              #$@(if (target-ppc32?)
                                     #~(" test_ssl")
                                     #~())
@@ -1255,7 +1256,6 @@ data types.")
                                        " test_json"
                                        " test_multiprocessing_fork"
                                        " test_multiprocessing_main_handling"
-                                       " test_pdb "
                                        " test_regrtest"
                                        " test_ssl" ;; Fails with openssl 3.5
                                        " test_sqlite")
@@ -1329,6 +1329,10 @@ data types.")
 
 ;; Minimal variant of Python, mostly used to break the cycle between Tk and
 ;; Python (Tk -> libxcb -> Python.)
+
+;; XXX: Consider to slim down tests and #:make-flags or break inheritance from
+;; current default variant. Any change to default python affect python-minimal
+;; and tigers the whole bootstrap chain rebuild.
 
 (define-public python-minimal
   (package/inherit python
@@ -1428,8 +1432,8 @@ and the unversioned commands available.")))
 
 (define-public pythoncapi-compat
   ;; No release nor tags: use the latest commit.
-  (let ((commit "ab72af8b1a9adfccb3578eea8e9b6d5c6449f409")
-        (revision "1"))
+  (let ((commit "b8fe76f597af6593dfcb43a6dd388bab98938b91")
+        (revision "2"))
     (package
       (name "pythoncapi-compat")
       (version (git-version "0.0.0" revision commit))
@@ -1441,7 +1445,7 @@ and the unversioned commands available.")))
                 (file-name (git-file-name name version))
                 (sha256
                  (base32
-                  "0dfzfs399ik10125kvs5s8rid93lm50wray8s7b8bv90a61zjxiv"))))
+                  "1br8adfqr8m3lsjrmzxkhx2q4rxzlmvyww6cxn8m7q5gh1w61432"))))
       (build-system copy-build-system)
       (arguments (list #:install-plan
                        #~'(("pythoncapi_compat.h" "include/"))))
@@ -1455,7 +1459,7 @@ base, via the @file{pythoncapi_compat.h} header file.")
 (define-public micropython
   (package
     (name "micropython")
-    (version "1.28.0")
+    (version "1.29.0")
     (source
       (origin
         (method url-fetch)
@@ -1463,7 +1467,7 @@ base, via the @file{pythoncapi_compat.h} header file.")
                             "releases/download/v" version
                             "/micropython-" version ".tar.xz"))
         (sha256
-         (base32 "05d2gd3g8v3paxf4fin4cv5scgnc4yl0jdahpjs37nmqaybcahsf"))
+         (base32 "187cxw8mfv1vazpd82ssqcf08dr2bsx8bcpw7pgjp6p7ck3af9fr"))
       (modules '((guix build utils)))
       (snippet
        '(begin

@@ -1058,7 +1058,7 @@ clone.")
 (define-public trizbort-qt
   (package
     (name "trizbort-qt")
-    (version "1.0.1")
+    (version "1.1")
     (source
      (origin
        (method git-fetch)
@@ -1066,7 +1066,7 @@ clone.")
              (url "https://jxself.org/git/trizbort-qt.git")
              (commit (string-append "v" version))))
        (sha256
-        (base32 "0qmzcvyjridlb2f1an9dckl24vg3h90njwlkfsv5qfhv5ai124n2"))
+        (base32 "1bszkfz6fh1wwhqgf0g8rcvhgcss2cbbqj1wz8ibryhjym9b525l"))
        (file-name (git-file-name name version))))
     (build-system qt-build-system)
     (inputs (list qtsvg))
@@ -3399,8 +3399,8 @@ that parenthetically inclined game developers need to make 2D (and eventually
     (source (origin
               (method svn-fetch)
               (uri (svn-reference
-                    (url "http://svn.code.sf.net/p/bennugd/code")
-                    (revision (string->number version))))
+                     (url "http://svn.code.sf.net/p/bennugd/code")
+                     (revision (string->number version))))
               (file-name (string-append name "-" version))
               (sha256
                (base32
@@ -3411,23 +3411,23 @@ that parenthetically inclined game developers need to make 2D (and eventually
                   (delete-file-recursively "3rdparty") #t))))
     (build-system gnu-build-system)
     (arguments
-     '(#:phases
-       (modify-phases %standard-phases
-         (add-after 'unpack 'patch-configure-to-use-openssl
-           (lambda* (#:key outputs #:allow-other-keys)
-             (chdir "core")
-             (delete-file "configure")
-             (substitute* "configure.in"
-               (("i\\*86\\)")
-                "*)
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch-configure-to-use-openssl
+            (lambda* (#:key outputs #:allow-other-keys)
+              (chdir "core")
+              (delete-file "configure")
+              (substitute* "configure.in"
+                (("i\\*86\\)")
+                 "*)
                 COMMON_CFLAGS=\"$COMMON_CFLAGS -DUSE_OPENSSL\"
                 COMMON_LDFLAGS=\"$COMMON_LDFLAGS\"
                 LIBSSL=\"crypto\"
                 USE_OPENSSL=yes
                 ;;
 
-            i*86)"))
-               #t)))))
+            i*86)")))))))
     (inputs (list openssl zlib))
     (native-inputs (list pkg-config autoconf automake libtool))
     (synopsis "Programming language to create games")
@@ -3442,15 +3442,18 @@ Fenix.")
     (inherit bennu-game-development)
     (name "bennu-game-development-modules")
     (arguments
-     '(#:phases
-       (modify-phases %standard-phases
-         (add-after 'unpack 'patch-conflicting-definitions
-           (lambda _
-             (with-fluids ((%default-port-encoding #f))
-               (substitute* "core/include/fmath.h"
-                 (("extern fixed fmul\\( int x, int y \\);") "")
-                 (("extern fixed fdiv\\( int x, int y \\);") "")))
-             (chdir "modules"))))))
+     (list
+      #:configure-flags
+      #~(list "CFLAGS=-g -O2 -Wno-error=incompatible-pointer-types")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch-conflicting-definitions
+            (lambda _
+              (with-fluids ((%default-port-encoding #f))
+                  (substitute* "core/include/fmath.h"
+                    (("extern fixed fmul\\( int x, int y \\);") "")
+                    (("extern fixed fdiv\\( int x, int y \\);") "")))
+              (chdir "modules"))))))
     (inputs (list zlib libpng openssl sdl-mixer bennu-game-development))
     (synopsis "Modules for the Bennu Game Development programming language")
     (description "This package contains a collection of modules for the Bennu

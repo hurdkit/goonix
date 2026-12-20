@@ -31,6 +31,7 @@
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system pyproject)
   #:use-module (guix build-system trivial)
+  #:use-module (guix deprecation)
   #:use-module (guix download)
   #:use-module (guix git-download)
   #:use-module (guix gexp)
@@ -111,47 +112,61 @@
 MATE applications.")
     (license license:gpl3+)))
 
-(define-public libegg-for-mate
+(define-public libegg
   ; Upstream never published a release tag for this package,
   ; we use the latest stable commit on the repository.
   (let ((commit "4074560e3642a53ace07b31baaf3f04c060dcd0b")
         (revision "0"))
-    (hidden-package
-     (package
-       (name "libegg")
-       (version (git-version "0" revision commit))
-       (source
-        (origin
-          (method git-fetch)
-          (uri (git-reference
-                (url "https://github.com/mate-desktop/mate-submodules")
-                (commit commit)))
-          (file-name (git-file-name name version))
-          (sha256
-           (base32 "05qhga1k9mglkaa5ps6s9igb09avk5v4f42ja6yq61clrbagqlxy"))))
-       (build-system gnu-build-system)
-       (arguments
-        (list
-         #:tests? #f))  ;no test suite
-       (native-inputs
-        (list autoconf
-              autoconf-archive
-              automake
-              libtool
-              mate-common
-              pkg-config))
-       (inputs
-        (list glib
-              gtk+
-              libice
-              libsm))
-       (home-page "https://github.com/mate-desktop/mate-submodules")
-       (synopsis "Convenience library from MATE's mate-submodules")
-       (description
-        "This package provides the @code{libegg} convenience library from
+    (package
+      (name "libegg")
+      (version (git-version "0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/mate-desktop/mate-submodules")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "05qhga1k9mglkaa5ps6s9igb09avk5v4f42ja6yq61clrbagqlxy"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:phases #~(modify-phases %standard-phases
+                     (add-after 'unpack 'enable-installation
+                       (lambda _
+                         (substitute* "libegg/Makefile.am"
+                           (("^noinst_")
+                            (string-join
+                             '("include_HEADERS = \t\\"
+                               "\teggtreemultidnd.h\t\\"
+                               "\teggdesktopfile.h\t\\"
+                               "\teggsmclient.h"
+                               "lib_")
+                             "\n"))))))
+        #:tests? #f))  ;no test suite
+      (native-inputs
+       (list autoconf
+             autoconf-archive
+             automake
+             libtool
+             mate-common
+             pkg-config))
+      (inputs
+       (list glib
+             gtk+
+             libice
+             libsm))
+      (home-page "https://github.com/mate-desktop/mate-submodules")
+      (synopsis "Convenience library from MATE's mate-submodules")
+      (description
+       "This package provides the @code{libegg} convenience library from
 MATE's @file{mate-submodules} repository, used by MATE packages for X session
 management and tree view drag-and-drop.")
-       (license license:lgpl2.0+)))))
+      (license license:lgpl2.0+))))
+
+;; Deprecated on 2026-11-27.
+(define-deprecated/public libegg-for-mate #f libegg)
 
 (define-public mate-power-manager
   (package
@@ -616,7 +631,7 @@ MATE desktop environment.")
 (define-public mate-menus
   (package
     (name "mate-menus")
-    (version "1.28.0")
+    (version "1.28.1")
     (source
      (origin
        (method git-fetch)
@@ -625,7 +640,7 @@ MATE desktop environment.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1nfmgjwggs31c79r9223cr5w1gfqrln36qqvhfjdfsbfb421m3fz"))))
+        (base32 "17pyrp8v9vfwh9r20a4jccxmcw68kj76v9fjr0kcqxhpzc63s1qq"))))
     (build-system gnu-build-system)
     (arguments
      `(#:phases (modify-phases %standard-phases
@@ -736,7 +751,7 @@ Interactive Weather Information Network (IWIN).
 (define-public mate-indicator-applet
   (package
     (name "mate-indicator-applet")
-    (version "1.28.0")
+    (version "1.28.1")
     (source
      (origin
        (method git-fetch)
@@ -745,7 +760,7 @@ Interactive Weather Information Network (IWIN).
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1sm9f1xxggal755qcjls5pw5sv89kmvdqmdn2a81jdq275aff970"))))
+        (base32 "1m24plnib5xlashg8nkm9pai62mhajfmxyai313hdv0wwn4253ll"))))
     (build-system glib-or-gtk-build-system)
     (native-inputs (list pkg-config
                          autoconf
@@ -995,17 +1010,16 @@ infamous 'Wanda the Fish'.")
 (define-public atril
   (package
     (name "atril")
-    (version "1.28.1")
+    (version "1.28.6")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://github.com/mate-desktop/atril")
-             (commit (string-append "v" version))
-             (recursive? #t)))
+             (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0d90llj94rmanv40fgkqhdrvp41sfm5ajxz9scrnn8z5azd0r572"))))
+        (base32 "0qh9al71dndwkwg5kncrl97lgi754nzqhcqgjk1mc4gkrwqix6g4"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      (list
@@ -1026,6 +1040,18 @@ infamous 'Wanda the Fish'.")
                 (substitute* "backend/epub/epub-document.c"
                   (("/usr/share/javascript/mathjax")
                    mathjax-path))) #t))
+          (add-after 'unpack 'use-libegg
+            (lambda _
+              (substitute* "shell/Makefile.am"
+                (("^atril_LDFLAGS = " assign)
+                 (string-append assign "-legg ")))
+              (substitute* "cut-n-paste/Makefile.am"
+                (("^(SUBDIRS = .*) smclient" _ keep) keep))
+              (substitute* '("configure.ac"
+                             "help/reference/shell/Makefile.am"
+                             "po/POTFILES.in"
+                             "shell/Makefile.am")
+                ((".*/smclient/.*") ""))))
           (add-after 'bootstrap 'fix-introspection-install-dir
             (lambda _
               (substitute* '("configure")
@@ -1080,6 +1106,7 @@ infamous 'Wanda the Fish'.")
                   gtk+
                   js-mathjax
                   libcanberra
+                  libegg
                   libsecret
                   libspectre
                   libtiff
@@ -1119,7 +1146,7 @@ hypertext navigation, and table-of-contents bookmarks.")
 (define-public caja
   (package
     (name "caja")
-    (version "1.28.0")
+    (version "1.28.1")
     (source
      (origin
        (method git-fetch)
@@ -1129,7 +1156,7 @@ hypertext navigation, and table-of-contents bookmarks.")
              (recursive? #t)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0z1ihbbg88kl4fwxix2grq6v37qiq8bvvywlkfmj3sgxh7w0hvda"))))
+        (base32 "1svkc22ym0nn2aqkah4j04mmsgyybfcs1hvrlilw2032zlybilpi"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      (list
@@ -1348,7 +1375,7 @@ MATE desktop.")
 (define-public mate-control-center
   (package
     (name "mate-control-center")
-    (version "1.28.0")
+    (version "1.28.2")
     (source
      (origin
        (method git-fetch)
@@ -1357,7 +1384,7 @@ MATE desktop.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1dcg2slg1kbdcpy6q7gd2brr02vz548wbpd72kgnp8n1h5mdwm1r"))))
+        (base32 "0gqna44sm9islkg9l7sc761ip9977wl2841ihjsrk8nczvy3q5c0"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      (list
@@ -1366,7 +1393,7 @@ MATE desktop.")
           (add-before 'configure 'use-elogind-as-systemd
             (lambda _
               (substitute* "configure"
-                (("systemd")
+                (("libsystemd")
                  "libelogind"))))
           (add-before 'build 'fix-polkit-action
             (lambda _
@@ -1645,7 +1672,7 @@ Re-decorates windows on un-maximise.
 (define-public mate-screensaver
   (package
     (name "mate-screensaver")
-    (version "1.28.0")
+    (version "1.28.1")
     (source
      (origin
        (method git-fetch)
@@ -1654,7 +1681,7 @@ Re-decorates windows on un-maximise.
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1k6g60c611v2bkam2f06acmj1wp9i507hqf2dpiycl4gbsy49bwa"))))
+        (base32 "0wvdn0j4jkg6l6312qgm6zna4zqk38l6zj7zn9rm21j1w9dvjfri"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      `(#:configure-flags
@@ -1720,7 +1747,7 @@ can be used as backgrounds in the MATE Desktop environment.")
 (define-public mate-utils
   (package
     (name "mate-utils")
-    (version "1.28.0")
+    (version "1.28.3")
     (source
      (origin
        (method git-fetch)
@@ -1730,7 +1757,7 @@ can be used as backgrounds in the MATE Desktop environment.")
              (recursive? #t)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0l900d46g2snw1c97m897g263h3yk14wyc5z2jxz2svi4qrb047c"))))
+        (base32 "03qw0jk7ihc4b82md02bc0sa0g518pg4vmgiyhcf1hxnb7l93iyw"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      ;; Newer itstool does the following--and that causes parallel builds to fail:
@@ -1786,7 +1813,7 @@ can be used as backgrounds in the MATE Desktop environment.")
 (define-public eom
   (package
     (name "eom")
-    (version "1.28.0")
+    (version "1.28.1")
     (source
      (origin
        (method git-fetch)
@@ -1795,7 +1822,8 @@ can be used as backgrounds in the MATE Desktop environment.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "13976l5dpg2ji2qn55q34bp2mj578877y2y8cnk8vgkz9fpgqx9s"))))
+        (base32 "0mszgl352rmd1r900vncw9kns1jc8id59k89pkwjpdqjgp7vrhyq"))
+       (patches (search-patches "eom-fix-girepository.patch"))))
     (build-system glib-or-gtk-build-system)
     (native-inputs (list autoconf
                          autoconf-archive
@@ -1840,17 +1868,16 @@ can be used as backgrounds in the MATE Desktop environment.")
 (define-public engrampa
   (package
     (name "engrampa")
-    (version "1.28.2")
+    (version "1.28.5")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://github.com/mate-desktop/engrampa")
-             (commit (string-append "v" version))
-             (recursive? #t)))
+             (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1kwwhgirm0fah4a044c9mf52ch7yiw4hljgpcnr9mbbzr4l1vl7z"))))
+        (base32 "0jjnrg1pd6kjaxxi48a60y9s98lbi4w16nffi01fqbcqy26vpnyq"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      (list
@@ -1861,6 +1888,16 @@ can be used as backgrounds in the MATE Desktop environment.")
                              #$output "/lib/caja/extensions-2.0/"))
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'use-libegg
+            (lambda _
+              (substitute* "src/Makefile.am"
+                (("^(engrampa.*)_LDADD =" next-line prog)
+                 (simple-format #f "~a_LDFLAGS = -legg~%~a" prog next-line)))
+              (substitute* '("Makefile.am"
+                             "configure.ac"
+                             "po/POTFILES.in"
+                             "src/Makefile.am")
+                ((".*mate-submodules[^.].*") ""))))
           (add-before 'install 'skip-gtk-update-icon-cache
             ;; Don't create 'icon-theme.cache'.
             (lambda _
@@ -1886,6 +1923,7 @@ can be used as backgrounds in the MATE Desktop environment.")
                   (librsvg-for-system)
                   json-glib
                   libcanberra
+                  libegg
                   libx11
                   libsm
                   packagekit

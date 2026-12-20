@@ -215,7 +215,7 @@ representations and sentence classification.")
 (define-public ggml
   (package
     (name "ggml")
-    (version "0.27.0")                  ;sync with llama.cpp
+    (version "1.2.0")                  ;sync with llama.cpp
     (source
      (origin
        (method git-fetch)
@@ -224,7 +224,7 @@ representations and sentence classification.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "003a9qlbd4l8w0j7vdmfqa3b4rqzpr75i11ykq9q53gvcla6vwvb"))))
+        (base32 "0xdww0q1kymamvrbvzw237wami39ipx79kkid0fydnwz2jvznp1d"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -636,8 +636,8 @@ distributions.")
 
 (define-public fann
   ;; The last release is 14 years old.
-  (let ((commit "1783cbf6239a597c4d29f694e227e22b8d4f4bf6")
-        (revision "2"))
+  (let ((commit "1ac003a62a5186a662ddab430fa479ab81e55cbd")
+        (revision "3"))
     (package
       (name "fann")
       (version (git-version "2.2.0" revision commit))
@@ -651,8 +651,8 @@ distributions.")
          (snippet #~(delete-file-recursively "lib/googletest"))
          (file-name (git-file-name name version))
          (sha256
-          (base32
-           "0jlcxl0czlr3982mak3935mb08i2f368f0jsxca91ppgfd596ldr"))))
+          (base32 "13c3yncgyjaajjvy8mi8095gikl80p9cg8knap14vvz4ldmfcl18"))
+         (patches (search-patches "fann-link-libm.patch"))))
       (build-system cmake-build-system)
       (arguments
        (list
@@ -669,7 +669,8 @@ distributions.")
                   (with-directory-excursion "tests"
                     (invoke "./fann_tests"))))))))
       (native-inputs (list googletest-1.13))
-      (home-page "https://leenissen.dk/")
+      (inputs (list libomp))
+      (home-page "https://libfann.github.io/fann")
       (synopsis "Fast Artificial Neural Network")
       (description
        "FANN is a neural network library, which implements multilayer
@@ -958,73 +959,70 @@ NumPy @code{dtype} extensions used in machine learning libraries, including:
     (license license:asl2.0)))
 
 (define-public llama-cpp
-  ;; llama.cpp itself now tags real semantic-version releases (unlike the
-  ;; old "b<N>" raw-build-number scheme this package used to track), but
-  ;; those releases carry no binary assets of their own -- only a
-  ;; "nightly-tag.txt" pointing at the "b<N>"-tagged nightly build they
-  ;; correspond to, which is where the prebuilt web UI tarball (below)
-  ;; actually lives.
-  (let ((ui-build "11669"))            ;from that tag's nightly-tag.txt
-    (package
-      (name "llama-cpp")
-      (version "0.7.0")
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://github.com/ggml-org/llama.cpp")
-               (commit (string-append "v" version))))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "1h56qh5v7az76q9d9jg7visp1pinrmz4abz9f4z3acf0in0dhh54"))))
-      (build-system cmake-build-system)
-      (arguments
-       (list
-        ;; ctest includes a fast-growing set of network-dependent tests
-        ;; (test-download-model and everything that depends on its
-        ;; FIXTURES_REQUIRED, several test-recurrent-state-rollback-*
-        ;; variants, test-jinja-py, ...); the previous approach of
-        ;; patching each one out by name (llama-cpp-disable-tests.patch)
-        ;; already stopped applying cleanly after upstream added more of
-        ;; them, so just skip ctest entirely instead of re-patching it
-        ;; again every version bump.
-        #:tests? #f
-        #:configure-flags
-        #~(list "-DBUILD_SHARED_LIBS=ON"
-                "-DLLAMA_USE_SYSTEM_GGML=ON")
-        #:phases
-        #~(modify-phases %standard-phases
-            ;; See :
-            ;; llama.cpp/issues/23105#issuecomment-4531264818
-            (add-before 'build 'get-ui
-              (lambda _
-                (with-directory-excursion "tools/ui"
-                  (copy-file #$(this-package-input "ui.tar.gz") "ui.tar.gz")
-                  (invoke "tar" "xvf" "ui.tar.gz")
-                  (rename-file #$(string-append "llama-b" ui-build) "dist"))))
-            (add-after 'install 'remove-tests
-              (lambda _
-                (for-each delete-file
-                          (find-files (string-append #$output "/bin")
-                                      "^test-")))))))
-      (inputs
-       (list ggml openssl
-             (origin
-               (method url-fetch)
-               (uri
-                (format #f "~a/releases/download/b~a/llama-b~a-ui.tar.gz"
-                        "https://github.com/ggml-org/llama.cpp"
-                        ui-build ui-build))
-               (file-name "ui.tar.gz")
-               (sha256
-                (base32 "0ng2rsjqdipk8vkpxas783c291cr9137jyz3cf90c7wlw2qkkq6c")))))
-      (properties '((tunable? . #true))) ;use AVX512, FMA, etc. when available
-      (home-page "https://github.com/ggml-org/llama.cpp")
-      (synopsis "Port of Facebook's LLaMA model in C/C++")
-      (description "This package provides a port to Facebook's LLaMA collection
+  (package
+    (name "llama-cpp")
+    (properties '((tunable? . #true)    ;use AVX512, FMA, etc. when available
+                  (ui-build . "12977")))
+    (version "1.1.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/ggml-org/llama.cpp")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1g40wdy24mk6p4x1a3fn66xi93ngxl7h278vvh64w300kjsb7djd"))))
+    (build-system cmake-build-system)
+    (arguments
+     (list
+      ;; ctest includes a fast-growing set of network-dependent tests
+      ;; (test-download-model and everything that depends on its
+      ;; FIXTURES_REQUIRED, several test-recurrent-state-rollback-*
+      ;; variants, test-jinja-py, ...); the previous approach of
+      ;; patching each one out by name (llama-cpp-disable-tests.patch)
+      ;; already stopped applying cleanly after upstream added more of
+      ;; them, so just skip ctest entirely instead of re-patching it
+      ;; again every version bump.
+      #:tests? #f
+      #:configure-flags
+      #~(list "-DBUILD_SHARED_LIBS=ON"
+              "-DLLAMA_USE_SYSTEM_GGML=ON"
+              "-DLLAMA_USE_PREBUILT_UI=OFF")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'get-ui
+            (lambda _
+              (with-directory-excursion "ui/apps/chat"
+                (copy-file #$(this-package-input "ui.tar.gz") "ui.tar.gz")
+                (invoke "tar" "xvf" "ui.tar.gz")
+                (rename-file
+                 #$(string-append
+                    "llama-b" (assoc-ref properties 'ui-build)) "dist"))))
+          (add-after 'install 'remove-tests
+            (lambda _
+              (for-each delete-file
+                        (find-files (string-append #$output "/bin")
+                                    "^test-")))))))
+    (inputs
+     (list ggml openssl
+           (origin
+             (method url-fetch)
+             (uri
+              (format #f "~a/releases/download/b~a/llama-b~a-ui.tar.gz"
+                      "https://github.com/ggml-org/llama.cpp"
+                      (assoc-ref properties 'ui-build)
+                      (assoc-ref properties 'ui-build)))
+             (file-name "ui.tar.gz")
+             (sha256
+              (base32
+               "1ybbjpsql26z6d5jbfr06qbd3ipimhw9mb6q6zp3r4z208wf422q")))))
+    (home-page "https://github.com/ggml-org/llama.cpp")
+    (synopsis "Port of Facebook's LLaMA model in C/C++")
+    (description "This package provides a port to Facebook's LLaMA collection
 of foundation language models.  It requires models parameters to be downloaded
 independently to be able to run a LLaMA model.")
-      (license license:expat))))
+    (license license:expat)))
 
 (define-public llama-cpp-scripts
   (package
@@ -1068,8 +1066,18 @@ generation, etc.")
          (file-name (git-file-name name version))
          (sha256
           (base32 "0pk435vmhls3nshfnhhyrig6swa43z7f8qdc1fakcma8i4j7macp"))))
+      (arguments
+       (substitute-keyword-arguments arguments
+         ((#:phases phases)
+          #~(modify-phases #$phases
+              (replace 'get-ui
+                (lambda _
+                  (with-directory-excursion "tools/ui"
+                    (copy-file #$(this-package-input "ui.tar.gz") "ui.tar.gz")
+                    (invoke "tar" "xvf" "ui.tar.gz")
+                    (rename-file #$(string-append "llama-b" ui-build) "dist"))))))))
       (inputs
-       (list ggml openssl
+       (list ggml-for-whisper openssl
              (origin
                (method url-fetch)
                (uri
@@ -1079,7 +1087,7 @@ generation, etc.")
                (file-name "ui.tar.gz")
                (sha256
                 (base32
-                 "0ng2rsjqdipk8vkpxas783c291cr9137jyz3cf90c7wlw2qkkq6c"))))))))
+                 "0qz1gc50ryz8gyddl368insi97jklc7hgwwj5d7kg1525l7mn36y"))))))))
 
 (define-public whisper-cpp
   (package
@@ -1411,7 +1419,7 @@ depend on language-specific pre- or post-processing.")
 (define-public stable-diffusion-cpp
   (package
     (name "stable-diffusion-cpp")
-    (version "827-97d2990")
+    (version "1106-532d2c1")
     (source
      (origin
        (method git-fetch)
@@ -1422,19 +1430,18 @@ depend on language-specific pre- or post-processing.")
               (recursive? #t)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1p9b8jvqsxd0dn8ccn0zhxs9nwqx3l20qbp9ybg2dirpja4i0xfm"))))
+        (base32 "02wi77hgbg6qn7scjiqv887f44wxrzcj4nad67d746gbqd4cd5qg"))))
     (build-system cmake-build-system)
+    (native-inputs (list shaderc spirv-headers vulkan-headers))
+    (inputs (list vulkan-loader))
     (arguments
      (list
       #:tests? #f                       ;no tests
       ;; see docs/build.md
       #:configure-flags
-      #~(list "-DSD_BUILD_SHARED_LIBS=ON")
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'configure 'set-CXXFLAGS
-            (lambda _
-              (setenv "CXXFLAGS" "-DGGML_MAX_NAME=128"))))))
+      #~(list "-DGGML_MAX_NAME=160"
+              "-DSD_BUILD_SHARED_LIBS=ON"
+              "-DSD_VULKAN=ON")))
     (properties '((tunable? . #true))) ;use AVX512, FMA, etc. when available
     (home-page "https://github.com/leejet/stable-diffusion.cpp")
     (synopsis "Diffusion model inference in pure C/C++")
@@ -4889,7 +4896,7 @@ engine.  Features include:
 (define-public koboldcpp
   (package
     (name "koboldcpp")
-    (version "1.124")
+    (version "1.125.1")
     (source
      (origin
        (method git-fetch)
@@ -4902,9 +4909,12 @@ engine.  Features include:
             (use-modules (guix build utils)
                          (ice-9 ftw)
                          (srfi srfi-26))
+            ;; Delete pre built binaries.
+            (for-each delete-file-recursively
+                      (list "kcpp_src/bin" "kcpp_src/lib"))
             (for-each delete-file (find-files "." "\\.(dll|exe|bat)$"))))
        (sha256
-        (base32 "0z14yfn7k8m9m1s7r5m5pjlq024n70nic8i9lshpgxl3gpvzwjky"))))
+        (base32 "1y701a95wc4kaldxjgvwvdn1hnn7i47ws0ffk3d0aaxvgdczsv9l"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -4912,34 +4922,26 @@ engine.  Features include:
       #:imported-modules %pyproject-build-system-modules
       #:modules '((guix build gnu-build-system)
                   ((guix build pyproject-build-system) #:prefix python:)
-                  (guix build utils))
+                  (guix build utils)
+                  (srfi srfi-26))
       #:make-flags
       #~(list (string-append "CC=" #$(cc-for-target))
+              (string-append "PREFIX=" #$output)
               "LLAMA_VULKAN=1"
               "LLAMA_PORTABLE=1"
-              "LLAMA_USE_BUNDLED_GLSLC=0")    ;; TODO: add CLBLAS
+              "LLAMA_USE_BUNDLED_GLSLC=0")
       #:phases
-        #~(modify-phases %standard-phases
-            (delete 'configure)
-            (replace 'install
-              (lambda _
-                (for-each
-                 (lambda (f)
-                   (install-file f (string-append #$output "/bin")))
-                 (append (list "koboldcpp.py"
-                               "vulkan-shaders-gen"
-                               "vulkan-shaders-gen-noext")
-                         ;; koboldcpp.py expects .so's
-                         ;; to be in the same directory
-                         (find-files "." "\\.so$")))))
-            (add-after 'install 'python-wrap
-              (lambda* (#:key inputs outputs #:allow-other-keys)
-                ;; Upstream removed the executable flag.
-                (chmod (search-input-file outputs "bin/koboldcpp.py") #o744)
-                (wrap-program (search-input-file outputs "bin/koboldcpp.py")
-                  `("GUIX_PYTHONPATH" =
-                    (,(getenv "GUIX_PYTHONPATH")
-                   ,(python:site-packages inputs outputs)))))))))
+      #~(modify-phases %standard-phases
+          (delete 'configure)
+          (add-after 'install 'python-wrap
+            (lambda* (#:key inputs outputs #:allow-other-keys)
+              (for-each
+               (cut wrap-program <>
+                    `("GUIX_PYTHONPATH" =
+                      (,(getenv "GUIX_PYTHONPATH")
+                       ,(python:site-packages inputs outputs))))
+               (filter executable-file?
+                       (find-files (string-append #$output "/bin")))))))))
     (inputs
      (list bash-minimal
            psutils
@@ -4949,11 +4951,11 @@ engine.  Features include:
            spirv-headers
            spirv-tools
            vulkan-headers
-           vulkan-loader)) ;TODO: add OpenCL
+           vulkan-loader))
     (native-inputs
      (list shaderc))
     (properties '((tunable? . #t)))
-    (home-page "https://github.com/lostruins/koboldcpp")
+    (home-page "https://koboldcpp.net")
     (synopsis "AI text-generation software for GGML and GGUF models")
     (description "KoboldCpp is an easy-to-use AI text-generation software for
 GGML and GGUF models, builds off llama.cpp and adds many additional features:
@@ -6709,7 +6711,7 @@ of Hidden Markov Models.")
 (define-public llm-proxy
   (package
     (name "llm-proxy")
-    (version "0.27.0")
+    (version "0.31.1")
     (source
      (origin
        (method git-fetch)
@@ -6718,7 +6720,7 @@ of Hidden Markov Models.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0wv9gy562fl5nlfgx0v649zq49qpih8wcqqzk4qm2ikycwxnaw5z"))))
+        (base32 "1sih4iy1l2k7l5gfrihjk03gr0155gr7abylg221b4ld1j0jh4kj"))))
     (build-system cargo-build-system)
     (arguments
      (list

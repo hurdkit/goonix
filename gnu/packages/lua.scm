@@ -1301,20 +1301,24 @@ Notable examples are GTK+, GStreamer and Webkit.")
                 "0aimsjpcpkh3kk65f0pg1z2bp6d83rn4dg6pgbx1yv14s9kms5ab"))))
     (build-system gnu-build-system)
     (arguments
-     `(#:phases
-       (modify-phases %standard-phases
-         (delete 'configure)
-         ;; `make install` isn't available, so we have to do it manually
-         (replace 'install
-           (lambda* (#:key outputs #:allow-other-keys)
-             (let ((out (assoc-ref outputs "out"))
-                   (lua-version ,(this-lua-version)))
-               (install-file "lpeg.so"
-                             (string-append out "/lib/lua/" lua-version))
-               (install-file "re.lua"
-                             (string-append out "/share/lua/" lua-version))
-               #t))))
-       #:test-target "test"))
+     (list
+      #:make-flags
+      #~(list (string-append "CC=" #$(cc-for-target)))
+      #:phases
+      #~(modify-phases %standard-phases
+          (delete 'configure)
+          ;; `make install` isn't available, so we have to do it manually
+          (replace 'install
+            (lambda _
+              (let ((lua-version #$(this-lua-version)))
+                (install-file
+                 "lpeg.so"
+                 (string-append #$output "/lib/lua/" lua-version))
+                (install-file
+                 "re.lua"
+                 (string-append #$output "/share/lua/" lua-version))))))
+      #:test-target
+      "test"))
     (inputs (list lua))
     (synopsis "Pattern-matching library for Lua")
     (description
@@ -1402,17 +1406,19 @@ Grammars (PEGs).")
                 "16fffbrgfcw40kskh2bn9q7m3gajffwd2f35rafynlnd7llwj1qj"))))
     (build-system gnu-build-system)
     (arguments
-     `(#:test-target "test"
-       #:make-flags
-       (list "INSTALL=install -pD"
-             (string-append "INSTALLPATH=printf "
-                            (assoc-ref %outputs "out")
-                            "/lib/lua/"
-                            ,(this-lua-version)
-                            "/bit/bit.so"))
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure))))
+     (list
+      #:test-target "test"
+      #:make-flags
+      #~(list (string-append "CC=" #$(cc-for-target))
+              "INSTALL=install -pD"
+              (string-append "INSTALLPATH=printf "
+                             #$output
+                             "/lib/lua/"
+                             #$(this-lua-version)
+                             "/bit/bit.so"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (delete 'configure))))
     (inputs (list lua))
     (home-page "https://bitop.luajit.org/index.html")
     (synopsis "Bitwise operations on numbers for Lua")

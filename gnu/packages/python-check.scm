@@ -135,16 +135,16 @@ other external or custom tools for further processing.")
 (define-public python-aioresponses
   (package
     (name "python-aioresponses")
-    (version "0.7.2")
+    (version "0.7.9")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/pnuckowski/aioresponses")
-             (commit version)))
+              (url "https://github.com/pnuckowski/aioresponses")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0fcm1rl1h91c2ca446kl5r2q229a8cfad2xn9gmsmdvn29wm35kc"))))
+        (base32 "0dni7a7mzaxks0w5fkhavlyqhgi48lxq1p3n612nffc9lh3khhpj"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -154,9 +154,26 @@ other external or custom tools for further processing.")
          (string-append
           ;; These tests require network access.
           "not test_address_as_instance_of_url_combined_with_pass_through "
-          "and not test_pass_through_with_origin_params"))))
-    (native-inputs (list python-pbr python-ddt python-pytest python-setuptools))
-    (propagated-inputs (list python-aiohttp))
+          "and not test_pass_through_with_origin_params "
+          "and not test_pass_through_unmatched_requests"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'compatibility
+            ;; See: <https://github.com/pnuckowski/aioresponses/issues/289>
+            ;; and <https://github.com/pnuckowski/aioresponses/pull/288>.
+            (lambda _
+              (substitute* "aioresponses/core.py"
+                (("kwargs\\['writer'\\] = None" m)
+                 (string-append m "\n
+        if 'stream_writer' in inspect.signature(response_class).parameters:
+            kwargs['stream_writer'] = Mock(output_size=0)\n"))))))))
+    (native-inputs
+     (list python-ddt
+           python-pbr
+           python-pytest
+           python-pytest-asyncio
+           python-setuptools))
+    (propagated-inputs (list python-aiohttp python-packaging))
     (home-page "https://github.com/pnuckowski/aioresponses")
     (synopsis "Mock out requests made by ClientSession from aiohttp package")
     (description
@@ -1310,30 +1327,6 @@ list/set/dict comprehensions.")
 providing hints about what deprecated methods should be replaced with.")
     (license license:gpl2)))
 
-(define-public python-flake8-docstrings
-  (package
-    (name "python-flake8-docstrings")
-    (version "1.7.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/pycqa/flake8-docstrings")
-              (commit version)))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0a9cx11rz9asb4xkz7dg65kx8mpa74xqh5qp3lsiy74y4idwp9qi"))))
-    (build-system pyproject-build-system)
-    (arguments (list #:tests? #f)) ;there are no tests
-    (propagated-inputs (list python-flake8 python-pydocstyle))
-    (native-inputs (list python-setuptools))
-    (home-page "https://github.com/pycqa/flake8-docstrings")
-    (synopsis "Extension for flake8 which uses pydocstyle to check docstrings")
-    (description
-     "This package provides a extension for flake8 which uses pydocstyle to
-check docstrings.")
-    (license license:expat)))
-
 (define-public python-flake8-import-order
   (package
     (name "python-flake8-import-order")
@@ -2210,7 +2203,7 @@ flake8 to check PEP-8 naming conventions.")
            python-msgspec
            python-pydantic
            python-pymongo
-           python-sqlalchemy-2))
+           python-sqlalchemy))
     (home-page "https://polyfactory.litestar.dev/latest/")
     (synopsis "Mock data generation factories")
     (description
@@ -2406,6 +2399,40 @@ style, syntax and other code health metrics.  It is essentially a convenient
 wrapper above tools such as Pyflakes, pydocstyle, pycodestyle and McCabe,
 among others.")
     (license license:lgpl3+)))
+
+(define-public python-pylint-pytest
+  (package
+    (name "python-pylint-pytest")
+    (version "2.0.0a1")                 ;pre-release needed for pytest 9
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/pylint-dev/pylint-pytest")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0xixi4yrvajn8vfkjr483xfpa8vnip2j8s9wkaz7sg87qf8k3i1w"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-pytest-config
+            (lambda _
+              (substitute* "pyproject.toml"
+                (("addopts = .*") ""))))   ;drop covarage
+          (add-before 'check 'set-env
+            (lambda _
+              (setenv "HOME" "/tmp"))))))
+    (native-inputs (list python-setuptools))
+    (propagated-inputs (list python-pylint python-pytest))
+    (home-page "https://github.com/pylint-dev/pylint-pytest")
+    (synopsis "Pytest plugin pylint")
+    (description
+     "Pylint plugin suppressing some pytest-related false positives and adding
+some pytest-specific warnings.")
+    (license license:expat)))
 
 (define-public python-pylint-venv
   (package
@@ -3491,7 +3518,7 @@ requests to be replied to with user provided responses.")
 (define-public python-pytest-httpx2
   (package
     (name "python-pytest-httpx2")
-    (version "1.0.1")
+    (version "2.0.0")
     (source
      (origin
        (method git-fetch)
@@ -3500,14 +3527,14 @@ requests to be replied to with user provided responses.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1d7hvixh2dq3pzs24bh2wk94wgf02r9nk9dnhrbps6gq0w94vxy2"))))
+        (base32 "0p23p4axb614flqcs6n4lzww6sbrcgi020zig30m8lddnn124shi"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-pytest-asyncio
            python-pytest-bootstrap
            python-setuptools))
     (propagated-inputs
-     (list python-httpx2))
+     (list python-httpx2-minimal))
     (home-page "https://github.com/angryfoxx/httpx2-pytest")
     (synopsis "Pytest plugin for mocking out httpx2 using respx")
     (description
@@ -3865,37 +3892,6 @@ allows you to use all four.")
     (synopsis "Pytest plugin to run pycodestyle")
     (description "This package provides a plugin to run @code{pycodestyle}
 for the @code{pytest} framework.")
-    (license license:expat)))
-
-(define-public python-pytest-pydocstyle
-  (package
-    (name "python-pytest-pydocstyle")
-    (version "2.4.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/henry0312/pytest-pydocstyle")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "08jaz92pzq6lqg64jbl9f6j0gdb622wl0qb2llfcy82grx2vv09q"))))
-    (build-system pyproject-build-system)
-    (arguments
-     (list
-      ;; XXX: pytest failed to import 'py.io', while python can.
-      #:tests? #f))
-    (native-inputs
-     (list python-pytest
-           python-pytest-isort
-           python-pytest-pycodestyle
-           python-setuptools
-           python-wheel))
-    (propagated-inputs (list python-pydocstyle python-pytest)) ;apparently required
-    (home-page "https://github.com/henry0312/pytest-pydocstyle")
-    (synopsis "Pytest plugin to run @command{pydocstyle}")
-    (description
-     "This package provides a Pytest plugin to run @command{pydocstyle}.")
     (license license:expat)))
 
 (define-public python-pytest-pylint
@@ -4816,31 +4812,6 @@ friendly library for concurrency and async I/O in Python.")
     (description "This package provides a Twisted plugin for Pytest.")
     (license license:bsd-3)))
 
-(define-public python-pytest-vcr
-  ;; This commit fixes integration with pytest-5
-  (let ((commit "4d6c7b3e379a6a7cba0b8f9d20b704dc976e9f05")
-        (revision "1"))
-    (package
-      (name "python-pytest-vcr")
-      (version (git-version "1.0.2" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://github.com/ktosiek/pytest-vcr")
-               (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "1yk988zi0la6zpcm3fff0mxf942di2jiymrfqas19nyngj5ygaqs"))))
-      (build-system pyproject-build-system)
-      (native-inputs (list python-urllib3 python-setuptools python-wheel))
-      (propagated-inputs (list python-pytest python-vcrpy))
-      (home-page "https://github.com/ktosiek/pytest-vcr")
-      (synopsis "Plugin for managing VCR.py cassettes")
-      (description
-       "This package is a pytest plugin for managing VCR.py cassettes.")
-      (license license:expat))))
-
 (define-public python-pytest-virtualenv
   (package
     (name "python-pytest-virtualenv")
@@ -5437,8 +5408,6 @@ when writing automated tests in Python.")
             (lambda _
               (substitute* "pyproject.toml"
                 (("cachetools>=7.0.1") "cachetools")
-                (("filelock>=3.24") "filelock")
-                (("platformdirs>=4.9.1") "platformdirs")
                 (("virtualenv>=20.36.1") "virtualenv"))))
           (add-before 'check 'pre-check
             (lambda _
@@ -5524,41 +5493,30 @@ files using JSON Schema.")
 (define-public python-vcrpy
   (package
     (name "python-vcrpy")
-    (version "7.0.0")
+    (version "9.4.2")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "vcrpy" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/kevin1024/vcrpy")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0l1sdfc51024jclqv9104nagpirxx8w0gcn5h0bdxv950jnr2qqp"))))
+        (base32 "1pk78mcgnhcgzvxwccpw4avds9l8sanwnpnlqbxqg36z3i9n3bv1"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags
       #~(list "--ignore=tests/integration"
-              "-k" (string-join
-                    ;; These tests require network access.
-                    (list "not testing_connect"
-                          "test_get_vcr_with_matcher"
-                          "test_testcase_playback")
-                    " and not "))))
+              ;; These tests require network access.
+              "-k" "not testing_connect")))
     (native-inputs
-     (list python-aiohttp
-           python-boto3
-           python-httplib2
-           python-httpx
-           python-pytest
-           python-pytest-aiohttp
-           python-pytest-asyncio
+     (list python-pytest
            python-pytest-httpbin
-           python-requests
            python-setuptools
-           python-tornado
-           python-urllib3
-           python-werkzeug
-           python-wheel))
+           python-urllib3))
     (propagated-inputs
-     (list python-pyyaml python-wrapt python-yarl))
+     (list python-pyyaml python-wrapt))
     (home-page "https://github.com/kevin1024/vcrpy")
     (synopsis "Automatically mock your HTTP interactions")
     (description

@@ -6,6 +6,7 @@
 ;;; Copyright © 2022 Maxime Devos <maximedevos@telenet.be>
 ;;; Copyright © 2023 Tobias Geerinckx-Rice <me@tobias.gr>
 ;;; Copyright © 2023, 2025, 2026 Simon Tournier <zimon.toutoune@gmail.com>
+;;; Copyright © 2026 Sergio Pastor Pérez <sergio.pastorperez@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -39,19 +40,25 @@
   (git-reference-url git-reference-commit git-reference-recursive?)
   #:autoload   (guix config) (%git)
   #:use-module (guix sets)
-  #:use-module ((guix diagnostics) #:select (leave warning info))
+  #:use-module ((guix diagnostics)
+                #:select (leave warning info formatted-message))
   #:use-module (guix progress)
   #:autoload   (guix swh) (swh-download commit-id?)
   #:use-module (guix download-cache git)  ;goonix: the download cache
   #:use-module (rnrs bytevectors)
+  #:use-module ((ice-9 control) #:select (call/ec))
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (ice-9 ftw)
+  #:use-module (ice-9 rdelim)
+  #:use-module (ice-9 regex)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-2)
   #:use-module (srfi srfi-11)
   #:use-module (srfi srfi-26)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-35)
+  #:use-module (srfi srfi-71)
   #:export (%repository-cache-directory
             honor-system-x509-certificates!
 
@@ -62,6 +69,7 @@
             repository-info
             update-cached-checkout
             url+commit->name
+            ensure-branch-available
             latest-repository-commit
             commit-difference
             commit-relation
@@ -81,13 +89,21 @@
 
             git-reference->git-checkout))
 
-(define %repository-cache-directory
-  (make-parameter (string-append (cache-directory #:ensure? #f)
-                                 "/checkouts")))
+(define %legacy-repository-cache-directory
+  ;; Directory containing cached checkouts prior to resorting to blob
+  ;; filtering.  This directory would only contain full checkouts.
+  (string-append (cache-directory #:ensure? #f) "/checkouts"))
 
-(define (honor-system-x509-certificates!)
-  "Use the system's X.509 certificates for Git checkouts over HTTPS.  Honor
-the 'SSL_CERT_FILE' and 'SSL_CERT_DIR' environment variables."
+(define %repository-cache-directory
+  ;; Directory used for cached checkouts.  The "-v2" suffix was introduced
+  ;; when switching to blob-filtered checkouts, which the former
+  ;; Guile-Git/libgit2 implementation cannot handle.
+  (make-parameter (string-append (cache-directory #:ensure? #f)
+                                 "/checkouts-v2")))
+
+(define (system-x509-certificates)
+  "Return two values, the filename of the certificate bundle or false, and the
+name of the directory containing certificates or false."
   ;; On distros such as CentOS 7, /etc/ssl/certs contains only a couple of
   ;; files (instead of all the certificates) among which "ca-bundle.crt".  On
   ;; other distros /etc/ssl/certs usually contains the whole set of
@@ -106,10 +122,17 @@ the 'SSL_CERT_FILE' and 'SSL_CERT_DIR' environment variables."
                              "/etc/ssl/certs/ca-certificates.crt"
                              "/etc/ssl/certs/ca-bundle.crt")))
         (directory (or (getenv "SSL_CERT_DIR") "/etc/ssl/certs")))
-    (and (or file
-             (and=> (stat directory #f)
-                    (lambda (st)
-                      (> (stat:nlink st) 2))))
+    (values file
+            (and=> (stat directory #f)
+                   (lambda (st)
+                     (and (> (stat:nlink st) 2)
+                          directory))))))
+
+(define (honor-system-x509-certificates!)
+  "Use the system's X.509 certificates for Git checkouts over HTTPS.  Honor
+the 'SSL_CERT_FILE' and 'SSL_CERT_DIR' environment variables."
+  (let* ((file directory (system-x509-certificates)))
+    (and file
          (begin
            (set-tls-certificate-locations! directory file)
            #t))))
@@ -183,6 +206,131 @@ the 'SSL_CERT_FILE' and 'SSL_CERT_DIR' environment variables."
   ;; Return true to indicate that we should go on.
   #t)
 
+
+;;;
+;;; Git CLI output parser.
+;;;
+
+(define (read-progress port)
+  "Parse and print Git CLI progress from PORT."
+
+  (define error-port (current-error-port))
+
+  ;; Characters that delimit a progress line from the Git CLI output.
+  (define line-delimiter "\r\n")
+
+  ;; Regex to match progress lines from the Git CLI output.
+  (define progress-regex
+    (make-regexp "(^fatal:[ \t]*(.*))|(^(remote:[ \t]*)?([^:]+):[ \t]+([0-9]{1,3})%)"))
+
+  (define (line->progress line)
+    (let ((rx-match (regexp-exec progress-regex line)))
+      (if rx-match
+          (let* ((match-group (lambda (n)
+                                (and=> (match:substring rx-match n)
+                                       string-trim-both)))
+                 (error       (match-group 2))
+                 (progress    (match-group 5))
+                 (percentage  (and=> (match-group 6)
+                                     string->number)))
+            (if error
+                (values 'error error)
+                (values 'success (cons progress percentage))))
+          (values #f #f))))
+
+  (define (translate-progress-label label)
+    (match label
+      ("Counting objects"    (G_ "counting objects"))
+      ("Compressing objects" (G_ "compressing objects"))
+      ("Receiving objects"   (G_ "receiving objects"))
+      ("Resolving deltas"    (G_ "resolving deltas"))
+      ("Updating files"      (G_ "updating files"))
+      (else (string-downcase label)))) ;no translation.
+
+  (define (render progress)
+    (match-let* (((english-label . percent) progress)
+                 (translated-label (translate-progress-label english-label))
+                 (width (max (- (current-terminal-columns)
+                                (terminal-string-width translated-label) 7)
+                             3))
+                 (bar (progress-bar percent width)))
+      (erase-current-line error-port)
+      (format error-port "~a ~3,d% ~a" translated-label percent bar)
+      (force-output error-port)))
+
+  (let loop ((errors '()))
+    (let ((line (read-delimited line-delimiter port)))
+      (if (eof-object? line)
+          (begin
+            (erase-current-line error-port)
+            (force-output error-port)
+            (reverse errors))
+          (let* ((type progress (line->progress line)))
+            (when (eq? type 'success)
+              (render progress))
+            (loop (if (eq? type 'error)
+                      (cons progress errors)
+                      errors)))))))
+
+(define-condition-type &git-cli-error &error
+  git-cli-error?
+  (program      git-cli-error-program)
+  (arguments    git-cli-error-arguments)
+  (messages     git-cli-error-messages)
+  (exit-status  git-cli-error-exit-status)
+  (term-signal  git-cli-error-term-signal)
+  (stop-signal  git-cli-error-stop-signal))
+
+(define (invoke-git . args)
+  "Invoke %git with ARGS while parsing output into progress bars."
+  (define certificates
+    (let* ((file directory (system-x509-certificates)))
+      `(,@(if file
+              (list "-c" (string-append "http.sslCAInfo=" file))
+              '())
+        ,@(if directory
+              (list "-c" (string-append "http.sslCAPath=" directory))
+              '()))))
+  (match-let* (((input . output) (pipe))
+               ;; Git prints progress to STDERR, STDOUT is used for messages
+               ;; that we do not want to show when using this wrapper.
+               ;; Unfortunately, Guile does not provide a platform agnostic
+               ;; '%null-device' variable.
+               (null-device (open-output-file "/dev/null"))
+               (args* `(,%git
+                        "-c" "color.ui=false" ;ensure color is disabled.
+                        ,@certificates
+                        ,@args))
+               (pid (spawn %git args*
+                           #:output null-device
+                           #:error output
+                           #:environment (cons*
+                                          ;; Set and easy to parse locale.
+                                          "LC_ALL=C"
+                                          ;; Ignore user config from
+                                          ;; '~/.gitconfig'.
+                                          "GIT_CONFIG_GLOBAL="
+                                          ;; Ignore system config from
+                                          ;; '/etc/gitconfig'.
+                                          "GIT_CONFIG_SYSTEM="
+                                          (environ)))))
+    (close-port output)
+    (let ((errors (read-progress input)))
+      (match-let* (((id . status) (waitpid pid)))
+        (unless (zero? status)
+          (raise (condition
+                  (&git-cli-error
+                   (program %git)
+                   (arguments (match args*
+                                ((_ args ...)
+                                 args)))
+                   (messages errors)
+                   (exit-status (status:exit-val status))
+                   (term-signal (status:term-sig status))
+                   (stop-signal (status:stop-sig status))))))
+        #t))))
+
+
 (define* (make-default-fetch-options #:key (verify-certificate? #t))
   "Return the default fetch options.  VERIFY-CERTIFICATE? determines whether
 to verify X.509 host certificates."
@@ -217,22 +365,61 @@ If one of them is #f, the corresponding default setting is kept unchanged."
   (when read-timeout
     (set-server-timeout! read-timeout)))
 
-(define* (clone* url directory #:key (verify-certificate? #t))
+(define* (clone* url directory
+                 #:key
+                 (full? #t)
+                 (verify-certificate? #t))
   "Clone git repository at URL into DIRECTORY.  Upon failure,
-make sure no empty directory is left behind."
+make sure no empty directory is left behind.
+
+If FULL? is true, perform a full checkout, containing all the branches, file
+contents, and history."
   (with-throw-handler #t
     (lambda ()
       (mkdir-p directory)
 
       (let* ((repository
-              (clone url directory
-                     (make-clone-options
-                      #:fetch-options (make-default-fetch-options
-                                       #:verify-certificate?
-                                       verify-certificate?)))))
+              (if full?
+                  (clone url directory
+                         (make-clone-options
+                          #:fetch-options (make-default-fetch-options
+                                           #:verify-certificate?
+                                           verify-certificate?)))
+                  (begin
+                    ;; XXX: As of libgit2 1.9.7 (used by Guile-Git), there's
+                    ;; no support for fetch filters. A big Git repo (such as
+                    ;; Guix) takes a lot of bandwidth and CPU time to clone,
+                    ;; this is one of the main culprits of the percived
+                    ;; slowness of 'guix pull'.
+                    (let ((verification (string-append "http.sslVerify="
+                                                       (if verify-certificate?
+                                                           "true" "false"))))
+                      (invoke-git "-c" verification
+                                  "clone" "--progress"
+                                  "--filter=blob:none"
+                                  url directory))
+                    ;; Return a libgit2 object
+                    (repository-open directory)))))
         repository))
     (lambda _
       (false-if-exception (rmdir directory)))))
+
+(define* (remote-fetch* repository remote
+                        #:key
+                        (verify-certificate? #t)
+                        (refspecs '()))
+  "Fetch REMOTE for REFSPECS in REPOSITORY.
+
+When VERIFY-CERTIFICATE? is true, raise an error when encountering an invalid
+X.509 host certificate; otherwise, warn about the problem and keep going."
+  (let* ((workdir (repository-working-directory repository))
+         (verification (string-append "http.sslVerify="
+                                      (if verify-certificate?
+                                          "true" "false"))))
+    ;; XXX: Shelling out to 'git' here because Guile-Git/libgit2 cannot
+    ;; properly handle delta bases in filtered repositories.
+    (apply invoke-git "-C" workdir "-c" verification
+           "fetch" "--progress" "--filter=blob:none" remote refspecs)))
 
 (define (url+commit->name url sha1)
   "Return the string \"<REPO-NAME>-<SHA1:7>\" where REPO-NAME is the name of
@@ -276,8 +463,14 @@ corresponding Git object."
                    (branch-lookup repository branch BRANCH-REMOTE))))
          (object-lookup repository oid)))
       (('symref . (? string? symref))
-       (let ((oid (reference-name->oid repository symref)))
-            (object-lookup repository oid)))
+       (let* ((oid (reference-name->oid repository symref))
+              (obj (object-lookup repository oid)))
+         ;; For consistency with the 'tag case, if OBJ is a tag, return the
+         ;; commit object it points to.
+         (if (= OBJ-TAG (object-type obj))
+             (object-lookup repository
+                            (tag-target-id (tag-lookup repository oid)))
+             obj)))
       (('symref . (_ . commit))
        ;; It handles channel files automatically generated by Cuirass, where
        ;; the branch follows Pull-Request Git namespace as refs/pull/1/head,
@@ -338,13 +531,21 @@ corresponding Git object."
                        (in-vicinity workdir (diff-file-path new)))))))
               (status-list->status-entries status))))
 
-(define (switch-to-ref repository ref)
+(define* (switch-to-ref repository ref #:key (full? #t))
   "Switch to REPOSITORY's branch, commit or tag specified by REF.  Return the
-OID (roughly the commit hash) corresponding to REF."
+OID (roughly the commit hash) corresponding to REF.
+
+If FULL? is true, assume file contents, and history are present."
   (define obj
     (resolve-reference repository ref))
 
-  (reset repository obj RESET_HARD)
+  ;; XXX: since we are cloning using Git filters though the shell we need to
+  ;; use Git from the shell. This is because 'libgit2' does not support lazily
+  ;; fetching Git blobs, so we need to use the CLI to fetch those missing
+  ;; blobs for us.
+  (if full?
+      (reset repository obj RESET_HARD)
+      (reset* repository obj RESET_HARD))
 
   ;; There might still be untracked files in REPOSITORY due to an interrupted
   ;; checkout for example; delete them.
@@ -457,36 +658,92 @@ a copy archived at Software Heritage."
    (lambda (bare)
      (and (swh-download url tag-or-commit bare
                         #:archive-type 'git-bare)
-          (let ((repository (clone* bare output)))
+          (let ((repository (clone* bare output #:full? #t)))
             (remote-set-url! repository "origin" url)
             repository)))))
 
 (define* (clone/swh-fallback url ref cache-directory
-                             #:key (verify-certificate? #t))
+                             #:key
+                             (full? #t)
+                             (verify-certificate? #t))
   "Like 'clone', but fallback to Software Heritage if the repository cannot be
-found at URL."
-  (define (inaccessible-url-error? err)
-    (let ((class (git-error-class err))
-          (code  (git-error-code err)))
-      (or (= class GITERR_HTTP)                   ;404 or similar
-          (= class GITERR_NET))))                 ;unknown host, etc.
+found at URL.
 
-  (catch 'git-error
+If FULL? is true, perform a full checkout, containing all the branches, file
+contents, and history."
+  (define (inaccessible-url-error? err)
+    (and (git-error? err)
+         (let ((class (git-error-class err)))
+           (or (= class GITERR_HTTP)                   ;404 or similar
+               (= class GITERR_NET)))))                ;unknown host, etc.
+
+  (define (inaccessible-url? url)
+    ;; Return true if URL is unreachable.
+    (let ((remote (remote-create-detached url)))
+      (catch 'git-error
+        (lambda ()
+          (remote-connect/detached remote)
+          (remote-disconnect remote)
+          #f)
+        (lambda (key err . args)
+          (remote-disconnect remote)
+          (inaccessible-url-error? err)))))
+
+  (define swh-reference
+    (match ref
+      (((or 'commit 'tag-or-commit) . commit)
+       commit)
+      (_ #f)))
+
+  (define* (handle-git-cli-error err #:key allow-inaccessible-url?)
+    ;; Leave if ERR is a &git-cli-error.  If ALLOW-INACCESSIBLE-URL? is true
+    ;; continue if the error reason is an inaccessible url and there is a
+    ;; valid Software Heritage reference to fallback to.
+    (let ((program (git-cli-error-program err))
+          (arguments (git-cli-error-arguments err))
+          (messages (git-cli-error-messages err))
+          (exit-status (git-cli-error-exit-status err))
+          (term-signal (git-cli-error-term-signal err))
+          (stop-signal (git-cli-error-stop-signal err)))
+      (cond
+       ((and allow-inaccessible-url?
+             exit-status
+             swh-reference
+             (inaccessible-url? url))
+        #f) ;continue to SWH fallback.
+       (exit-status
+        (leave (G_ "command~{ ~s~} failed with status ~a: ~a~%")
+               (cons program arguments)
+               exit-status
+               (string-join messages "\n")))
+       ((or term-signal stop-signal)
+        (leave (G_ "command~{ ~s~} terminated due to signal ~a~%")
+               (cons program arguments)
+               (or term-signal stop-signal))))))
+
+  ;; Catching all exceptions since need to catch both 'git-error' from
+  ;; Guile-Git and '&git-cli-error' from the 'invoke-git' procedure.
+  (catch #t
     (lambda ()
       (clone* url cache-directory
+              #:full? full?
               #:verify-certificate? verify-certificate?))
-    (lambda (key err)
-      (match ref
-        (((or 'commit 'tag-or-commit) . commit)
-         (if (inaccessible-url-error? err)
-             (or (clone-from-swh url commit cache-directory)
-                 (begin
-                   (warning (G_ "revision ~a of ~a \
+    (lambda (key err . args)
+      (when (git-cli-error? err)
+        (handle-git-cli-error err #:allow-inaccessible-url? #t))
+
+      (if (and swh-reference
+               (or (git-cli-error? err) ;from 'invoke-git'.
+                   (inaccessible-url-error? err)))
+          (or (clone-from-swh url swh-reference cache-directory)
+              (begin
+                (warning (G_ "revision ~a of ~a \
 could not be fetched from Software Heritage~%")
-                            commit url)
-                   (throw key err)))
-             (throw key err)))
-        (_ (throw key err))))))
+                         swh-reference url)
+                (when (git-cli-error? err)
+                  (handle-git-cli-error err))
+                (apply throw key err args)))
+          (apply throw key err args)))))
 
 (define cached-checkout-expiration
   ;; Return the expiration time procedure for a cached checkout.
@@ -535,12 +792,57 @@ could not be fetched from Software Heritage~%")
           directory)
     (invoke/quiet %git "-C" directory "gc")))
 
+(define* (missing-blobs? repository oid #:key files)
+  "Return true if FILES blobs are missing from the commit at OID in
+REPOSITORY.
+
+If FILES is not set, all blobs from the tree pointed by OID will be tested."
+  (let* ((commit (commit-lookup repository oid))
+         (tree (commit-tree commit))
+         (files* (or files (tree-list tree)))
+         ;; Return OID pointing to PATH if path points to a Git object that
+         ;; contains a blob.
+         (path->blob-oid (lambda (path)
+                           (and-let* ((tree-entry (false-if-git-not-found
+                                                   (tree-entry-bypath tree
+                                                                      path)))
+                                      (blob? (eq? (tree-entry-type tree-entry)
+                                                  OBJ-BLOB)))
+                             (tree-entry-id tree-entry))))
+         ;; Return true if blob is missing for OID.
+         (missing-blob? (lambda (oid)
+                          (not (false-if-git-not-found
+                                (blob-lookup repository oid))))))
+    (find (lambda (path)
+            (and=> (path->blob-oid path)
+                   missing-blob?))
+          files*)))
+
+(define* (missing-blobs-in-history? repository start #:key files)
+  "Return true if the blobs of any one of FILES is missing from START, an OID,
+to the root commit in REPOSITORY.
+
+If FILES is not set, all blobs from the tree pointed by a reference will be
+tested."
+  (call/ec
+   (lambda (return)
+     (fold-commits
+      (lambda (commit _)
+        (let ((oid (commit-id commit)))
+          (and=> (missing-blobs? repository oid #:files files)
+                 return)))
+      '()
+      repository
+      #:start start))))
+
 (define* (update-cached-checkout url
                                  #:key
                                  (connection-timeout 30000)
                                  (read-timeout 45000)
                                  (ref '())
                                  recursive?
+                                 (full? #f)
+                                 (files-with-history '())
                                  (check-out? #t)
                                  starting-commit
                                  (log-port (%make-void-port "w"))
@@ -569,7 +871,14 @@ X.509 host certificate; otherwise, warn about the problem and keep going.
 Wait for up to CONNECTION-TIMEOUT milliseconds when establishing connection to
 the remote server, and for up to READ-TIMEOUT milliseconds when reading from
 it.  When zero, use the system defaults for these timeouts; when false, leave
-current settings unchanged."
+current settings unchanged.  Warning: These timeout values are ignored unless
+FULL? is true.
+
+If FULL? is true, perform a full checkout, containing all the branches, file
+contents, and history.
+
+FILES-WITH-HISTORY is a list of patterns that controls which file's blobs must
+be pressent accross the checkout history."
   (define (cache-entries directory)
     (filter-map (match-lambda
                   ((or "." "..")
@@ -616,6 +925,7 @@ current settings unchanged."
           (repository    (if cache-exists?
                              (repository-open cache-directory)
                              (clone/swh-fallback url ref cache-directory
+                                                 #:full? full?
                                                  #:verify-certificate?
                                                  verify-certificate?)))
           (config (repository-config repository)))
@@ -628,28 +938,31 @@ current settings unchanged."
      (when (and (or cache-exists? (symref? ref))
                 (not (reference-available? repository ref)))
        ;; goonix: after the download cache's copy, a failure is not fatal.
-       (call-with-download-cache-fallback
-        mirrored? url
-        (lambda ()
-          (remote-fetch (remote-lookup repository "origin")
-                        #:fetch-options (make-default-fetch-options
-                                         #:verify-certificate?
-                                         verify-certificate?)
-                        ;; Build refspecs from symbolic references so they
-                        ;; are created locally and updated if necessary.
-                        #:refspecs (ref->refspecs ref)))))
+       (with-download-cache-fallback mirrored? url git-cli-error?
+       (if full?
+           (remote-fetch (remote-lookup repository "origin")
+                         #:fetch-options (make-default-fetch-options
+                                          #:verify-certificate?
+                                          verify-certificate?)
+                         ;; Build refspecs from symbolic references so they
+                         ;; are created locally and updated if necessary.
+                         #:refspecs (ref->refspecs ref))
+           (remote-fetch* repository "origin"
+                          #:verify-certificate? verify-certificate?
+                          #:refspecs (ref->refspecs ref))))) ;goonix: end of cache fallback
      ;; Note: call 'commit-relation' from here because it's more efficient
      ;; than letting users re-open the checkout later on.
      (let* ((oid      (if check-out?
-                          (switch-to-ref repository canonical-ref)
+                          (switch-to-ref repository canonical-ref
+                                         #:full? full?)
                           (object-id
                            (resolve-reference repository canonical-ref))))
             (new      (and starting-commit
                            (commit-lookup repository oid)))
-            (old      (and starting-commit
+            (starting-oid (and=> starting-commit string->oid))
+            (old      (and starting-oid
                            (false-if-git-not-found
-                            (commit-lookup repository
-                                           (string->oid starting-commit)))))
+                            (commit-lookup repository starting-oid))))
             (relation (and starting-commit
                            (if old
                                (commit-relation old new)
@@ -661,6 +974,40 @@ current settings unchanged."
                             (make-default-fetch-options
                              #:verify-certificate?
                              verify-certificate?)))
+
+       ;; XXX: Now that 'switch-to-ref' moved HEAD, retrieve all blobs
+       ;; corresponding to the sparse files reachable from any of the current
+       ;; branch commits.  Each of the FILES-WITH-HISTORY in each commit is
+       ;; required for the authentication of said commit during the call to
+       ;; 'authenticate-repository'.  'with-sparse-checkout' makes a sparse
+       ;; repository, only within the context of its body, the repository tree
+       ;; will go back to normal outside of the body.  This is required since
+       ;; 'build-aux/build-self.scm' will be needed for computing the Guix
+       ;; derivation later on.
+       (unless (or full? (null? files-with-history))
+         (with-sparse-checkout repository files-with-history
+           #:cone? #f
+           ;; Fetch blobs if any of FILES-WITH-HISTORY is missing a blob
+           ;; within the pulled range.
+           ;;
+           ;; This ensures that invocations such as:
+           ;;
+           ;; XDG_CACHE_HOME=/tmp/guix-cache ./pre-inst-env guix time-machine
+           ;; -q --commit=v1.4.0 -- describe
+           ;;
+           ;; do not unnecessarily poll the network when all the elements they
+           ;; need are available locally.  Keep in mind that 'guix
+           ;; time-machine' has two levels of caching.  If a command completed
+           ;; successfully, 'update-cached-checkout' is circumvented, but for
+           ;; commands that are not yet cached at that level,
+           ;; 'update-cached-checkout' is invoked.  If all the blobs are
+           ;; already present locally, there is no need for querying the
+           ;; network with a backfill.
+           (when (missing-blobs-in-history? repository
+                                            (reference-target
+                                             (repository-head repository))
+                                            #:files files-with-history)
+             (backfill repository))))
 
        ;; Reclaim file descriptors and memory mappings associated with
        ;; REPOSITORY as soon as possible.
@@ -688,7 +1035,98 @@ current settings unchanged."
                                                #:cleanup-period
                                                %checkout-cache-cleanup-period)))
 
+       ;; Blob filtering sets up a new cache directory but the old cache
+       ;; directory still needs to be cleaned up.  Remove after 2027-12-01.
+       (maybe-remove-expired-cache-entries %legacy-repository-cache-directory
+                                           cache-entries
+                                           #:entry-expiration
+                                           cached-checkout-expiration
+                                           #:delete-entry delete-checkout
+                                           #:cleanup-period
+                                           (* 2 %checkout-cache-cleanup-period))
+
        (values cache-directory (oid->string oid) relation)))))
+
+;; XXX: Guile git is not able to lazily fetch blobs filtered through a clone
+;; using '--filter=blob:none', 'guix pull' filters those blobs to speedup the
+;; process.
+(define (ensure-branch-available repository branch)
+  "Ensure all blobs in the tree of BRANCH, a string such as \"origin/master\",
+are present in REPOSITORY."
+  (let* ((branch* (branch-lookup repository branch BRANCH-ALL))
+         (target (reference-target branch*)))
+    (when (missing-blobs? repository target)
+      (invoke-git "-C" (repository-working-directory repository)
+                  "backfill" "--max-count=1" "--no-sparse" branch))))
+
+(define* (sparse-set repository patterns #:key (cone? #t))
+  "Enable and configure REPOSITORY as a sparse checkout described by the list
+of PATTERNS.
+
+When CONE? is #t, each pattern in PATTERNS specifies files or directories,
+including the contents of those directories and their descendants.  Otherwise,
+each pattern uses Git's ignore-style syntax to select files and directories."
+  ;; XXX: The usage of '--no-cone' is discouraged since it comes with a few
+  ;; drawbacks, however, for the performance improvements of this pull request
+  ;; this is required. Although the authors advise against using it, the
+  ;; feature will not be removed as exposed here:
+  ;; https://lore.kernel.org/git/CABPp-BEJoMcQSF4EyO0VJJVDY5CZtSEgzyK3_2vOMLSBv4HLeQ@mail.gmail.com
+  (let ((workdir (repository-working-directory repository))
+        (type (if cone? "--cone" "--no-cone")))
+    (apply invoke-git "-C" workdir
+           "sparse-checkout" "set" type patterns)))
+
+(define (sparse-disable repository)
+  "Disable sparse checkout in REPOSITORY."
+  (invoke-git "-C" (repository-working-directory repository)
+              "sparse-checkout" "disable"))
+
+(define* (call-with-sparse-checkout repository patterns proc
+                                    #:key (cone? #t))
+  "Call PROC in REPOSITORY configured with a sparse checkout following
+list of PATTERNS."
+  (catch #t
+    (lambda ()
+      (sparse-set repository patterns #:cone? cone?)
+      (proc repository)
+      (sparse-disable repository))
+    (lambda args
+      (sparse-disable repository)
+      (apply throw args))))
+
+(define-syntax with-sparse-checkout
+  (syntax-rules ()
+    "Open the REPOSITORY at DIRECTORY and configure a sparse checkout
+following list of PATTERNS within the dynamic extent of EXP.  The optional
+keyword argument CONE? controls how the patterns are processed."
+    ((_ repository patterns #:cone? cone? exp ...)
+     (call-with-sparse-checkout
+      repository patterns
+      (lambda (repository) exp ...)
+      #:cone? cone?))
+    ((_ repository patterns exp ...)
+     (call-with-sparse-checkout
+      repository patterns
+      (lambda (repository) exp ...)))))
+
+(define (backfill repository)
+  "Download missing objects in REPOSITORY head."
+  (invoke-git "-C" (repository-working-directory repository)
+              "backfill"))
+
+(define (reset* repository obj type)
+  "Reset REPOSITORY HEAD to point to OBJ ensuring blobs are present.
+TYPE controls the reset behavior."
+  (let* ((workdir (repository-working-directory repository))
+         (commit (object->commit obj))
+         (id (commit-id commit))
+         (type* (cond
+                 ((eq? type RESET_SOFT) "--soft")
+                 ((eq? type RESET_MIXED) "--mixed")
+                 ((eq? type RESET_HARD) "--hard"))))
+    ;; Note: Shelling out to 'git' here because Guile-Git/libgit2 cannot
+    ;; lazily fetch missing blobs from a sparse checkout.
+    (invoke-git "-C" workdir "reset" type* (oid->string id))))
 
 (define* (latest-repository-commit store url
                                    #:key

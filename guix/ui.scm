@@ -20,6 +20,7 @@
 ;;; Copyright © 2022 Taiju HIGASHI <higashi@taiju.info>
 ;;; Copyright © 2022 Liliana Marie Prikler <liliana.prikler@gmail.com>
 ;;; Copyright © 2025 Efraim Flashner <efraim@flashner.co.il>
+;;; Copyright © 2026 Sergio Pastor Pérez <sergio.pastorperez@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -253,7 +254,7 @@ arbitrary code execution."
 (define* (load/isolated port bindings
                         #:key
                         (time-limit 30)
-                        (allocation-limit #e1e6))
+                        (allocation-limit #e1e7))
   "Read and evaluate code from PORT in a isolated evaluation environment that
 only contains the given BINDINGS.  Evaluation may not take more than
 TIME-LIMIT seconds and may not allocate more than ALLOCATION-LIMIT bytes."
@@ -924,6 +925,11 @@ evaluating the tests and bodies of CLAUSES."
                 (leave (and (error-location? c) (error-location c))
                        (G_ "~s: invalid G-expression input~%")
                        (gexp-error-invalid-input c))))
+             ((gexp-duplicate-environment-variable-error? c)
+              (let ((variable (gexp-duplicate-environment-variable-error-variable c)))
+                (leave (and (error-location? c) (error-location c))
+                       (G_ "~s: duplicated environment variable name~%")
+                       variable)))
              ((profile-not-found-error? c)
               (leave (G_ "profile '~a' does not exist~%")
                      (profile-error-profile c)))

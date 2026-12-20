@@ -551,6 +551,62 @@ You can run @command{make} automatically as you work using
 to build again each time you update a package file, run
 @samp{watchexec -w gnu/packages -- make -j4}.
 
+@menu
+* Working on the System Installer::     Hack the installation image.
+@end menu
+
+@node Working on the System Installer
+@subsection Working on the System Installer
+
+If you want to build the installation image with your local tree
+checkout and ensure that your changes land in it, please read this
+section.
+
+You can produce an image of the system installer by running a command
+like this one (@pxref{Building the
+Installation Image}):
+
+@example
+./pre-inst-env guix system image -t iso9660 gnu/system/install.scm
+@end example
+
+This will print a message such as:
+
+@example
+Updating channel 'guix' from Git repository at
+'/home/user/projects/guix/'...
+@end example
+
+The installation image uses @code{(current-guix)} for both the system
+itself and the installer program.  That means that you will always be on
+the commit you built from when you boot the installer.  You can be in
+shell in a TTY, you can be installing the system from the installer,
+both will run the Guix commit you built the installation image from.
+This means you should commit your changes before building the installer
+if you want to ensure the changes will appear.
+
+Still, the image will use the @code{guix} package from @code{(gnu
+packages package-management)} for the new system it creates in the
+installation process---e.g., for @code{guix-service-type}.  This means
+that the installed system might not have the changes you made.  If you
+need them, make sure to bump the @code{guix} package to one of your
+commits as well.  On releases, right after the tagged commit, the
+package is bumped and image built from it to mitigate this issue.  The
+image also refers to the package (through the
+@file{gnu/system/examples/bare-bones.tmpl} template) to ensure that the
+installation doesn't have to redownload the package unnecessarily.
+
+This will also print a message such as:
+
+@example
+guix system: warning: channel authentication disabled
+@end example
+
+This happens because authentication of commits is disabled for default
+@code{(current-guix)} because otherwise, you would have to sign those
+commits. There is nothing to worry about, every commits up to yours are
+authenticated.
+
 @node The Perfect Setup
 @section The Perfect Setup
 
@@ -1050,8 +1106,9 @@ for information on Texinfo markup language.
 @item po
 This is the location of translations of Guix itself, of package synopses
 and descriptions, of the manual, and of the cookbook.  Note that
-@file{.po} files that live here are pulled directly from Weblate
-(@pxref{Translating Guix}).
+@file{.po} files that live here are pulled directly from the
+@url{https://codeberg.org/guix/translations/, guix/translations
+repository} (@pxref{Translating Guix}).
 
 @item etc
 Miscellaneous files: shell completions, support for systemd and other
@@ -1425,8 +1482,7 @@ such as @command{guix show} take care of rendering it
 appropriately.
 
 Synopses and descriptions are translated by volunteers
-@uref{https://translate.codeberg.org/projects/guix/packages, at
-Weblate} so that as many users as possible can read them in
+so that as many users as possible can read them in
 their native language.  User interfaces search them and display them in
 the language specified by the current locale.
 
@@ -3299,8 +3355,9 @@ section), or @file{doc/guix-cookbook.texi} for the cookbook.  If
 you compiled the Guix repository before, you will have
 many more @file{.texi} files that are translations of these
 documents.  Do not modify them, the translation is managed through
-@uref{https://translate.codeberg.org/projects/guix, Weblate}.
-@xref{Translating Guix} for more information.
+@url{https://codeberg.org/guix/translations/, a separate
+guix/translations repository}.  @xref{Translating Guix} for more
+information.
 
 To render documentation, you must first make sure that you ran
 @command{./configure} in your source tree (@pxref{Running Guix Before
@@ -3334,7 +3391,13 @@ what we can do to help you!
 Guix is a big project that has multiple components that can be translated.
 We coordinate the translation effort on a
 @uref{https://translate.codeberg.org/projects/guix/,Weblate instance}
-hosted by Codeberg.  You will need an account to submit translations.
+hosted by Codeberg.  However, like on a barely moderated wiki, we
+struggled with many erroneous contributions and machine translations.
+It is currently configured as invite-only. If you wish to help with the
+translation, please create a ticket on
+@uref{https://codeberg.org/guix/translations/issues/new,the guix/translations
+repository} and make yourself known. Alternatively, translations of Guix itself
+can also be contributed as pull requests on that repository.
 
 Some of the software packaged in Guix also contain translations.  We do not
 host a translation platform for them.  If you want to translate a package
@@ -3348,7 +3411,8 @@ Many GNU and non-GNU packages can be translated on the
 with multiple components have their own platform.  For instance, GNOME has
 its own platform, @uref{https://l10n.gnome.org/,Damned Lies}.
 
-Guix has five components hosted on Weblate.
+Guix has five components hosted on
+@url{https://codeberg.org/guix/translations/}.
 
 @itemize
 @item @code{guix} contains all the strings from the Guix software (the
@@ -3363,12 +3427,13 @@ Guix has five components hosted on Weblate.
 
 @subsubheading General Directions
 
-Once you get an account, you should be able to select a component from
+Once you get an account, and it is approved for contributing on Weblate, you
+should be able to select a component from
 @uref{https://translate.codeberg.org/projects/guix/,the guix project},
-and select a language.  If your language does not appear in the list, go
-to the bottom and click on the ``Start new translation'' button.  Select
-the language you want to translate to from the list, to start your new
-translation.
+and select a language.  If your language does not appear in the list, please
+notify us by creating a new ticket on
+@uref{https://codeberg.org/guix/translations/issues/new,the guix/translations
+repository}.
 
 Like lots of other free software packages, Guix uses
 @uref{https://www.gnu.org/software/gettext,GNU Gettext} for its translations,
@@ -3376,15 +3441,18 @@ with which translatable strings are extracted from the source code to so-called
 PO files.
 
 Even though PO files are text files, changes should not be made with a text
-editor but with PO editing software.  Weblate integrates PO editing
-functionality.  Alternatively, translators can use any of various
+editor but with PO editing software.   Weblate integrates PO editing
+functionality.  Alternatively, translators can use any of the various
 free-software tools for filling in translations, of which
-@uref{https://poedit.net/,Poedit} is one example, and (after logging in)
-@uref{https://docs.weblate.org/en/latest/user/files.html,upload} the changed
-file.  There is also a special
+@uref{https://poedit.net/,Poedit} is one example.  There is also a special
 @uref{https://www.emacswiki.org/emacs/PoMode,PO editing mode} for users of GNU
 Emacs.  Over time translators find out what software they are happy with and
 what features they need.
+
+When modifying a file outside of Weblate, it can be contributed either by
+@uref{https://docs.weblate.org/en/latest/user/files.html,uploading it to Weblate}
+or by submitting a pull request.
+
 
 On Weblate, you will find various links to the editor, that will show various
 subsets (or all) of the strings.  Have a look around and at the

@@ -78,12 +78,12 @@
 ;;; Copyright © 2026 Vinicius Monego <monego@posteo.net>
 ;;; Copyright © 2026 Daniel Littlewood <dan@danielittlewood.xyz>
 ;;; Copyright © 2026 Sughosha <sughosha@disroot.org>
-;;; Copyright © 2026 orahcio <orahcio@gmail.com>
-;;; Copyright © 2026 Luca Kredel <luca.kredel@web.de>
 ;;; Copyright © 2026 Orahcio Felício de Sousa <orahcio@gmail.com>
+;;; Copyright © 2026 Luca Kredel <luca.kredel@web.de>
 ;;; Copyright © 2026 Ryan Prior <rprior@protonmail.com>
 ;;; Copyright © 2026 Untrusem <mysticmoksh@riseup.net>
 ;;; Copyright © 2026 Nikita Alkhovik <forgoty13@gmail.com>
+;;; Copyright © 2026 Justin Veilleux <terramorpha@cock.li>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -557,6 +557,45 @@ applications.")
 interfaces based on the paradigms of The Elm Architecture.  It's well-suited
 for simple and complex terminal applications, either inline, full-window, or a
 mix of both.")
+    (license license:expat)))
+
+(define-public go-charm-land-huh-v2
+  (package
+    (name "go-charm-land-huh-v2")
+    (version "2.0.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/charmbracelet/huh")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0481sw95k1513r2n6jjcm75c61pmz0d4mpvzjgi1ca4y54w6k0q0"))
+       (snippet
+        ;; Submodules with their own go.mod files and packaged separately.
+        #~(begin (use-modules (guix build utils))
+                 (delete-file-recursively "examples")))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "charm.land/huh/v2"))
+    (propagated-inputs
+     (list go-charm-land-bubbles-v2
+           go-charm-land-bubbletea-v2
+           go-charm-land-lipgloss-v2
+           go-github-com-catppuccin-go
+           go-github-com-charmbracelet-x-ansi
+           go-github-com-charmbracelet-x-exp-ordered
+           go-github-com-charmbracelet-x-exp-strings
+           go-github-com-charmbracelet-x-term
+           go-github-com-charmbracelet-x-xpty
+           go-github-com-mitchellh-hashstructure-v2))
+    (home-page "https://charm.land/huh")
+    (synopsis "Terminal forms and prompts️ for Go")
+    (description
+     "Package huh provides components to build terminal-based forms and
+prompts.")
     (license license:expat)))
 
 (define-public go-charm-land-lipgloss-v2
@@ -2415,9 +2454,10 @@ bar writers can be supplied for alternate environments.")
     (license license:expat)))
 
 (define-public go-github-com-anacrolix-dms
+  ;; TODO: Move (gnu packages golang-web).
   (package
     (name "go-github-com-anacrolix-dms")
-    (version "1.7.2")
+    (version "1.8.0")
     (source
      (origin
        (method git-fetch)
@@ -2426,27 +2466,23 @@ bar writers can be supplied for alternate environments.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1kv1xldlyxnn1f89763v8d3r9f96lgxb50dhf8n3vy99yildqm8b"))))
+        (base32 "1vfgqpyi6rd9hc93m623vzznw8dzkgvyyyhs2zqalf8ydlyabs2r"))))
     (build-system go-build-system)
     (arguments
      (list
-      ;; "non-constant format string in call to github.com/anacrolix/dms/upnp.Errorf"
-      #:test-flags
-      #~(list "-vet=off")
       #:import-path "github.com/anacrolix/dms"))
     (propagated-inputs
      (list go-github-com-anacrolix-ffprobe
-           go-github-com-anacrolix-log
            go-github-com-nfnt-resize
            go-golang-org-x-net
            go-golang-org-x-sys))
     (home-page "https://github.com/anacrolix/dms")
     (synopsis "Terminal-based digital media server")
     (description
-     "This package is a UPnP DLNA Digital Media Server.  It runs from the terminal,
-and serves content directly from the filesystem from the working directory, or
-the path given.  The SSDP component will broadcast and respond to requests on
-all available network interfaces.")
+     "This package is a UPnP DLNA Digital Media Server.  It runs from the
+terminal,and serves content directly from the filesystem from the working
+directory, or the path given.  The SSDP component will broadcast and respond
+to requests on all available network interfaces.")
     (license license:bsd-3)))
 
 (define-public go-github-com-anacrolix-ffprobe
@@ -2536,16 +2572,16 @@ all available network interfaces.")
 (define-public go-github-com-anacrolix-log
   (package
     (name "go-github-com-anacrolix-log")
-    (version "0.16.0")
+    (version "0.17.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/anacrolix/log")
-             (commit (string-append "v" version))))
+              (url "https://github.com/anacrolix/log")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0pbvg15rrsh2gv10vsdqak8r572kkjlhil1g0gngnzbcyifqmca0"))))
+        (base32 "1c6a5s9az6hipz07mmw4vjpxal3l5vfvshl4br89fgkxyj8wmhkf"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -3171,7 +3207,7 @@ without worrying about platform-specific details.")
 (define-public go-github-com-arduino-go-properties-orderedmap
   (package
     (name "go-github-com-arduino-go-properties-orderedmap")
-    (version "1.8.1")
+    (version "1.9.1")
     (source
      (origin
        (method git-fetch)
@@ -3180,7 +3216,7 @@ without worrying about platform-specific details.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "11vrrj9ymkjjcjfaz078np1pa42rl041axxlsrd9iw3jzxx8jkrj"))))
+        (base32 "06yg32g9zddci8sdj6fyhrnawhpnra5kg9i8frpsdf6x4ggml04j"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -3814,6 +3850,32 @@ interfaces.")
       (description
        "This package provides a golang wrapper for parsing gocui keybindings.")
       (license license:expat))))
+
+(define-public go-github-com-awnumar-memcall
+  (package
+    (name "go-github-com-awnumar-memcall")
+    (version "0.5.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/awnumar/memcall")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "13iri047l53xlcgxgzp165hf2n2wfx1lm73803ipn3z3yhwmndw2"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:skip-build? #t
+      #:import-path "github.com/awnumar/memcall"))
+    (propagated-inputs (list go-golang-org-x-sys))
+    (home-page "https://github.com/awnumar/memcall")
+    (synopsis "Cross-platform memory locking and protection for Go")
+    (description
+     "memcall wraps the system calls needed to allocate, lock and protect
+memory pages, used to keep secrets out of swap and core dumps.")
+    (license license:asl2.0)))
 
 (define-public go-github-com-axiomhq-hyperloglog
   (package
@@ -5024,6 +5086,30 @@ matching and globbing with support for \"doublestar\" patterns.")
 quantiles over an unbounded data stream within low memory and CPU bounds.")
     (license license:bsd-2)))
 
+(define-public go-github-com-bobusumisu-aho-corasick
+  (package
+    (name "go-github-com-bobusumisu-aho-corasick")
+    (version "1.0.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/BobuSumisu/aho-corasick")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0qzjzk6f04snhjw0150y0dvqp3hr21c7wijdff02yymyadkb6iw4"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/BobuSumisu/aho-corasick"))
+    (home-page "https://github.com/BobuSumisu/aho-corasick")
+    (synopsis "Aho-Corasick string-searching algorithm in Go")
+    (description "Implementation of the
+@url{https://en.wikipedia.org/wiki/Aho-Corasick_algorithm, Aho-Corasick}
+string-search algorithm in Go.")
+    (license license:expat)))
+
 (define-public go-github-com-bodgit-plumbing
   (package
     (name "go-github-com-bodgit-plumbing")
@@ -6044,7 +6130,7 @@ the manner of git and similar tools.")
     (synopsis "WebP decoder and encoder for Golang")
     (description
      "Package webp implements a decoder and encoder for
-@code{https://en.wikipedia.org/wiki/WebP, WebP} images.")
+@url{https://en.wikipedia.org/wiki/WebP, WebP} images.")
     (license license:bsd-3)))
 
 (define-public go-github-com-chainguard-dev-clog
@@ -6273,32 +6359,6 @@ Terminfo databases.")
 compatible terminals.  You can create your own stylesheet or use one of our
 glamorous default themes.")
     (license license:expat)))
-
-;; For chezmoi@2.1.0
-(define-public go-github-com-charmbracelet-glamour-0.3
-  (hidden-package (package (inherit go-github-com-charmbracelet-glamour)
-   (name "go-github-com-charmbracelet-glamour")
-   (version "0.3.0")
-   (source
-    (origin
-      (method git-fetch)
-      (uri (git-reference
-            (url "https://github.com/charmbracelet/glamour")
-            (commit (string-append "v" version))))
-      (file-name (git-file-name name version))
-      (sha256
-       (base32 "0fk7wvn0yvsvhnwz6g4q4qb42r513b66131cgk8ahzs3va6flxk3"))))
-    (arguments
-     (list
-      #:tests? #f
-      #:import-path "github.com/charmbracelet/glamour"))
-    (propagated-inputs
-     (modify-inputs (package-propagated-inputs
-                     go-github-com-charmbracelet-glamour)
-       (replace "go-github-com-alecthomas-chroma-v2"
-         go-github-com-alecthomas-chroma)
-       (append go-github-com-dlclark-regexp2
-               go-github-com-olekukonko-tablewriter-0.0.5))))))
 
 (define-public go-github-com-charmbracelet-harmonica
   (package
@@ -6656,6 +6716,30 @@ tests,which can contain control codes and escape sequences.  @code{golden}
 package provides an API for comparing Golden files.")
     (license license:expat)))
 
+(define-public go-github-com-charmbracelet-x-exp-ordered
+  (package
+    (name "go-github-com-charmbracelet-x-exp-ordered")
+    (version "0.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/charmbracelet/x")
+              (commit (go-version->git-ref version #:subdir "exp/ordered"))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "01rr26pjhz2ms7bbqr21bs4vs1f60ix5y6gsp25sisvm36ds484l"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/charmbracelet/x/exp/ordered"
+      #:unpack-path "github.com/charmbracelet/x"))
+    (home-page "https://github.com/charmbracelet/x")
+    (synopsis "Utility functions for ordered types")
+    (description
+     "Package ordered provides utility functions for ordered types.")
+    (license license:expat)))
+
 (define-public go-github-com-charmbracelet-x-exp-slice
   (package
     (name "go-github-com-charmbracelet-x-exp-slice")
@@ -6704,40 +6788,6 @@ package provides an API for comparing Golden files.")
     (synopsis "String manipulation utilities for Go")
     (description
      "Package strings provides utility functions for working with strings in Go.")
-    (license license:expat)))
-
-(define-public go-github-com-charmbracelet-x-input
-  (package
-    (name "go-github-com-charmbracelet-x-input")
-    (version "0.3.7")
-    (source
-     (origin
-       (method git-fetch/lfs)
-       (uri (git-reference
-              (url "https://github.com/charmbracelet/x")
-              (commit (go-version->git-ref version
-                                           #:subdir "input"))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0yp3hx5b4z61yfbgphabhz16v8alfwd7nwyq40bzls4hcg91hqw5"))
-       (snippet
-        #~(begin (use-modules (guix build utils))
-                 (delete-file-recursively "ansi")))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/charmbracelet/x/input"
-      #:unpack-path "github.com/charmbracelet/x"))
-    (propagated-inputs
-     (list go-github-com-charmbracelet-x-ansi
-           go-github-com-muesli-cancelreader
-           go-github-com-rivo-uniseg
-           go-github-com-xo-terminfo
-           go-golang-org-x-sys))
-    (home-page "https://github.com/charmbracelet/x")
-    (synopsis "Terminal event input handler and driver")
-    (description
-     "This package provides a terminal event input handler and driver.")
     (license license:expat)))
 
 (define-public go-github-com-charmbracelet-x-term
@@ -6936,7 +6986,7 @@ code is based on the Go-based PHaul implementation from the CRIU repository.")
   (package
     (inherit go-github-com-checkpoint-restore-go-criu-v7)
     (name "go-github-com-checkpoint-restore-go-criu-v8")
-    (version "8.4.0")
+    (version "8.5.0")
     (source
      (origin
        (inherit (package-source go-github-com-checkpoint-restore-go-criu-v7))
@@ -6946,7 +6996,7 @@ code is based on the Go-based PHaul implementation from the CRIU repository.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0yqqlabn2f78hkv49q62kdyapiwzq8137fr797jqvwdpy3nlqddk"))))
+        (base32 "1skf46via0s4mmf9qrvpa8qgay2yggia36znj5vs651cajgkmww1"))))
     (arguments
      (substitute-keyword-arguments
          (package-arguments go-github-com-checkpoint-restore-go-criu-v7)
@@ -6955,6 +7005,7 @@ code is based on the Go-based PHaul implementation from the CRIU repository.")
      (list go-github-com-spf13-cobra))
     (propagated-inputs
      (list go-github-com-aperturerobotics-protobuf-go-lite
+           go-github-com-pierrec-lz4-v4
            go-golang-org-x-sys
            go-google-golang-org-protobuf))))
 
@@ -6991,7 +7042,7 @@ code is based on the Go-based PHaul implementation from the CRIU repository.")
   (package
     (inherit go-github-com-cheggaaa-pb)
     (name "go-github-com-cheggaaa-pb-v3")
-    (version "3.1.7")
+    (version "3.3.0")
     (source
      (origin
        (method git-fetch)
@@ -7000,7 +7051,7 @@ code is based on the Go-based PHaul implementation from the CRIU repository.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1zbqjc7phdsa4p66j3nrpbgrdq171nvqma99bq6d3w373lnl1q67"))))
+        (base32 "1i43vwqy34m4d2zx35zrz897rnsjwhyi93awv5pr5wfy5qg6m0p6"))))
     (arguments
      (list
       #:import-path "github.com/cheggaaa/pb/v3"
@@ -7690,76 +7741,6 @@ Go.  The Linux kernel headers are only required on compilation time, not on
 run time.")
     (license license:asl2.0)))
 
-(define-public go-github-com-containerd-cgroups
-  (package
-    (name "go-github-com-containerd-cgroups")
-    (version "1.1.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/containerd/cgroups")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "14nf5nc65vsnijaairs5v96h98y8f0sy35bpxbpmxxn4dfnz9x0y"))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; Submodule(s) with their own go.mod files and packed as
-            ;; separated packages:
-            ;;
-            ;; - github.com/containerd/cgroups/cmd cgctl
-            (delete-file-recursively "cmd")))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/containerd/cgroups"
-      #:test-flags
-      #~(list "-skip" (string-join
-                       ;; cannot find cgroup mount destination"
-                       (list "TestSystemd240"
-                             ;; cannot statfs cgroup root
-                             "TestCgroupType"
-                             "TestCgroupv2CpuStats"
-                             "TestCgroupv2MemoryStats"
-                             "TestCgroupv2PSIStats"
-                             "TestCgroupv2PidsStats"
-                             "TestErrorsWhenUnitAlreadyExists"
-                             "TestEventChanCleanupOnCgroupRemoval"
-                             "TestIgnoreUnitExistsWhenPidNegativeOne"
-                             "TestKill"
-                             "TestMoveTo"
-                             "TestSystemdCgroupCpuController"
-                             "TestSystemdCgroupMemoryController"
-                             "TestSystemdCgroupPSIController"
-                             "TestSystemdCgroupPidsController"
-                             ;; Assertion failed
-                             "TestDeviceFilter_Nil"
-                             "TestDeviceFilter_Privileged"
-                             "TestDeviceFilter_Weird")
-                       "|"))))
-    (native-inputs
-     (list go-github-com-stretchr-testify
-           go-go-uber-org-goleak))
-    (propagated-inputs
-     (list go-github-com-cilium-ebpf
-           go-github-com-coreos-go-systemd-v22
-           go-github-com-docker-go-units
-           go-github-com-godbus-dbus-v5
-           go-github-com-gogo-protobuf
-           go-github-com-opencontainers-runtime-spec-1.0.2
-           go-github-com-sirupsen-logrus
-           go-golang-org-x-sys))
-    (home-page "https://containerd.io/")
-    (synopsis "Cgroups for Golang")
-    (description
-     "This package implements a functionality for creating, managing,
-inspecting, and destroying cgroups.  The resources format for settings on the
-cgroup uses the OCI runtime-spec found
-@url{https://github.com/opencontainers/runtime-spec,here}.")
-    (license license:asl2.0)))
-
 (define-public go-github-com-containerd-cgroups-v3
   ;; TODO: Move to (gnu packages containers).
   (package
@@ -7853,198 +7834,6 @@ cgroup uses the OCI runtime-spec found
     (description
      "This is Golang package for dealing with consoles.  It has few
 dependencies and a simple API.")
-    (license license:asl2.0)))
-
-(define-public go-github-com-containerd-containerd
-  ;; TODO: Move to (gnu packages containers).
-  (package
-    (name "go-github-com-containerd-containerd")
-    (version "1.7.33")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/containerd/containerd")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0spsi4mwrkvqx9j1wy4rd4vdiy1gmk2zkssk3v2kdbpilsf0xga4"))
-       (snippet
-        #~(begin
-            (use-modules (guix build utils))
-            (delete-file-recursively "vendor")
-            ;; Submodules with their own go.mod files and packaged separately:
-            (delete-file-recursively "api")))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/containerd/containerd"
-      #:skip-build? #t
-      ;; For go-github-com-containerd-nri.
-      #:embed-files #~(list "^none$")
-      ;; XXX: Some submodules require go-github-com-microsoft-hcsshim for build.
-      #:test-subdirs
-      #~(list "archive"
-              "archive/compression"
-              "cio"
-              "content"
-              "content/local"
-              "contrib/seccomp/kernelversion"
-              "diff/apply"
-              "errdefs"
-              "events/exchange"
-              "filters"
-              "gc"
-              "gc/scheduler"
-              "identifiers"
-              "images"
-              "labels"
-              "leases"
-              "metadata"
-              "metrics/cgroups"
-              "mount"
-              "namespaces"
-              "pkg/atomic"
-              "pkg/atomicfile"
-              "pkg/cap"
-              "pkg/cleanup"
-              "pkg/cri/io"
-              "pkg/cri/store/label"
-              "pkg/cri/store/snapshot"
-              "pkg/cri/streaming/internal/wsstream"
-              "pkg/cri/util"
-              "pkg/epoch"
-              "pkg/failpoint"
-              "pkg/ioutil"
-              "pkg/kmutex"
-              "pkg/process"
-              "pkg/registrar"
-              "pkg/snapshotters"
-              "pkg/transfer/image"
-              "pkg/transfer/streaming"
-              "plugin"
-              "protobuf"
-              "reference"
-              "remotes"
-              "remotes/docker"
-              "remotes/docker/auth"
-              "remotes/docker/config"
-              "runtime/v2/shim"
-              "sandbox"
-              "services/server"
-              "services/server/config"
-              "snapshots/benchsuite"
-              "snapshots/blockfile"
-              "snapshots/btrfs"
-              "snapshots/devmapper"
-              "snapshots/devmapper/dmsetup"
-              "snapshots/native"
-              "snapshots/overlay"
-              "snapshots/overlay/overlayutils"
-              "snapshots/storage"
-              "sys")
-    #:test-flags
-    ;; 1. io_test.go:40: failed to start binary process: fork/exec /bin/echo:
-    ;; no such file or director.
-    ;; 2. oom_linux_test.go: expected: 1000 actual: 123.
-    ;; 3. Test fails in CI.
-    #~(list "-skip" (string-join
-                     (list "TestNewBinaryIO"
-                           "TestSetPositiveOomScoreAdjustment"
-                           "TestRuntimeWithNonEmptyMaxEnvProcs")
-                     "|"))))
-    (native-inputs
-     (list go-github-com-davecgh-go-spew
-           go-github-com-google-go-cmp
-           go-github-com-stretchr-testify))
-    (propagated-inputs
-     (list go-dario-cat-mergo
-           go-github-com-adalogics-go-fuzz-headers
-           go-github-com-adamkorcz-go-118-fuzz-build
-           ;; go-github-com-microsoft-go-winio  ;Windows only
-           ;; go-github-com-microsoft-hcsshim   ;Windows only
-           go-github-com-containerd-aufs
-           go-github-com-containerd-btrfs-v2
-           go-github-com-containerd-cgroups-v3
-           go-github-com-containerd-console
-           go-github-com-containerd-containerd-api
-           go-github-com-containerd-continuity
-           go-github-com-containerd-errdefs
-           go-github-com-containerd-fifo
-           go-github-com-containerd-go-cni
-           go-github-com-containerd-go-runc
-           go-github-com-containerd-imgcrypt
-           go-github-com-containerd-log
-           go-github-com-containerd-nri
-           go-github-com-containerd-platforms
-           go-github-com-containerd-ttrpc
-           go-github-com-containerd-typeurl-v2
-           go-github-com-containerd-zfs
-           go-github-com-containernetworking-cni
-           go-github-com-containernetworking-plugins
-           go-github-com-coreos-go-systemd-v22
-           go-github-com-distribution-reference
-           go-github-com-docker-go-events
-           go-github-com-docker-go-metrics
-           go-github-com-docker-go-units
-           go-github-com-emicklei-go-restful-v3
-           go-github-com-fsnotify-fsnotify
-           go-github-com-google-uuid
-           go-github-com-grpc-ecosystem-go-grpc-middleware
-           go-github-com-grpc-ecosystem-go-grpc-prometheus
-           go-github-com-intel-goresctrl
-           go-github-com-klauspost-compress
-           go-github-com-moby-locker
-           go-github-com-moby-sys-mountinfo
-           go-github-com-moby-sys-sequential
-           go-github-com-moby-sys-signal
-           go-github-com-moby-sys-symlink
-           go-github-com-moby-sys-user
-           go-github-com-moby-sys-userns
-           go-github-com-opencontainers-go-digest
-           go-github-com-opencontainers-image-spec
-           go-github-com-opencontainers-runtime-spec
-           go-github-com-opencontainers-runtime-tools
-           go-github-com-opencontainers-selinux
-           go-github-com-pelletier-go-toml
-           go-github-com-prometheus-client-golang
-           go-github-com-sirupsen-logrus
-           go-github-com-tchap-go-patricia-v2
-           go-github-com-urfave-cli
-           go-github-com-vishvananda-netlink
-           go-go-etcd-io-bbolt
-           go-go-opentelemetry-io-contrib-instrumentation-google-golang-org-grpc-otelgrpc
-           go-go-opentelemetry-io-contrib-instrumentation-net-http-otelhttp
-           go-go-opentelemetry-io-otel
-           go-go-opentelemetry-io-otel-exporters-otlp-otlptrace
-           go-go-opentelemetry-io-otel-exporters-otlp-otlptrace-otlptracegrpc
-           go-go-opentelemetry-io-otel-exporters-otlp-otlptrace-otlptracehttp
-           go-go-opentelemetry-io-otel-sdk
-           go-go-opentelemetry-io-otel-trace
-           go-golang-org-x-net
-           go-golang-org-x-sync
-           go-golang-org-x-sys
-           go-google-golang-org-genproto
-           go-google-golang-org-genproto-googleapis-rpc
-           go-google-golang-org-grpc
-           go-google-golang-org-protobuf
-           go-k8s-io-api
-           go-k8s-io-apimachinery
-           go-k8s-io-apiserver
-           go-k8s-io-client-go
-           go-k8s-io-component-base
-           go-k8s-io-cri-api
-           go-k8s-io-klog-v2
-           go-k8s-io-utils
-           go-tags-cncf-io-container-device-interface))
-    (home-page "https://containerd.io/")
-    (synopsis "Container runtime support daemon")
-    (description
-     "containerd is a container runtime with an emphasis on simplicity,
-robustness, and portability.  It is available as a daemon, which can manage
-the complete container lifecycle of its host system: image transfer and
-storage, container execution and supervision, low-level storage and network
-attachments, etc.")
     (license license:asl2.0)))
 
 (define-public go-github-com-containerd-continuity
@@ -11328,6 +11117,31 @@ help message which may simplify crating CLI applications, it's Golang
 implementation of http://docopt.org/.")
       (license license:expat))))
 
+(define-public go-github-com-dolmen-go-kittyimg
+  (package
+    (name "go-github-com-dolmen-go-kittyimg")
+    (version "1.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/dolmen-go/kittyimg")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1vv4lqp4jyzjf5fmsk579xxcgblv9m0fjsmqxsiv9dc351dkfvqg"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/dolmen-go/kittyimg"))
+    (propagated-inputs (list go-golang-org-x-term))
+    (home-page "https://github.com/dolmen-go/kittyimg")
+    (synopsis "Go library to display images in terminal emulators")
+    (description
+     "Go library that allows displaying images in terminal emulators
+implementing kitty's terminal graphics protocol.")
+    (license license:asl2.0)))
+
 (define-public go-github-com-dop251-base64dec
   (package
     (name "go-github-com-dop251-base64dec")
@@ -13840,10 +13654,41 @@ error return.")
 of @url{https://pkg.go.dev/golang.org/x/xerrors}")
     (license license:bsd-3)))
 
+(define-public go-github-com-go-faster-jx
+  (package
+    (name "go-github-com-go-faster-jx")
+    (version "1.2.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/go-faster/jx")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1rrva54rkwi2nwvy83qnnw17bjqa6j9k2izmhn9p2a16ql36z6bk"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:test-flags
+      #~(list "-skip" "TestEncoderStreamingCheck")
+      #:import-path "github.com/go-faster/jx"))
+    (native-inputs (list go-github-com-stretchr-testify))
+    (propagated-inputs
+     (list go-github-com-go-faster-errors
+           go-github-com-segmentio-asm
+           go-golang-org-x-exp))
+    (home-page "https://github.com/go-faster/jx")
+    (synopsis "Faster JSON encoding and decoding")
+    (description
+     "Package jx implements @url{https://rfc-editor.org/rfc/rfc7159.html,RFC
+7159} json encoding and decoding.")
+    (license license:expat)))
+
 (define-public go-github-com-go-git-go-billy-v5
   (package
     (name "go-github-com-go-git-go-billy-v5")
-    (version "5.6.0")
+    (version "5.9.2")
     (source
      (origin
        (method git-fetch)
@@ -13852,7 +13697,7 @@ of @url{https://pkg.go.dev/golang.org/x/xerrors}")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "061yczvpxq5xcnjbi8ywx0qvrispi8pwk3nqky5cv1dsi6xzkchc"))))
+        (base32 "1w6b4fpyicd67rq9ba4a9cwnrvw0hsqz4qmy0klibkyv15758icp"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -13862,7 +13707,7 @@ of @url{https://pkg.go.dev/golang.org/x/xerrors}")
            go-github-com-stretchr-testify
            go-gopkg-in-check-v1))
     (propagated-inputs
-     (list go-github-com-cyphar-filepath-securejoin-0.4.1
+     (list go-github-com-cyphar-filepath-securejoin
            go-golang-org-x-sys))
     (home-page "https://github.com/go-git/go-billy/")
     (synopsis "File system abstraction for Go")
@@ -16360,6 +16205,37 @@ It converts raw time durations into a more readable format, such as
            go-golang-org-x-sync
            go-golang-org-x-sys))))
 
+(define-public go-github-com-hashicorp-cli
+  (package
+    (name "go-github-com-hashicorp-cli")
+    (version "1.1.7")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/hashicorp/cli")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0zbxmbdc6pj8c7ni8l78qxnrkbbqz2wc4rf7qw78c1fc6kfcs4ff"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/hashicorp/cli"))
+    (propagated-inputs
+     (list go-github-com-armon-go-radix
+           go-github-com-bgentry-speakeasy
+           go-github-com-fatih-color
+           go-github-com-masterminds-sprig-v3
+           go-github-com-mattn-go-isatty
+           go-github-com-posener-complete))
+    (home-page "https://github.com/hashicorp/cli")
+    (synopsis "Go library for implementing command-line interfaces")
+    (description
+     "This package provides a Go library @code{cli} implementing command-line
+interfaces.")
+    (license license:mpl2.0)))
+
 (define-public go-github-com-hashicorp-errwrap
   (package
     (name "go-github-com-hashicorp-errwrap")
@@ -18694,16 +18570,16 @@ Golang.")
 (define-public go-github-com-jedib0t-go-pretty-v6
   (package
     (name "go-github-com-jedib0t-go-pretty-v6")
-    (version "6.6.7")
+    (version "6.9.3")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/jedib0t/go-pretty")
-             (commit (string-append "v" version))))
+              (url "https://github.com/jedib0t/go-pretty")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "122zmbcrxvl0yvpcq56p4hhcasf7lmprmka4fa00hkpr0m0rrbxq"))))
+        (base32 "12h7zkr9rc0frslfq8vw825js4axm6mj85gh4j12r2mr1d5clp6f"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -18715,6 +18591,7 @@ Golang.")
            go-github-com-stretchr-testify))
     (propagated-inputs
      (list go-github-com-mattn-go-runewidth
+           go-github-com-rivo-uniseg
            go-golang-org-x-sys
            go-golang-org-x-term
            go-golang-org-x-text))
@@ -18903,7 +18780,7 @@ elements from the @code{go/types} and @code{reflect} packages.")
     (arguments
      (list
       #:import-path "github.com/jiangxin/multi-log"
-      #:test-flags #~(list "-vet=off" "-skip" "TestFatal")))
+      #:test-flags #~(list "-vet=off" "-skip" "TestFatal|TestPanic")))
     (native-inputs
      (list go-github-com-stretchr-testify))
     (propagated-inputs
@@ -20936,16 +20813,16 @@ representation suitable for computing diffs.")
 (define-public go-github-com-landlock-lsm-go-landlock
   (package
     (name "go-github-com-landlock-lsm-go-landlock")
-    (version "0.0.0-20250303204525-1544bccde3a3")
+    (version "0.8.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url "https://github.com/landlock-lsm/go-landlock")
-              (commit (go-version->git-ref version))))
+             (url "https://github.com/landlock-lsm/go-landlock")
+             (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "00qis8gg2ajyph9jyrjghm6cn0h22pwjwdp6qa22ji6jslgnm02n"))))
+        (base32 "1if6sqhxf554ylv4r7n8cd9qvn3q1yfp1nc71hpxxzdg34nbyzpc"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -21019,7 +20896,7 @@ structure.  It's a stable fork of https://github.com/mndrix/ps.")
 (define-public go-github-com-lanrat-extsort
   (package
     (name "go-github-com-lanrat-extsort")
-    (version "1.4.2")
+    (version "1.5.0")
     (source
      (origin
        (method git-fetch)
@@ -21028,7 +20905,7 @@ structure.  It's a stable fork of https://github.com/mndrix/ps.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1rryjcvamiivh8fhwzw0xllbhzi1s272w082yqqn3z8ji3d0lrzj"))))
+        (base32 "1cknjm7qflficfld2lv259h0y3b7jzl177hbl7kidd5rkw22qp3l"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -21956,6 +21833,30 @@ Printf/Sprintf etc.")
     (native-inputs
      (list go-github-com-stretchr-testify))))
 
+(define-public go-github-com-lpar-calendar
+  (package
+    (name "go-github-com-lpar-calendar")
+    (version "0.2.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lpar/calendar")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0p2134n64x4fxdn4shhgs4h3r4fgklfyhz2jvp931cjznnlg1mjb"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/lpar/calendar"))
+    (home-page "https://github.com/lpar/calendar")
+    (synopsis "Calendar dates in Go")
+    (description
+     "This package provides Go calendar Date (only), clock Time (only), and
+nullable versions of same, with sensible JSON and SQL behavior.")
+    (license license:bsd-3)))
+
 (define-public go-github-com-lpar-date
   (package
     (name "go-github-com-lpar-date")
@@ -22008,6 +21909,29 @@ dates and other date-only dates in Go.")
      "The colorful package provides a library for using colors in Go.
 It stores colors in RGB and provides methods for converting these to various
 color spaces.")
+    (license license:expat)))
+
+(define-public go-github-com-lucasjones-reggen
+  (package
+    (name "go-github-com-lucasjones-reggen")
+    (version "0.0.0-20200904144131-37ba4fa293bb")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lucasjones/reggen")
+             (commit (go-version->git-ref version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0r66s2qsmgas8ij0yibz63v3rjn7sivgqadpldzaknzjl8nj4pdr"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/lucasjones/reggen"))
+    (home-page "https://github.com/lucasjones/reggen")
+    (synopsis "Go package to generate text from regex definitions")
+    (description
+     "Package @code{reggen} generates text based on regex definitions.")
     (license license:expat)))
 
 (define-public go-github-com-lufia-iostat
@@ -23439,6 +23363,30 @@ platform-agnostic way.")
      "This Go library automatically wraps words onto multiple lines.  It's
 primary goal is to format command-line output, but of course word wrapping is
 a generally useful thing to do.")
+    (license license:expat)))
+
+(define-public go-github-com-mitchellh-iochan
+  (package
+    (name "go-github-com-mitchellh-iochan")
+    (version "1.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/mitchellh/iochan")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "058n9bbf536f2nw3pbs7pysrg9cqvgkb28z2zf5wjyrzrknyk53g"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/mitchellh/iochan"))
+    (home-page "https://github.com/mitchellh/iochan")
+    (synopsis "Go library for turning io.Reader into channels")
+    (description
+     "@code{iochan} is a Go library for treating @code{io.Reader} like
+channels.")
     (license license:expat)))
 
 ;; XXX: This package is in maintenance mode: "This repository has been
@@ -26176,24 +26124,6 @@ levels per backend and logger.")
 information for all OCI projects.")
     (license license:asl2.0)))
 
-;; For runc@1.3.0, remove when a fresh version is released.
-(define-public go-github-com-opencontainers-cgroups-0.0.1
-  (hidden-package
-   (package
-     (inherit go-github-com-opencontainers-cgroups)
-     (name "go-github-com-opencontainers-cgroups")
-     (version "0.0.1")
-     (source
-      (origin
-        (method git-fetch)
-        (uri
-         (git-reference
-           (url "https://github.com/opencontainers/cgroups")
-           (commit (string-append "v" version))))
-        (file-name (git-file-name name version))
-        (sha256
-         (base32 "173izkgmh33chamkn099gkvz914k726hbv8xhf0xl1rcrv335sa5")))))))
-
 (define-public go-github-com-opencontainers-go-digest
   (package
     (name "go-github-com-opencontainers-go-digest")
@@ -26561,7 +26491,7 @@ included in this package.")
     (synopsis "Golang bindings for @code{libostree}")
     (description
      "This package provides bindings for
-@code{https://github.com/ostreedev/ostree, OSTree}.")
+@url{https://github.com/ostreedev/ostree, OSTree}.")
     (license license:isc)))
 
 (define-public go-github-com-otiai10-copy
@@ -28146,38 +28076,6 @@ B-Tree of arbitrary degree.")
 your Go binary to be later served from an http.FileSystem.")
     (license license:asl2.0)))
 
-(define-public go-github-com-raulk-go-watchdog
-  (package
-    (name "go-github-com-raulk-go-watchdog")
-    (version "1.3.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/raulk/go-watchdog")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1mpvphqihxmcnz66a3yisk18pm2yxpcg81pnkd80ax80fyvzwl0z"))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "github.com/raulk/go-watchdog"))
-    (native-inputs
-     (list go-github-com-stretchr-testify))
-    (propagated-inputs
-     (list go-github-com-benbjohnson-clock
-           go-github-com-containerd-cgroups
-           go-github-com-elastic-gosigar
-           go-github-com-opencontainers-runtime-spec-1.0.2))
-    (home-page "https://github.com/raulk/go-watchdog")
-    (synopsis "Go memory watchdog")
-    (description
-     "Package watchdog runs a singleton memory watchdog in the process, which
-watches memory utilization and forces Go GC in accordance with a user-defined
-policy.")
-    (license (list license:asl2.0 license:expat))))
-
 (define-public go-github-com-redis-go-redis-extra-rediscmd-v9
   (package
     (name "go-github-com-redis-go-redis-extra-rediscmd-v9")
@@ -28599,6 +28497,33 @@ the current user.")
 parser and job runner.")
     (license license:expat)))
 
+(define-public go-github-com-rockorager-go-uucode
+  (package
+    (name "go-github-com-rockorager-go-uucode")
+    (version "1.2.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/rockorager/go-uucode")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0ny82xlh9pn358gj0kvgrxagzkvjxmkddj5l8ljadxsvax48agwx"))
+       (snippet
+        #~(begin (use-modules (guix build utils))
+                 (delete-file-recursively "bench")))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/rockorager/go-uucode"))
+    (home-page "https://github.com/rockorager/go-uucode")
+    (synopsis "Unicode operations in Go")
+    (description
+     "Package uucode is a Go port of @code{jacobsandlund/uucode}'s core
+Unicode APIs.")
+    (license license:expat)))
+
 (define-public go-github-com-rodaine-table
   (package
     (name "go-github-com-rodaine-table")
@@ -28703,27 +28628,6 @@ import statements.
 @item txtar: simple text-based file archives for testing.
 @end itemize")
     (license license:bsd-3)))
-
-;; Breaking chanes and requires go-1.23+
-(define-public go-github-com-rogpeppe-go-internal-1.14
-  (package
-    (inherit go-github-com-rogpeppe-go-internal)
-    (name "go-github-com-rogpeppe-go-internal")
-    (version "1.14.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/rogpeppe/go-internal")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "14g7rmpcd25vjc0cm9issdy7160zy4h6r1wmsdihimc341ff3p78"))))
-    (arguments
-     (list
-      #:skip-build? #t
-      #:import-path "github.com/rogpeppe/go-internal"
-      #:test-flags #~(list "-skip" "TestSimple/cover")))))
 
 (define-public go-github-com-rootless-containers-proto-go-proto
   (package
@@ -30267,7 +30171,7 @@ and bundle formats.")
 (define-public go-github-com-sirupsen-logrus
   (package
     (name "go-github-com-sirupsen-logrus")
-    (version "1.9.3")
+    (version "1.10.2")
     (source
      (origin
        (method git-fetch)
@@ -30276,7 +30180,7 @@ and bundle formats.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1jz7nyq88i9fwfpp7krl046q62kjn6lb9j4r932bxnpypl1hwc49"))))
+        (base32 "07k45nvj9ml0518n9ww1lzcpj3f50n6r3iq9dc2mjqv9afgs44nl"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -31662,6 +31566,30 @@ standard library.")
      "This package provides XOR bitwise code engine.")
     (license license:expat)))
 
+(define-public go-github-com-tenthirtyam-go-vnc
+  (package
+   (name "go-github-com-tenthirtyam-go-vnc")
+   (version "1.0.2")
+   (source
+    (origin
+     (method git-fetch)
+     (uri (git-reference
+           (url "https://github.com/tenthirtyam/go-vnc")
+           (commit (string-append "v" version))))
+     (file-name (git-file-name name version))
+     (sha256
+      (base32 "0z2ddmakcjn7s4zhjxapnihhqzgqg5dsdxq2my7fzr6m3vmkr0f9"))))
+   (build-system go-build-system)
+   (arguments
+    (list
+     #:import-path "github.com/tenthirtyam/go-vnc"))
+   (home-page "https://github.com/tenthirtyam/go-vnc")
+   (synopsis "Go library for VNC")
+   (description
+    "This package provides a Go library for the VNC client protocol, compliant
+with RFC 6143.")
+   (license license:expat)))
+
 (define-public go-github-com-termie-go-shutil
   (package
     (name "go-github-com-termie-go-shutil")
@@ -32131,6 +32059,32 @@ document.")
      "This package implements a functionality to copy one Golang type into
 another.")
     (license license:expat)))
+
+(define-public go-github-com-timandy-routine
+  (package
+    (name "go-github-com-timandy-routine")
+    (version "1.1.6")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/timandy/routine")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1hgj0wdlykgcmrrf1nv5svfmd0w5f33449vdhgpzy0hx217qf1mq"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/timandy/routine"))
+    (native-inputs (list go-github-com-stretchr-testify))
+    (home-page "https://github.com/timandy/routine")
+    (synopsis "ThreadLocal for Golang")
+    (description
+     "@code{routine} encapsulates and provides some easy-to-use,
+non-competitive,high-performance @code{goroutine} context access interfaces,
+which can help you access coroutine context information more gracefully.")
+    (license license:asl2.0)))
 
 (define-public go-github-com-timshannon-bolthold
   (package
@@ -32843,26 +32797,6 @@ Merkle tree} implementation in Golang.")
      "Package @code{vfs} provides an abstraction of the @code{os} and
 @code{ioutil} packages that is easy to test.")
     (license license:expat)))
-
-;; For chezmoi@2.1.0
-(define-public go-github-com-twpayne-go-vfs-v3
-  (hidden-package (package (inherit go-github-com-twpayne-go-vfs-v5)
-   (name "go-github-com-twpayne-go-vfs-v3")
-   (version "3.0.0")
-   (source
-    (origin
-      (method git-fetch)
-      (uri (git-reference
-            (url "https://github.com/twpayne/go-vfs")
-            (commit (string-append "v" version))))
-      (file-name (git-file-name name version))
-      (sha256
-       (base32 "0w7alyd2pdafny4xfi0ybpnhrwwbkb3fk73yjrwjj6h0rysvpxy2"))))
-    (arguments
-     (list
-      #:import-path "github.com/twpayne/go-vfs/v3"))
-    (native-inputs
-     (list go-github-com-stretchr-testify)))))
 
 (define-public go-github-com-twpayne-go-xdg-v6
   (package
@@ -34201,7 +34135,7 @@ XOR, as in kademlia.")
 (define-public go-github-com-winfsp-cgofuse
   (package
     (name "go-github-com-winfsp-cgofuse")
-    (version "1.5.0")
+    (version "1.6.0")
     (source
      (origin
        (method git-fetch)
@@ -34210,19 +34144,26 @@ XOR, as in kademlia.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0wqxn3plbp6rabmyfyxamjl0ilm0n5pkiwhsvnbrx9pcpmlc1b0p"))))
+        (base32 "0ayvrp0gxjmwmvbcqrmapga6bdr05g65jmw3wylndq6zrwm32ars"))))
     (build-system go-build-system)
     (arguments
      (list
       #:skip-build? #t
-      #:tests? #f ;XXX: panic: cgofuse: cannot find FUSE
+      #:tests? #f          ;fuse: device not found, try 'modprobe fuse' first
       #:import-path "github.com/winfsp/cgofuse"
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'remove-examples
             (lambda* (#:key import-path #:allow-other-keys)
               (delete-file-recursively
-               (string-append "src/" import-path "/examples")))))))
+               (string-append "src/" import-path "/examples"))))
+          (add-after 'unpack 'patch-paths
+            (lambda* (#:key inputs import-path #:allow-other-keys)
+              (substitute* (string-append "src/" import-path
+                                          "/fuse/host_cgo.go")
+                (("\"libfuse.so.2\"")
+                 (format #f "~s"
+                         (search-input-file inputs "/lib/libfuse.so.2")))))))))
     (propagated-inputs
      (list fuse fuse-2))
     (home-page "https://github.com/winfsp/cgofuse")
@@ -36316,7 +36257,7 @@ written in Go, as well as some other related libraries like whatsmeow.")
     (synopsis "WebP decoder and encoder for Golang")
     (description
      "Package webp implements a decoder and encoder for
-@code{https://en.wikipedia.org/wiki/WebP, WebP} images.  It's a maintained
+@url{https://en.wikipedia.org/wiki/WebP, WebP} images.  It's a maintained
 fork of @code{github.com/chai2010/webp}.")
     (license license:bsd-3)))
 
@@ -38869,36 +38810,6 @@ replacement for mattn/go-sqlite3.")
 @code{strings} package.")
     (license license:bsd-3)))
 
-(define-public go-modernc-org-y
-  (package
-    (name "go-modernc-org-y")
-    (version "1.1.2")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://gitlab.com/cznic/y")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1vp9dzw7m64yhf8j0sxir9lpn8zis1z06ia95iah62h6p0c3q9ys"))))
-    (build-system go-build-system)
-    (arguments
-     (list
-      #:import-path "modernc.org/y"
-      #:test-flags #~(list "-vet=off")))
-    (propagated-inputs
-     (list go-modernc-org-mathutil
-           go-modernc-org-parser
-           go-modernc-org-sortutil
-           go-modernc-org-strutil))
-    (home-page "https://gitlab.com/cznic/y")
-    (synopsis "Converter of @code{.y} (yacc) source files")
-    (description
-     "This package implements a functionality to convert @code{.y} (yacc[2])
-source files to data suitable for a parser generator.")
-    (license license:bsd-3)))
-
 (define-public go-mvdan-cc-editorconfig
   (package
     (name "go-mvdan-cc-editorconfig")
@@ -39840,11 +39751,10 @@ metadata and/or configuration.")))
   (package/inherit go-github-com-olekukonko-tablewriter
     (name "go-csv2table")
     (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-olekukonko-tablewriter)
-       ((#:tests? _ #t) #f)
+     (substitute-keyword-arguments arguments
+       ((#:import-path _) "github.com/olekukonko/tablewriter/...")
        ((#:install-source? _ #t) #f)
-       ((#:import-path _) "github.com/olekukonko/tablewriter/cmd/csv2table")
+       ((#:tests? _ #t) #f)
        ((#:unpack-path _ "") "github.com/olekukonko/tablewriter")))
     (native-inputs
      (append (package-native-inputs go-github-com-olekukonko-tablewriter)
@@ -39868,12 +39778,11 @@ metadata and/or configuration.")))
   (package/inherit go-github-com-adhocore-gronx
     (name "go-gronx-tasker")
     (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-adhocore-gronx)
-       ((#:tests? _ #t) #f)
+     (substitute-keyword-arguments arguments
+       ((#:import-path _) "github.com/adhocore/gronx/...")
        ((#:install-source? _ #t) #f)
        ((#:skip-build? _ #t) #f)
-       ((#:import-path _) "github.com/adhocore/gronx/cmd/tasker")
+       ((#:tests? _ #t) #f)
        ((#:unpack-path _ "") "github.com/adhocore/gronx")))
     (native-inputs
      (package-propagated-inputs go-github-com-adhocore-gronx))
@@ -39884,12 +39793,11 @@ metadata and/or configuration.")))
   (package/inherit go-github-com-hashicorp-go-hclog
     (name "go-hclogvet")
     (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-hashicorp-go-hclog)
-       ((#:tests? _ #t) #f)
-       ((#:install-source? _ #t) #f)
+     (substitute-keyword-arguments arguments
        ((#:import-path _) "github.com/hashicorp/go-hclog/hclogvet")
-        ((#:unpack-path _ "") "github.com/hashicorp/go-hclog")))
+       ((#:install-source? _ #t) #f)
+       ((#:tests? _ #t) #f)
+       ((#:unpack-path _ "") "github.com/hashicorp/go-hclog")))
     (native-inputs
      (package-propagated-inputs go-github-com-hashicorp-go-hclog))
     (propagated-inputs '())
@@ -40018,12 +39926,11 @@ tool."))))
   (package/inherit go-github-com-vbatts-go-mtree
     (name "go-mtree")
     (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-vbatts-go-mtree)
-       ((#:tests? _ #t) #f)
+     (substitute-keyword-arguments arguments
+       ((#:import-path _) "github.com/vbatts/go-mtree/cmd/gomtree")
        ((#:install-source? _ #t) #f)
        ((#:skip-build? _ #t) #f)
-       ((#:import-path _) "github.com/vbatts/go-mtree/cmd/gomtree")
+       ((#:tests? _ #t) #f)
        ((#:unpack-path _ "") "github.com/vbatts/go-mtree")))
     (native-inputs
      (package-propagated-inputs go-github-com-vbatts-go-mtree))

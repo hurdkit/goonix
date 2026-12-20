@@ -29,6 +29,9 @@
                           update-cached-checkout
                           url-cache-directory
                           %repository-cache-directory))
+  #:use-module (guix download-cache git)
+  #:use-module (srfi srfi-34)
+  #:use-module (srfi srfi-35)
   #:use-module (guix derivations)
   #:use-module (guix monads)
   #:use-module (guix store)
@@ -426,5 +429,55 @@ its remote \"origin\"."
            ((_ commit remote)
             (list (string=? commit (head-commit directory))
                   (download-cache-reachable? cache)))))))))
+
+(define (git-cli-error)
+  "Return a &git-cli-error condition, as 'invoke-git' raises it."
+  (let ((type (@@ (guix git) &git-cli-error)))
+    (condition (type (program "git")
+                     (arguments '("fetch"))
+                     (messages '("fatal: could not read from remote"))
+                     (exit-status 128)
+                     (term-signal #f)
+                     (stop-signal #f)))))
+
+(test-equal "fallback: a successful fetch is returned"
+  'fetched
+  (with-download-cache-fallback #t (unreachable-url "/project.git")
+      (@@ (guix git) git-cli-error?) 'fetched))
+
+(test-equal "fallback: a Git command failure after the copy falls back"
+  #f
+  (with-download-cache-fallback #t (unreachable-url "/project.git")
+      (@@ (guix git) git-cli-error?)
+    (raise (git-cli-error))))
+
+(test-assert "fallback: a Git command failure without the copy is raised"
+  (catch '%exception
+    (lambda ()
+      (with-download-cache-fallback #f (unreachable-url "/project.git")
+          (@@ (guix git) git-cli-error?)
+        (raise (git-cli-error)))
+      #f)
+    (lambda (key condition)
+      ((@@ (guix git) git-cli-error?) condition))))
+
+(test-assert "fallback: another Git key is left alone"
+  (eq? 'keep
+       (catch 'independent
+         (lambda ()
+           (with-download-cache-fallback #t (unreachable-url "/project.git")
+               (@@ (guix git) git-cli-error?)
+             (throw 'independent 'keep)))
+         (lambda (key value) value))))
+
+(test-assert "fallback: another condition is raised unchanged"
+  (catch '%exception
+    (lambda ()
+      (with-download-cache-fallback #t (unreachable-url "/project.git")
+          (@@ (guix git) git-cli-error?)
+        (raise (condition (&error))))
+      #f)
+    (lambda (key condition)
+      (not ((@@ (guix git) git-cli-error?) condition)))))
 
 (test-end "download-cache")

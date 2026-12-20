@@ -384,16 +384,22 @@ not have any other specialized device.")
 (define-public openboard
   (package
     (name "openboard")
-    (version "1.7.7")
+    ;; 1.7.7 (2026-03-30); to support Poppler 26+, it's from dev branch, see
+    ;; <https://github.com/OpenBoard-org/OpenBoard/pull/1474>.
+    (properties '((commit . "fc9a812e946589a8af6f845c12e36d01062d525e")
+                  (revision . "0")))
+    (version (git-version "1.7.7"
+                          (assoc-ref properties 'revision)
+                          (assoc-ref properties 'commit)))
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://github.com/OpenBoard-org/OpenBoard")
-             (commit (string-append "v" version))))
+             (commit (assoc-ref properties 'commit))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1i27h84p77pl1chw791fjs3vyzsjvsqc9ky2mbw7g8xpzxz1nd9j"))))
+        (base32 "0k7kiiagh87q528pd268xyra2k20a115qay7fx40dlxanv5ki8ii"))))
     (build-system qt-build-system)
     (arguments
      (list
@@ -425,6 +431,7 @@ not have any other specialized device.")
            libx264
            openssl
            opus
+           pipewire
            poppler
            qt5compat
            qtdeclarative
@@ -573,39 +580,43 @@ formats.")
     (license license:bsd-3)))
 
 (define-public qolibri
+ (let ((commit "e8759a17777685f2605fa9392753aa86df95d94f")
+       (revision "0"))
   (package
     (name "qolibri")
-    (version "2.1.4")
+    (version (git-version "2.1.4" revision commit))
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url"https://github.com/ludios/qolibri")
-             (commit version)))
+             (url"https://github.com/mvf/qolibri")
+             (commit commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "066y7jcq9vg6hnvn7qxckzhd1qkgfzpzhw69nw5psm43qbaca8lg"))))
+        (base32 "0al1631narlxixlx4lqwszaxssp925njs776vwa7q17vwkwf90kf"))))
     (build-system qt-build-system)
     (arguments
-     '(#:tests? #f)) ; no test target
+     (list
+       #:qtbase qtbase
+       #:tests? #f ; no test target
+       #:configure-flags #~(list "-DQOLIBRI_USE_SYSTEM_EB=ON")))
     (native-inputs
-     (list qttools-5))
+     (list qttools))
     (inputs
      (list libeb
-           qtbase-5
-           qtmultimedia-5
-           qtquickcontrols2-5
-           qtdeclarative-5
-           qtwayland-5
-           qtwebchannel-5
-           qtwebengine-5
+           qt5compat
+           qtmultimedia
+           qtdeclarative
+           qtwayland
+           qtwebchannel
+           qtwebengine
            zlib))
     (synopsis "EPWING dictionary reader")
     (description "qolibri is a dictionary viewer for the EPWING dictionary
 format.  Most monolingual Japanese dictionaries can only be found in the
 EPWING format.")
-    (home-page "https://github.com/ludios/qolibri")
-    (license license:gpl2)))
+    (home-page "https://github.com/mvf/qolibri")
+    (license license:gpl2))))
 
 (define-public mdk
   (package

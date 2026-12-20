@@ -808,7 +808,7 @@ qgenericunixservices.cpp")
            pkg-config
            python
            vulkan-headers
-           ruby-3.4))
+           ruby/pinned))
     (inputs
      (list alsa-lib
            cups
@@ -3790,7 +3790,7 @@ linux/libcurl_wrapper.h")
            python-beautifulsoup4
            python-six
            python-wrapper
-           ruby))
+           ruby/pinned))
     (inputs
      (list alsa-lib
            at-spi2-core
@@ -3924,16 +3924,18 @@ and binaries removed, and adds modular support for using system libraries.")
 (define-public qtwebengine
   (package
     (name "qtwebengine")
-    (version "6.140.0-beta2")           ;no release yet
+    (version "6.140.1")
     (source
      (origin
        (method url-fetch)
+       ;https://download.qt.io/official_releases/qtwebengine/6.140/6.140.1/src/qtwebengine-everywhere-src-6.140.1.tar.xz
        (uri (string-append
-             "https://download.qt.io/development_releases/qtwebengine/"
-             version "/" name "-everywhere-src-" version ".tar.xz"))
+             "https://download.qt.io/official_releases/qtwebengine/"
+             (version-major+minor version) "/" version "/src/"
+             name "-everywhere-src-" version ".tar.xz"))
        (sha256
         (base32
-         "11xspfaqiiaw6pazbrk3b855n58jzpkl3yialrx6zspm71y1n7jn"))
+         "1lzrwss6q1ddsv5c0bw7jaj28ld4a357waw5wqrjsp3wq188w5s1"))
        (modules '((ice-9 ftw)
                   (ice-9 match)
                   (srfi srfi-1)
@@ -4049,15 +4051,7 @@ web-vitals"                             ;ASL2.0
                      "third_party/emoji-segmenter"
                      "third_party/fast_float" ;Expat (or ASL2.0 or Boost)
                      "third_party/fdlibm"
-                     "third_party/ffmpeg/libavcodec/avcodec.h"
-                     "third_party/ffmpeg/libavcodec/packet.h"
-                     "third_party/ffmpeg/libavformat/avformat.h"
-                     "third_party/ffmpeg/libavformat/avio.h"
-                     "third_party/ffmpeg/libavutil/avutil.h"
-                     "third_party/ffmpeg/libavutil/imgutils.h"
-                     "third_party/ffmpeg/libavutil/log.h"
-                     "third_party/ffmpeg/libavutil/mathematics.h"
-                     "third_party/ffmpeg/libavutil/opt.h"
+                     "third_party/ffmpeg" ; LGPL2.1+, GPL2.0+, Expat and BSD
                      "third_party/fft2d"
                      "third_party/flatbuffers"
                      "third_party/fp16" ;Expat
@@ -4276,7 +4270,10 @@ linux/libcurl_wrapper.h"
 
               ;; Use system libraries where possible (see src/core/CMakeLists.txt).
               "-DQT_FEATURE_webengine_system_alsa=ON"
-              "-DQT_FEATURE_webengine_system_ffmpeg=ON"
+              ;; Cannot use system ffmpeg without custom patches: "ERROR:
+              ;; QtWebEngine/Chromium is only compatible with specially
+              ;; patched versions of FFMPEG's libavformat"
+              "-DQT_FEATURE_webengine_system_ffmpeg=OFF"
               "-DQT_FEATURE_webengine_system_freetype=ON"
               "-DQT_FEATURE_webengine_system_gbm=ON"
               "-DQT_FEATURE_webengine_system_harfbuzz=ON"
@@ -4384,7 +4381,7 @@ libdrm/BUILD.gn"
            python-beautifulsoup4
            python-html5lib
            python-wrapper
-           ruby))
+           ruby/pinned))
     (inputs
      (list alsa-lib
            at-spi2-core
@@ -4392,11 +4389,10 @@ libdrm/BUILD.gn"
            curl
            dbus
            eudev
-           ffmpeg-6
            fontconfig
            fxdiv
            harfbuzz
-           icu4c
+           icu4c-78
            jsoncpp
            lcms
            libcap
@@ -4404,7 +4400,9 @@ libdrm/BUILD.gn"
            libevent
            libgcrypt
            libjpeg-turbo
+           libtiff
            libva
+           libvpx
            libwebp
            libx11
            libxcb
@@ -4998,9 +4996,6 @@ PySide2, PyQt6, PySide6) and additional custom QWidgets.")
 bindings (PySide, PySide2, PyQt4 and PyQt5).")
     (license license:expat)))
 
-;; XXX: Deprecated on <2026-03-13>.
-(define-deprecated-package python-qt.py python-qt-py)
-
 (define-public python-superqt
   ;; XXX: Move to (gnu packages python-graphics) or closer to mantid to
   ;; prevent adding python-science module here.
@@ -5224,113 +5219,6 @@ securely.  It will not store any data unencrypted unless explicitly requested.")
                   (substitute* "CMakeLists.txt"
                     (("\\$\\{qt_translations_dir\\}")
                      "${CMAKE_INSTALL_PREFIX}/share/qt6/translations")))))))))))
-
-(define-public qtsolutions
-  (let ((commit "777e95ba69952f11eaec0adfb0cb987fabcdecb3")
-        (revision "54"))
-    (package
-      (name "qtsolutions")
-      (version (git-version "0" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://github.com/qtproject/qt-solutions")
-               (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "044dzxxhjldzmxd1pqi7p1ppppjvqjdr42bm60gbl8902rda6qrk"))
-         (modules '((guix build utils)
-                    (ice-9 ftw)
-                    (srfi srfi-1)))
-         (snippet
-          ;; Unvendor QtLockFile from QtSingleApplication.
-          '(begin
-             (with-directory-excursion "qtsingleapplication/src"
-               (for-each delete-file
-                         (find-files "." "qtlockedfile.*\\.(h|cpp)"))
-                 (substitute* "qtsingleapplication.pri"
-                   ;; Add include path of LockedFile.
-                   (("INCLUDEPATH \\+=")
-                    "INCLUDEPATH += ../../qtlockedfile/src")
-                   ;; Link library of LockedFile.
-                   (("LIBS \\+=")
-                    "LIBS += -lQtSolutions_LockedFile"))
-                 (substitute* '("qtlocalpeer.h" "qtlocalpeer.cpp")
-                   (("#include \"qtlockedfile.*\\.cpp\"") "")
-                   ;; Unwrap namespace added in the vendoring process.
-                   (("QtLP_Private::QtLockedFile")
-                    "QtLockedFile")))))))
-      (build-system gnu-build-system)
-      (arguments
-       `(#:tests? #f                    ; No target
-         #:imported-modules
-         ((guix build copy-build-system)
-          ,@%default-gnu-imported-modules)
-         #:modules
-         (((guix build copy-build-system) #:prefix copy:)
-          (guix build gnu-build-system)
-          (guix build utils))
-         #:phases
-         (modify-phases %standard-phases
-           (add-after 'unpack 'patch-source
-             (lambda* (#:key outputs #:allow-other-keys)
-               (substitute* (find-files "." "common.pri")
-                 ;; Remove unnecessary prefixes/suffixes in library names.
-                 (("qt5") "qt")
-                 (("-head") ""))
-               ;; Disable building of examples.
-               (substitute* (find-files "." "\\.pro$")
-                 (("SUBDIRS\\+=examples") ""))
-               ;; Fix deprecated functions.
-               (substitute* "qtsoap/src/qtsoap.cpp"
-                 (("toAscii") "toUtf8"))))
-           (replace 'configure
-             (lambda _
-               (for-each (lambda (solution)
-                           (with-directory-excursion solution
-                             (invoke "./configure" "-library")
-                             (invoke "qmake")))
-                         '("qtlockedfile" "qtpropertybrowser" "qtservice"
-                           "qtsingleapplication" "qtsoap"))))
-           (replace 'build
-             (lambda _
-               (for-each (lambda (solution)
-                           (with-directory-excursion solution
-                             (invoke "make")))
-                         '("qtlockedfile" "qtpropertybrowser" "qtservice"
-                           "qtsingleapplication" "qtsoap"))))
-           (replace 'install
-             (lambda args
-               (for-each (lambda (solution)
-                           (with-directory-excursion solution
-                             (apply
-                              (assoc-ref copy:%standard-phases 'install)
-                              #:install-plan
-                              '(("src" "include" #:include-regexp ("\\.h$"))
-                                ("lib" "lib"))
-                              args)))
-                         '("qtlockedfile" "qtpropertybrowser" "qtservice"
-                           "qtsingleapplication" "qtsoap")))))))
-      (inputs
-       (list qtbase-5))
-      (synopsis "Collection of Qt extensions")
-      (description "QtSolutions is a set of components extending Qt.
-@itemize
-@item QtLockedFile: A class that extends QFile with advisory locking functions.
-@item QtPropertyBrowser: A framework that enables the user to edit a set of
-properties.
-@item QtService: A helper for writing services such as Unix daemons.
-@item QtSingleApplication: A component that provides support for applications
-that can be only started once per user.
-@item QtSoap: A component that provides basic web service support with version
-1.1 of the SOAP protocol.
-@end itemize\n")
-      (home-page "https://doc.qt.io/archives/qq/qq09-qt-solutions.html")
-      (license (list license:bsd-3
-                     ;; QScriptParser and QScriptGrammar specifically allow
-                     ;; redistribution under GPL3 or LGPL2.1
-                     license:gpl3 license:lgpl2.1)))))
 
 (define-public qwindowkit
   (package

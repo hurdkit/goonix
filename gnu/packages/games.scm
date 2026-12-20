@@ -9223,12 +9223,33 @@ monsters in a quest to find the mystifyingly fabulous Orb of Zot.")
                           #$(this-package-input "font-dejavu")
                           "/share/fonts/truetype/DejaVuSansMono.ttf")
            "TILES=y"
+           ;; Users can provide their own sounds by setting 'sound_file_path'
+           ;; in their configuration file.
+           "SOUND=y"
            ;; Rename the executable to allow parallel installation with crawl.
            "GAME=crawl-tiles"
-           #$flags))))
+           #$flags))
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'unpack 'fix-hardcoded-paths
+              (lambda* (#:key inputs #:allow-other-keys)
+                (substitute* "crawl-ref/source/sound.h"
+                  (("/usr/bin/play")
+                   (search-input-file inputs "/bin/play")))))
+            (add-after 'install 'install-desktop-file
+              (lambda* (#:key make-flags #:allow-other-keys)
+                (apply invoke "make" "-C" "crawl-ref/source"
+                       "install-xdg-data" make-flags)))))))
     (inputs
      (modify-inputs inputs
-       (prepend font-dejavu freetype glu libpng sdl2 sdl2-image sdl2-mixer)))
+       (prepend font-dejavu
+                freetype
+                glu
+                libpng
+                sdl2
+                sdl2-image
+                sdl2-mixer
+                sox)))
     (native-inputs
      (modify-inputs native-inputs
        (prepend pngcrush which)))
@@ -12043,10 +12064,25 @@ visualization applications.  SimGear is developed by the FlightGear project
 and also provides the base for the FlightGear Flight Simulator.")
     (license license:lgpl2.0+)))
 
+(define %flightgear-version (package-version simgear))
+(define %flightgear-data-name (string-append "flightgear-data-"
+                                             %flightgear-version))
+
+(define flightgear-data
+  (origin
+    (method url-fetch)
+    (uri (string-append "https://mirrors.ibiblio.org/flightgear/ftp/release-"
+                        (version-major+minor %flightgear-version) "/"
+                        "FlightGear-" %flightgear-version "-data.txz"))
+    (file-name %flightgear-data-name)
+    (sha256
+     (base32
+      "0ypr92nj1m229gw3jmyn67jk8qfbqbh7hgzbalwimvpmrx8s87fy"))))
+
 (define-public flightgear
   (package
     (name "flightgear")
-    (version (package-version simgear))
+    (version %flightgear-version)
     (source
      (origin
        (method git-fetch)
@@ -12102,7 +12138,8 @@ and also provides the base for the FlightGear Flight Simulator.")
                      (mkdir-p share)
                      (with-directory-excursion share
                        (invoke "tar" "xf"
-                               #$(this-package-native-input "flightgear-data")
+                               #$(this-package-native-input
+                                   %flightgear-data-name)
                                "--strip-components=1")))))
                (add-after 'qt-wrap 'fg-root-wrap
                  (lambda _
@@ -12133,18 +12170,10 @@ and also provides the base for the FlightGear Flight Simulator.")
            sqlite
            zlib))
     (native-inputs
-     `(("cppunit" ,cppunit)
-       ("pkg-config" ,pkg-config)
-       ("qttools" ,qttools-5)
-       ("flightgear-data"
-        ,(origin
-           (method url-fetch)
-           (uri (string-append "https://mirrors.ibiblio.org/flightgear/ftp/release-"
-                               (version-major+minor version) "/"
-                               "FlightGear-" version "-data.txz"))
-           (sha256
-            (base32
-             "0ypr92nj1m229gw3jmyn67jk8qfbqbh7hgzbalwimvpmrx8s87fy"))))))
+     (list cppunit
+           flightgear-data
+           pkg-config
+           qttools))
     (home-page "https://www.flightgear.org/")
     (synopsis "Flight simulator")
     (description "The goal of the FlightGear project is to create a
@@ -12406,7 +12435,7 @@ player adaptability for character progression.")
 (define-public hurrycurry
   (package
     (name "hurrycurry")
-    (version "3.1.1-1")
+    (version "3.1.2")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -12415,7 +12444,7 @@ player adaptability for character progression.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1qdj94cplw7xqjppdgcqk4nfs7dzkk0l4rgq61b27pa92flvgi2v"))))
+                "08dm1bbjdhjk3g2xshhr0lhmrxjvrwp1m4rh7f0iqgqzfgh8z9df"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -12461,12 +12490,6 @@ player adaptability for character progression.")
               (cargo-phase 'check-for-pregenerated-files))
             (add-after 'patch-generated-file-shebangs 'patch-cargo-checksums
               (cargo-phase 'patch-cargo-checksums))
-            (add-before 'install 'create-client-bin-directory
-              (lambda* (#:key outputs #:allow-other-keys)
-                ;; XXX: This mkdir-p is needed because of
-                ;; <https://codeberg.org/hurrycurry/hurrycurry/pulls/665>.
-                ;; Remove this phase when this gets merged into a release.
-                (mkdir-p (string-append (assoc-ref outputs "client") "/bin"))))
             (replace 'install
               (lambda* (#:key make-flags outputs #:allow-other-keys)
                 (for-each
@@ -14466,8 +14489,8 @@ rules to solve permissions issues.")
 
 (define-public steam-devices-udev-rules
   ;; Last release from 2019-04-10
-  (let ((commit "7dde9ecb3c386363ecd9bd0a3b77e4756d200704")
-        (revision "2"))
+  (let ((commit "22ec85e5ff5ea2e15c56d71a41bcbef46356cd60")
+        (revision "3"))
     (package
       (name "steam-devices-udev-rules")
       (version (git-version "1.0.0.61" revision commit))
@@ -14479,7 +14502,7 @@ rules to solve permissions issues.")
                 (file-name (git-file-name name version))
                 (sha256
                  (base32
-                  "0w0xkgi9fpvdbpl57f8fy2nwy2icm6iag39b8ifpkijlxgclx1p3"))))
+                  "0amap9lzkp3sk7blm0wgz11g9r3lxih66jja5dsl6zjsk74yywww"))))
       (build-system copy-build-system)
       (arguments
        '(#:install-plan '(("./" "lib/udev/rules.d"

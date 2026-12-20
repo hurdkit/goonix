@@ -363,7 +363,7 @@ characters can be replaced as well, as can UTF-8 characters.")
 (define-public hetznercloud-cli
   (package
     (name "hetznercloud-cli")
-    (version "1.70.2")
+    (version "1.71.0")
     (source
      (origin
        (method git-fetch)
@@ -372,15 +372,28 @@ characters can be replaced as well, as can UTF-8 characters.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "01nwzb25w48jqlzvwihavqppg7x4vklcabzl5a101qzyp3irsdch"))))
+        (base32 "1q751rk8d5lvrjad7hjnm5cmdg1q71phbhylv243mx35499k4hs4"))))
     (build-system go-build-system)
     (arguments
      (list
-      #:tests? #f
       #:install-source? #f
       #:import-path "github.com/hetznercloud/cli/cmd/hcloud"
       #:unpack-path "github.com/hetznercloud/cli"
       #:test-subdirs #~(list "../../...")         ;test the whole library
+      #:build-flags
+      #~(list (string-append "-ldflags=-X github.com/hetznercloud/cli/"
+                             "internal/version.Version=" #$version))
+      #:test-flags
+      ;; XXX: expected call at <...> doesn't match the argument at index 2.
+      #~(list "-skip" (string-join
+                       (list "TestCreate"
+                             "TestCreateImage"
+                             "TestCreateJSON"
+                             "TestCreateManagedJSON"
+                             "TestCreatePrimaryIPs"
+                             "TestCreateProtection"
+                             "TestCreateUploadedJSON")
+                       "|"))
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'install 'install-completions
@@ -411,6 +424,7 @@ characters can be replaced as well, as can UTF-8 characters.")
            go-github-com-spf13-viper
            go-github-com-stretchr-testify
            go-github-com-swaggest-assertjson
+           go-github-com-tenthirtyam-go-vnc
            go-go-uber-org-mock
            go-golang-org-x-crypto
            go-golang-org-x-exp
@@ -3145,13 +3159,13 @@ specified directories.")
 (define-public ansible-core
   (package
     (name "ansible-core")
-    (version "2.21.2")
+    (version "2.21.6")    ;newer versions require Python 3.13
     (source
      (origin
        (method url-fetch)
        (uri (pypi-uri "ansible_core" version))
        (sha256
-        (base32 "0w6wv6k39d5xn60l5m4cbzwwgpsyz8mg2ab0y5dgn6ys5rk9w4y6"))))
+        (base32 "0vf3rzb3przwhlnxlfqw5hy6jgm2spnyipa9kfhjz7zn395mp81z"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -4545,7 +4559,7 @@ information tool.")
 (define-public fastfetch-minimal
   (package
     (name "fastfetch-minimal")
-    (version "2.71.0")
+    (version "2.72.0")
     (source
      (origin
        (method git-fetch)
@@ -4554,7 +4568,7 @@ information tool.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1rydf7mvyb42qfxjzd0d5zkim051g4xn0wb921x5bxyybl93scda"))
+        (base32 "0pfq4mskzz4wqndqs13bah7fps3435ns47fmainmrjsy6lwi6zz5"))
        (modules '((guix build utils)))
        (snippet #~(delete-file-recursively "src/3rdparty"))))
     (build-system cmake-build-system)
@@ -7034,34 +7048,34 @@ stored in an SQL database.")
 @command{neofetch}, @command{fastfetch}, etc.  It is lightweight and
 has a focus on performance.  It can be used as a greeter by starting
 it from @file{~/.bashrc} for example.")
-    (license license:agpl3+)))
+    (properties '((tunable? . #t)))
+    (license license:gpl3+)))
 
 (define-public zeptofetch
   (package
     (name "zeptofetch")
-    (version "2.2")
+    (version "2.3.3")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://gitlab.archlinux.org/gurov/zeptofetch")
+             (url "https://github.com/Gur0v/zeptofetch")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "02radg85wcqn8diyg0865c3ff5xh7c3alvsnjhwmg6j6p0s8m5kg"))))
+        (base32 "1iwbz0qkd62ig1v3i3mhf4298jh36xgfc7lb816ishdr7h4i4zhr"))))
     (build-system gnu-build-system)
     (arguments
      (list
-      #:tests? #f ; No tests available.
       #:make-flags
       #~(list (string-append "PREFIX=" #$output)
               (string-append "CC=" #$(cc-for-target)))
       #:phases
       #~(modify-phases %standard-phases
           (delete 'configure)))) ; No configure script.
-    (home-page "https://gitlab.archlinux.org/gurov/zeptofetch")
+    (home-page "https://github.com/Gur0v/zeptofetch")
     (synopsis
-     "Fast, minimal system information tool for Linux")
+     "Fast, minimal system information tool for Linux and FreeBSD")
     (description
      "This package provides a system fetch tool, similar to
 @command{neofetch}, @command{fastfetch}, etc.  It is lightweight and

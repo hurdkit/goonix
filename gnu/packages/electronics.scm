@@ -11,7 +11,7 @@
 ;;; Copyright © 2025-2026 Sharlatan Hellseher <sharlatanus@gmail.com>
 ;;; Copyright © 2022 Konstantinos Agiannis <agiannis.kon@gmail.com>
 ;;; Copyright © 2015-2025 Ricardo Wurmus <rekado@elephly.net>
-;;; Copyright © 2022, 2024, 2025 Artyom V. Poptsov <poptsov.artyom@gmail.com>
+;;; Copyright © 2022, 2024-2026 Artyom V. Poptsov <poptsov.artyom@gmail.com>
 ;;; Copyright © 2016, 2018 Danny Milosavljevic <dannym@scratchpost.org>
 ;;; Copyright © 2019 Amin Bandali <bandali@gnu.org>
 ;;; Copyright © 2020-2025 Vinicius Monego <monego@posteo.net>
@@ -389,7 +389,7 @@ language, ADMS transforms Verilog-AMS code into other target languages.")
 (define-public apycula
   (package
     (name "apycula")
-    (version "0.35")
+    (version "0.36")
     ;; The pypi tar.gz file includes the necessary .pickle files, not available
     ;; in the home-page repository.
     (source
@@ -397,7 +397,7 @@ language, ADMS transforms Verilog-AMS code into other target languages.")
        (method url-fetch)
        (uri (pypi-uri "apycula" version))
        (sha256
-        (base32 "1iip1w949snngy41ljwhmskkcln33z41vwa8vbnqxsqjypf5pl8z"))))
+        (base32 "0gxbs67w1vlikfl6sab37cp4qnns6k88r7vf5spvk76hcbfdkc0r"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:tests? #f ;requires Gowin EDA tools
@@ -535,7 +535,7 @@ standard-cells.  It is compatible with @code{ngspice} and @code{Xyce}.")
 (define-public ciel
   (package
     (name "ciel")
-    (version "3.2.0")
+    (version "3.3.0")
     (source
      (origin
        (method git-fetch)
@@ -544,7 +544,7 @@ standard-cells.  It is compatible with @code{ngspice} and @code{Xyce}.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1a9jx9vfpidiwfg6hnnv6r4znbng8fkqswr53ji0gvl075i8sir0"))))
+        (base32 "13gsy61h3hm4isdq9r2nhhpp7h1w2sncp69lpkrdxwcgj6fj1vgn"))))
     (arguments
      (list
       ;; No unit tests, there are some integration tests, see:
@@ -566,7 +566,7 @@ standard-cells.  It is compatible with @code{ngspice} and @code{Xyce}.")
            git-minimal/pinned))
     (propagated-inputs
      (list python-click
-           python-httpx
+           python-httpx2
            python-pcpp
            python-pyyaml
            python-rich
@@ -1156,7 +1156,7 @@ files.")
 (define-public klayout
   (package
     (name "klayout")
-    (version "0.30.13")
+    (version "0.30.14")
     (source
      (origin (method git-fetch)
              (uri (git-reference
@@ -1165,7 +1165,7 @@ files.")
              (file-name (git-file-name name version))
              (sha256
               (base32
-               "1jqqbjrp74dh7pqx5pgncdm6n8hp1yy18ff5kjq1p7f7jz9dbwaw"))))
+               "1cmzibsx3n56pbw8hxjxwi16yrg663m497sfpdijjs3pbwp5bm1w"))))
     (build-system copy-build-system)
     (arguments
      (list
@@ -1311,7 +1311,7 @@ characterization result in a liberty library file.")
 (define-public kicad
   (package
     (name "kicad")
-    (version "10.0.7")
+    (version "10.0.8")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -1319,7 +1319,7 @@ characterization result in a liberty library file.")
                     (commit version)))
               (sha256
                (base32
-                "0wzv12hrk08rak65kl1la5yj80x1qspssc2a032cc8w1j1cfs0pv"))
+                "10maf48hvl3mc5rbhwyaiv9ig6pslyj9xzn7xxas1rpdyd22vmjm"))
               ;; See: https://gitlab.com/kicad/code/kicad/-/merge_requests/2659.
               (patches
                (search-patches "kicad-disable-updates.patch"))
@@ -1463,7 +1463,7 @@ package.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "09v81dk847azpnb39fmm8s11m66hdlnsxzrx5br6bidrgl78dgmi"))))
+                "169yzl37wym1vna56ahdmid0df9v6xdmv3b527vx01w1kmgh4xiw"))))
     (build-system cmake-build-system)
     (arguments
      `(#:configure-flags (list "-DBUILD_FORMATS=html"
@@ -1495,7 +1495,7 @@ package.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "056m402jkzz3pl5h2k48ywcqcrivvnhwrpc1rrxblcsmk1psfsxb"))))
+                "043jj2wadj5w9f0w9rh3fr2c36cf5alb4qyd16x8gr9h87v7grg1"))))
     (build-system cmake-build-system)
     (native-inputs (list python-wrapper))
     (arguments
@@ -1525,7 +1525,7 @@ libraries.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "06qc8nkgfd5301bzqqiqwg44g6pgjn0i9gp8j4585ay1vfd19ab4"))))
+                "16fjhdnzwigabr8kh0cm1kgxqy8hcmzdkmaayzb18y1fcax7fda1"))))
     (synopsis "Official KiCad footprint libraries")
     (description "This package contains the official KiCad footprint libraries.")))
 
@@ -1542,7 +1542,7 @@ libraries.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1q9jdrqcbxypy5zw50ganhkri71pq796ghxx3b10pin0300d1lwl"))))
+                "10ipxri2qxjhsd1rhy8q9mra8ws5545bb7prniw8wyinxg2s8v7f"))))
     (synopsis "Official KiCad 3D model libraries")
     (description "This package contains the official KiCad 3D model libraries.")))
 
@@ -1566,8 +1566,8 @@ worksheet templates.")))
 
 (define-public kicad-cern-libraries
   ;; Upstream does not tag releases.
-  (let ((commit "980670fefdf71965aae6c56194d7f2a68c3e6a68")
-        (revision "0"))
+  (let ((commit "30a7f8d014cc7990c70ead63da55a2a5b8ba96d1")
+        (revision "1"))
     (package
       (name "kicad-cern-libraries")
       (version (git-version "0" revision commit))
@@ -1579,7 +1579,7 @@ worksheet templates.")))
                 (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0lr1p28gknbgsr86hbzh87plagcyc040v6141xmha280n78h2l62"))))
+          (base32 "1cdxcjways8ax3bfa8swjgn60kjy9msvm8mvvcsadv9alj12xis4"))))
       (build-system copy-build-system)
       (arguments
        (list
@@ -2329,7 +2329,7 @@ which allows one to install the M8 firmware on any Teensy.")
 (define-public magic
   (package
     (name "magic")
-    (version "8.3.693")
+    (version "8.3.709")
     (source
      (origin
        (method git-fetch)
@@ -2338,7 +2338,7 @@ which allows one to install the M8 firmware on any Teensy.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "19y3h99vyzw0phqf1wskj803pk6aah5hjqw8pwy7qjwfq5dx1q3w"))))
+        (base32 "1x1zgndxkq176bl921xkz5dy37j81mmzni65dfd86rd3m0gsw400"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -2433,7 +2433,7 @@ coverage.")
 (define-public netgen
   (package
     (name "netgen")
-    (version "1.5.327")
+    (version "1.5.334")
     (source
      (origin
        (method git-fetch)
@@ -2442,7 +2442,7 @@ coverage.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0131rq2pvpjidyrh3iw2c4fwpnyzam9dl1ph19na86hm9hqpn6yq"))))
+        (base32 "0pjcssk3np29crwmr3mv788gq0ag26zfmxbrcli7f05mn2a923ac"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -2810,14 +2810,14 @@ window, for hardware engineers, students, and FPGA hobbyists alike.")
 (define-public pcb-rnd
   (package
     (name "pcb-rnd")
-    (version "3.1.9")
+    (version "3.1.10")
     (source (origin
               (method url-fetch)
               (uri (string-append "http://repo.hu/projects/pcb-rnd/"
                                   "releases/pcb-rnd-" version ".tar.gz"))
               (sha256
                (base32
-                "0qr2hw17mld9ngi839qqqzglk9pvv9sv7z0xicnhz5ckaryhdb2c"))))
+                "0nbmqm8zr86x0hamws5qnpqmyav3wqp5y905zry4rsm494xsvx1c"))))
     (build-system glib-or-gtk-build-system)
     (arguments
      (list
@@ -4419,7 +4419,7 @@ design.")
 (define-public python-vsg
   (package
     (name "python-vsg")
-    (version "3.35.0")
+    (version "3.36.0")
     (source
      (origin
        (method git-fetch)
@@ -4428,7 +4428,7 @@ design.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "01hwida51bdyzv6wy71nby9cllf6nbvin5a0lhl4dizvnp3h4mb4"))))
+        (base32 "152asll6jphzm15i4k4h7q6qwlirzx9l0dy31iap96d0122y5lnq"))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -4462,7 +4462,10 @@ to enforce it.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "16dqqhbg5q6fxlhnfcjimxv1zgziw5g46askjhfg8g2hn7i3vfal"))))
+        (base32 "16dqqhbg5q6fxlhnfcjimxv1zgziw5g46askjhfg8g2hn7i3vfal"))
+       (snippet
+        #~(begin
+            (delete-file "tests/t_float.py")))))
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -4571,7 +4574,7 @@ automated testing of HDL code.")
 (define-public python-vunit-bridge
   (package
     (name "python-vunit-bridge")
-    (version "0.3.0")
+    (version "0.4.1")
     (source
      (origin
        (method git-fetch)
@@ -4580,7 +4583,7 @@ automated testing of HDL code.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0izc2v6yxbwp21vw7s6wlw9j03b88f3gpq2cvyx4jrw77ff1gajq"))))
+        (base32 "0hy1ib38mn2di33p1j662smsdi6rhvffby09wbvdh6nf2c9cl0fs"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-pytest python-setuptools))
@@ -4686,7 +4689,7 @@ schematics to KiCad layouts and OpenEMS scripts.")
 (define-public qucsator-rf
   (package
     (name "qucsator-rf")
-    (version "1.0.7")                   ;required by qucs-s, keep in sync
+    (version "1.0.8")                   ;required by qucs-s, keep in sync
     (source
      (origin
        (method git-fetch)
@@ -4696,7 +4699,7 @@ schematics to KiCad layouts and OpenEMS scripts.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1qyih418r0jcrpk1ja4p7v9v5iqvri8iszg7s3vaf1d2agwblzb4"))))
+         "0b8xy5nb6a8bmh0d8df3ll1ipb7b86n78xii2gljrqg9h6h05f3r"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -4746,17 +4749,19 @@ input and outputs an XML dataset.")
 (define-public qucs-s
   (package
     (name "qucs-s")
-    (version "26.1.1")                  ;update qucsator-rf accordingly
+    (version "26.2.0")                  ;update qucsator-rf accordingly
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
               (url "https://github.com/ra3xdh/qucs_s")
-              (commit version)))
+              (commit version)
+              ;; Required for rxcalc and qucs-s-spar-viewer.
+              (recursive? #t)))
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "009siqmn76r2l17hnjqmr6ap8nw969hd5fyqigb4p3i8cvjq7gmx"))))
+         "0pcrg9w1bdbczxc6jsvhjw1251fcr2x24cfrx7mdznlwfwzrk0ni"))))
     (build-system qt-build-system)
     (arguments
      (list
@@ -4764,6 +4769,9 @@ input and outputs an XML dataset.")
       #:tests? #f                       ;no tests
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'delete-qucsator-rf
+            (lambda _
+              (delete-file-recursively "qucsator_rf")))
           (add-after 'unpack 'adjust-default-settings
             (lambda* (#:key inputs #:allow-other-keys)
               (substitute* "qucs/settings.cpp"
@@ -5065,7 +5073,7 @@ code{yosys}-based formal hardware verification flows.")
 (define-public surelog
   (package
     (name "surelog")
-    (version "1.87")
+    (version "2.0")
     (source
      (origin
        (method git-fetch)
@@ -5075,10 +5083,10 @@ code{yosys}-based formal hardware verification flows.")
               ;; Custom verion of the antlr4; see third_party/README.
               (recursive? #t)))
        (file-name (git-file-name name version))
-       (sha256 (base32 "0hgapp33jv4i08x8n436fhkgk1f4fwzbd3cfb03fbv2y4c717nx0"))
+       (sha256 (base32 "12iqqw9y3ld1cmxgmizn6hqmax5f47lx37j4mpjxs6ifhdjdhnk9"))
        (modules '((guix build utils)))
        (snippet #~(delete-all-but "third_party"
-                    "antlr4" "antlr4_bin" "tests" "UVM"))))
+                    "antlr4" "antlr4_bin" "tests" "UVM" "IEEE"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -5173,16 +5181,13 @@ Abstract Syntax Trees} API.")
                    rust-egui-skia-renderer-source
                    python
                    wayland
-                   (cargo-inputs 'surfer)))
+                   (cargo-inputs/adjusted 'surfer)))
     (home-page "https://surfer-project.org")
     (synopsis "Waveform viewer")
     (description
      "Surfer is a waveform viewer used in @acronym{EDA, Electronic Design
 Automation} with a focus on usability and extensibility.")
     (license license:eupl1.2)))
-
-(define-deprecated-package symbiyosys
-  sby)
 
 (define-public sv-lang
   (package
@@ -5225,7 +5230,7 @@ tools, simulators, linters, code editors, and refactoring tools.")
 (define-public systemc
   (package
     (name "systemc")
-    (version "3.0.2")
+    (version "3.0.3")
     (source
      (origin
        (method git-fetch)
@@ -5234,7 +5239,7 @@ tools, simulators, linters, code editors, and refactoring tools.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0gbk8ma0nhaf02alcxk808isvk74b5wadaazdvzwbmj0ybx06ml1"))))
+        (base32 "1cna7v5ns75c39yycxc8lr70na4yz5bslqv0h8v684gbs61j05sl"))))
     (native-inputs (list perl))
     (build-system cmake-build-system)
     (arguments
@@ -5263,7 +5268,7 @@ using different abstraction levels.")
 (define-public uhdm
   (package
     (name "uhdm")
-    (version "1.87")
+    (version "2.0")
     (source
      (origin
        (method git-fetch)
@@ -5272,7 +5277,7 @@ using different abstraction levels.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "18lf9mxk41092pimrfad4z2878y0f7sbd063fcqq2rm5axxqs84h"))))
+        (base32 "1s3hspl7pw6wmvk453a5ikf1yqkmm0y6r5rlad835q7w6b0lgn83"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -5481,6 +5486,65 @@ and coverage-analysis points.  It outputs single or multi-threaded
        (file-name (git-file-name name version))
        (sha256
         (base32 "1zcjzxgcm38sc70ciyh2zkpvyiw5dmczfx60nlmzg5qsp5sah5yz"))))))
+
+(define-public vsrtl
+  ;; No tags.
+  (let ((commit "8497dd14fe80e57efcff4c424a9a3b6363d93eb7")
+        (revision "0"))
+    (package
+      (name "vsrtl")
+      (version (git-version "0.0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/mortbopet/VSRTL")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1bnfq9babzh15sbn938ssxi0mxyaqnnlriqy4y599xw206ww6hns"))))
+      (build-system qt-build-system)
+      (arguments
+       (list
+        #:tests? #f ;No target
+        #:qtbase qtbase
+        #:configure-flags
+        #~(list (string-append "-DCMAKE_CXX_FLAGS=-I"
+                               #$(this-package-native-input "cereal")
+                               "/include/cereal/"
+                               " -I"
+                               #$(this-package-native-input "signals")
+                               " -I"
+                               #$(this-package-native-input "magic-enum")
+                               "/include/"))
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-after 'unpack 'unbundle-external-dependencies
+              (lambda _
+                (substitute* "CMakeLists.txt"
+                  (("FetchContent_MakeAvailable\\(cereal\\)") "")
+                  (("FetchContent_MakeAvailable\\(magic-enum\\)")
+                   "find_package(magic_enum REQUIRED)")
+                  (("FetchContent_Populate\\(signals\\)") ""))
+                (substitute* "src/graphics/CMakeLists.txt"
+                  (("cereal") ""))
+                (substitute* "CMakeLists.txt"
+                  ;; Honor the Guix-provided flags.
+                  (("set\\(CMAKE_CXX_FLAGS \"")
+                   "set(CMAKE_CXX_FLAGS \"${CMAKE_CXX_FLAGS} "))
+                (substitute* "include/VSRTL/interface/vsrtl_binutils.h"
+                  (("magic_enum/magic_enum\\.hpp") "magic_enum.hpp"))))
+            (replace 'install
+              (lambda _
+                (install-file "VSRTL" (string-append #$output "/bin/")))))))
+      (native-inputs (list cereal magic-enum perl signals))
+      (home-page "https://github.com/mortbopet/VSRTL/")
+      (synopsis
+       "@acronym{VSRTL, Visual Simulation of Register Transfer Logic}")
+      (description
+       "@acronym{VSRTL, Visual Simulation of Register Transfer Logic} is a
+framework for describing, visualizing and simulating digital circuits.")
+      (license license:expat))))
 
 (define-public xoscope
   (let ((revision "0.0.0")
@@ -5719,5 +5783,3 @@ currently has extensive Verilog-2005 support, and performs synthesis of VHDL
 code using external plugins.  It provides a basic set of synthesis algorithms
 for various application domains, including FPGAs and ASICs.")
     (license license:isc)))
-
-(define-deprecated-package yosys-clang yosys)

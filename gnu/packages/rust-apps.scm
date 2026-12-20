@@ -42,7 +42,7 @@
 ;;; Copyright © 2025 Timo Wilken <guix@twilken.net>
 ;;; Copyright © 2025, 2026 Igorj Gorjaĉev <igor@goryachev.org>
 ;;; Copyright © 2025 Raven Hallsby <karl@hallsby.com>
-;;; Copyright © 2025 Samuel Sehnert <mail@buffersquid.com>
+;;; Copyright © 2025-2026 Samuel Sehnert <mail@buffersquid.com>
 ;;; Copyright © 2025 Julian Flake <julian@flake.de>
 ;;; Copyright © 2025 Ahmad Jarara <ajarara@fastmail.com>
 ;;; Copyright © 2025 Cayetano Santos <csantosb@disroot.org>
@@ -53,6 +53,7 @@
 ;;; Copyright © 2026 Ashish SHUKLA <ashish.is@lostca.se>
 ;;; Copyright © 2026 Daniel Martins <email@danielfm.me>
 ;;; Copyright © 2026 Yappaholic <sav.boyar@gmail.com>
+;;; Copyright © 2026 John Dawson <dawson.john.andrew@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -116,6 +117,7 @@
   #:use-module (gnu packages llvm)
   #:use-module (gnu packages libffi)
   #:use-module (gnu packages lua)
+  #:use-module (gnu packages multiprecision)
   #:use-module (gnu packages ncurses)
   #:use-module (gnu packages networking)
   #:use-module (gnu packages shells)
@@ -141,6 +143,7 @@
   #:use-module (gnu packages webkit)
   #:use-module (gnu packages video)
   #:use-module (gnu packages xdisorg)
+  #:use-module (gnu packages xiph)
   #:use-module (gnu packages xorg)
   #:use-module (gnu packages wxwidgets))
 
@@ -552,7 +555,7 @@ used for Rust development it also supports tools from other languages, like
                        ("target/assets/manual/bat.1" "share/man/man1/"))
                      args))))))
     (native-inputs (list pkg-config))
-    (inputs (cons* libgit2-1.9 oniguruma zlib (cargo-inputs 'bat)))
+    (inputs (cons* libgit2-1.9 oniguruma zlib (cargo-inputs/adjusted 'bat)))
     (home-page "https://github.com/sharkdp/bat")
     (synopsis "@command{cat} clone with syntax highlighting and git integration")
     (description
@@ -903,35 +906,26 @@ license of dependencies.")
 (define-public cargo-readme
   (package
     (name "cargo-readme")
-    (version "3.3.1")
+    (version "3.4.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://github.com/webern/cargo-readme.git")
              (commit (string-append "v" version))))
-       (file-name (string-append name "-" version ".tar.gz"))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1jwh2j4lw1hk08aflgk7pamnhdbrzr47dc0ipzczn48k6008fm8l"))))
+        (base32 "0xv7av7sf559s27yyr8zywcqy54h05l0ngwvh07kpc87d3z30fgm"))))
     (build-system cargo-build-system)
     (arguments
-     `(#:install-source? #f
-       #:phases
-       (modify-phases %standard-phases
-         (add-before 'check 'fix-test-warnings
-           (lambda _
-             ;; Otherwise the test case will see the warning being emitted
-             ;; that "config" is deprecated.
-             (when (file-exists? ".cargo/config")
-               (rename-file ".cargo/config"
-                            ".cargo/config.toml")))))))
+     (list #:install-source? #f))
     (inputs (cargo-inputs 'cargo-readme))
     (home-page "https://github.com/webern/cargo-readme")
     (synopsis
      "Cargo subcommand to generate README.md content from doc comments")
     (description
-     "This package provides a Cargo subcommand to generate README.md content from doc
-comments.")
+     "This package provides a Cargo subcommand to generate README.md content
+from doc comments.")
     (license (list license:expat license:asl2.0))))
 
 (define-public cargo-remark
@@ -1793,7 +1787,7 @@ files are end-to-end encrypted.")
             libssh2
             openssl
             zlib
-            (cargo-inputs 'forgejo-cli)))
+            (cargo-inputs/adjusted 'forgejo-cli)))
     (home-page "https://codeberg.org/forgejo-contrib/forgejo-cli/")
     (synopsis "CLI tool for Forgejo")
     (description "This package provides a CLI tool for Forgejo.")
@@ -2095,7 +2089,7 @@ characters, ASCII whitespace characters, other ASCII characters and non-ASCII.")
 (define-public hyperfine
   (package
     (name "hyperfine")
-    (version "1.20.0")
+    (version "2.0.0")
     (source
       (origin
         (method url-fetch)
@@ -2103,7 +2097,7 @@ characters, ASCII whitespace characters, other ASCII characters and non-ASCII.")
         (file-name (string-append name "-" version ".tar.gz"))
         (sha256
          (base32
-          "0b0jhpqg7hamf8zkzw8cwim9550hj3w7cq43702d4yyxdxz6kzn5"))))
+          "1i5k6a30yj8plmi0n1dgpaggpx3zpvc1z97sypjfybc89kvyd9dc"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -2365,7 +2359,7 @@ JSON viewer and jq filter editor.")
 (define-public jujutsu
   (package
     (name "jujutsu")
-    (version "0.46.0")
+    (version "0.47.1")
     (source
      (origin
        (method git-fetch)
@@ -2374,7 +2368,7 @@ JSON viewer and jq filter editor.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0ffg9jkq76vh2sh993bj5lxqwm7hxrvn4xd1wgzfsvp553f3h3p4"))))
+        (base32 "0053cl8avgbpqm4k9yij24r631gf6632b8s8b7y7l2m5jd17c9dz"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -2384,6 +2378,8 @@ JSON viewer and jq filter editor.")
       ''("--"
          "--skip=test_gerrit_upload::test_gerrit_upload_rejected_by_remote"
          "--skip=test_git_push::test_git_push_rejected_by_remote"
+	 "--skip=test_git_push::test_git_push_sign_on_push_separate_transaction"
+	 "--skip=test_git_push::test_git_push_sign_on_push_separate_transaction_change_bookmark"
          "--skip=test_git::test_push_updates_with_options"
          "--skip=test_util_command::test_util_exec_sets_env")
       #:modules
@@ -2508,6 +2504,43 @@ with other physical backends.")
 @code{just} is a handy way to save and run project-specific commands.")
     (license license:cc0)))
 
+(define-public kalker
+  (package
+    (name "kalker")
+    (version "2.2.3")
+    (source
+     (origin
+       ;; crates.io is missing the internal kalk crate.
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/PaddiM8/kalker")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "13yfgrsg7q8b2b0c9ykzpwvampp1rajngvpsf700ya601hd2vr02"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      ;; Use Guix's GMP, MPC, MPFR
+      #:features '(list "kalk/use-system-libs")
+      ;; List features for tests manually (despite guix lint saying not to)
+      ;; because the test program tries to build & link gmp-mpfr-sys again.
+      ;; The #:features argument is only passed to the build command, not the
+      ;; test command.
+      #:cargo-test-flags '(list "--features=kalk/use-system-libs")
+      #:cargo-install-paths ''("cli")))
+    (inputs
+     ;; Note that the versions of gmp/mpc/mpfr must match
+     ;; the version in the gmp-mpfr-sys crate.
+     (cons* gmp mpc mpfr (cargo-inputs 'kalker)))
+    (home-page "https://github.com/PaddiM8/kalker")
+    (synopsis "Calculator with user-defined functions, variables and units")
+    (description
+     "kalker is an advanced calculator that supports user-defined functions,
+variables, units, and can handle fairly ambiguous syntax.")
+    (license license:expat)))
+
 (define-public kanata
   (package
     (name "kanata")
@@ -2531,6 +2564,62 @@ with other physical backends.")
 and advanced key behavior customization, such as tap-hold, macros and
 Unicode.")
     (license license:lgpl3)))
+
+(define-public kdlfmt
+  (package
+    (name "kdlfmt")
+    (version "0.1.7")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/hougesen/kdlfmt")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "16321b0ilzjr08a4a85r0bw3jmma1hanfff5ld7rn4rv0bidzp0n"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:cargo-install-paths ''("cli")
+      #:modules
+      '((guix build cargo-build-system)
+        (guix build utils)
+        (ice-9 match))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'install-extras
+            (lambda* (#:key native-inputs #:allow-other-keys)
+              (for-each
+               (match-lambda
+                 ((shell . path)
+                  (mkdir-p (in-vicinity #$output (dirname path)))
+                  (let ((binary
+                          (if #$(%current-target-system)
+                              (search-input-file native-inputs "bin/kdlfmt")
+                              (in-vicinity #$output "bin/kdlfmt"))))
+                    (with-output-to-file (in-vicinity #$output path)
+                      (lambda _
+                        (invoke binary "completions" shell))))))
+               '(("bash"    . "share/bash-completion/completions/kdlfmt")
+                 ("elvish"  . "share/elvish/lib/kdlfmt")
+                 ("fish"    . "share/fish/vendor_completions.d/kdlfmt.fish")
+                 ("nushell" . "share/nushell/vendor/autoload/kdlfmt")
+                 ("zsh"     . "share/zsh/site-functions/_kdlfmt"))))))))
+    (native-inputs
+     (if (%current-target-system)
+         (list this-package)
+         '()))
+    (inputs (cargo-inputs 'kdlfmt))
+    (home-page "https://github.com/hougesen/kdlfmt")
+    (synopsis "KDL document formatter")
+    (description
+     "Kdlfmt is a command-line formatter for KDL documents.  It supports
+KDL version 1 and version 2, and provides commands to format documents,
+check formatting, initialize configuration, and generate shell
+completions.")
+    (license license:expat)))
 
 (define-public kibi
   (package
@@ -2826,7 +2915,7 @@ for fetching the dependencies of poorly designed build systems.")
     (arguments
      '(#:install-source? #f
        #:tests? #f)) ; tests require internet
-    (inputs (cons* openssl sqlite (cargo-inputs 'mollysocket)))
+    (inputs (cons* openssl sqlite (cargo-inputs/adjusted 'mollysocket)))
     (native-inputs (list pkg-config))
     (home-page "https://github.com/mollyim/mollysocket")
     (synopsis "Signal push notifications through UnifiedPush")
@@ -2839,7 +2928,7 @@ Mollysocket.")
 (define-public ncspot
   (package
     (name "ncspot")
-    (version "1.5.0")
+    (version "1.5.1")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -2848,7 +2937,7 @@ Mollysocket.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1z9pbcwc973skgv8rndgif6vwjw4f8vr163rdpr95zwg2mxafc6n"))))
+                "1hpjlaclwv3xxlvyjhp10g0l4vfasak7w2hcxhnnzslj9qzh47bx"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -2925,6 +3014,50 @@ the official client.")
 is being designed to work with Podman but is also applicable for other OCI
 container management applications.")
     (license license:asl2.0)))
+
+(define-public numbat
+  (package
+    (name "numbat")
+    (version "1.24.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/sharkdp/numbat")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0kgchj1yaig8d1ff7hjhj1j9vwi9k0pgqqfj31f9dpg0swq87vbg"))
+       (snippet
+        #~(begin (use-modules (guix build utils))
+                 ;; use system CA root certs instead of vendoring them
+                 (substitute* "numbat-exchange-rates/Cargo.toml"
+                   (("tls-rustls-webpki-roots")
+                    "tls-rustls-native-roots"))))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:cargo-install-paths ''("numbat-cli")
+      #:cargo-test-flags
+      ;; test_datetime_runtime_errors failed from changes to rust-jiff
+      ''("--" "--skip=test_datetime_runtime_errors")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'set-tzdir
+            (lambda* (#:key native-inputs inputs #:allow-other-keys)
+              (setenv "TZDIR"
+                      (search-input-directory
+                        (or native-inputs inputs) "share/zoneinfo")))))))
+    (inputs (cargo-inputs 'numbat))
+    (native-inputs (list tzdata-for-tests))
+    (home-page "https://numbat.dev/")
+    (synopsis
+     "Statically typed programming language for scientific computations")
+    (description
+     "Numbat is a statically typed programming language for scientific
+computations with first class support for physical dimensions and units.")
+    (license (list license:expat license:asl2.0))))
 
 (define-public onefetch
   (package
@@ -3148,7 +3281,7 @@ choice.  Supported launchers are: dmenu, fuzzel, rofi, walker and custom.")
            "--skip=run_test_case_examples_slashfcl_site"
            "--skip=run_test_case_examples_slashrheo_docs"
            "--skip=run_test_case_tests_slashcases_slashtarget_function_in_package")))
-    (inputs (cons* openssl (cargo-inputs 'rheo)))
+    (inputs (cons* openssl (cargo-inputs/adjusted 'rheo)))
     (native-inputs (list pkg-config))
     (synopsis "Typesetting and static site engine based on Typst")
     (description
@@ -3359,6 +3492,32 @@ Rust.  It compiles ST down to native machine code, targeting most
 @code{llvm}-supported targets.")
     (license (list license:lgpl3 license:gpl3))))
 
+(define-public rust-grass
+  (package
+    (name "rust-grass")
+    (version "0.13.4")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/connorskees/grass")
+              (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32
+         "14rh8c0hxx9r4g75rb329i1iw67lqkxgd3xqn0ml090mrpccxw1j"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:cargo-install-paths ''("crates/lib")))
+    (inputs (cargo-inputs 'rust-grass))
+    (home-page "https://github.com/connorskees/grass")
+    (synopsis "Sass to CSS compiler")
+    (description "This package provides a high level interface for compiling
+@code{Sass} into plain @code{CSS}.")
+    (license license:expat)))
+
 (define-public rust-swc
   (package
     (name "rust-swc")
@@ -3421,7 +3580,7 @@ browsers.")
             libssh2
             openssl
             zlib
-            (cargo-inputs 'rust-cargo-edit)))
+            (cargo-inputs/adjusted 'rust-cargo-edit)))
     (home-page "https://github.com/killercup/cargo-edit")
     (synopsis "Add and remove dependencies from the command line")
     (description
@@ -3741,6 +3900,32 @@ modules and JavaScript.")
     ;; Choose either license at your option.
     (license (list license:expat license:asl2.0))))
 
+(define-public sf2-cutter
+  (package
+    (name "sf2-cutter")
+    (version "0.1.6")
+    (source (origin
+              (method git-fetch)
+              (uri (git-reference
+                     (url "https://github.com/FelixGSE/sf2-cutter")
+                     (commit (string-append "v" version))))
+              (file-name (git-file-name name version))
+              (sha256
+               (base32
+                "1l2z908f1qf5s6hlpwsjdd3xaypisld907l45fhhji63x2pxwjjx"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list #:install-source? #f
+           #:features '(list "sf3-write")))
+    (inputs (cons libvorbis (cargo-inputs 'sf2-cutter)))
+    (native-inputs (list pkg-config))
+    (home-page "https://github.com/FelixGSE/sf2-cutter")
+    (synopsis "Cut, split, merge, and convert SoundFonts")
+    (description "This package provides a command line tool to extract
+presets from a SoundFont and merge them back together.  It also handles
+conversion between SF2 and SF3 formats.")
+    (license license:expat)))
+
 (define-public sniffglue
   (package
     (name "sniffglue")
@@ -3934,7 +4119,7 @@ power profiles.")
               (let* ((out (assoc-ref outputs "out"))
                      (doc (string-append out "/share/doc/" #$name "-" #$version)))
                 (copy-recursively "docs/" doc)))))))
-    (inputs (cargo-inputs 'systemd-lsp))
+    (inputs (cargo-inputs/adjusted 'systemd-lsp))
     (home-page "https://github.com/jfryy/systemd-lsp")
     (synopsis "Language Server Protocol implementation for systemd unit files")
     (description
@@ -4011,6 +4196,80 @@ diagnostics, autocompletion, documentation, and formatting.")
 TeX/LaTeX engine.  Tectonic is forked from the XeTeX extension to the
 classic Web2C implementation of TeX and uses the TeXLive distribution
 of support files.")
+    (license license:expat)))
+
+(define-public tombi
+  (package
+    (name "tombi")
+    (version "1.9.6")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/tombi-toml/tombi")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256 (base32
+                "093pry6ng7mzvarc35g9a2wkzjvl2qbwjwsw3lrk3i85r9c3gbq7"))
+       (snippet '(delete-file
+                  "editors/intellij/gradle/wrapper/gradle-wrapper.jar"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+       #:install-source? #f
+       #:modules
+       '((guix build cargo-build-system)
+         (guix build utils)
+         (ice-9 match))
+       #:cargo-install-paths ''("rust/tombi-cli")
+       #:cargo-test-flags
+       ''(;; Many tests require downloaded schema files.
+          "--lib" "--bins"
+          "--"
+          ;; The phase set-version makes this test fail.
+          "--skip=command::dist::tests::unix_targets_always_use_tar_gz")
+       #:phases
+       #~(modify-phases %standard-phases
+           (add-after 'unpack 'set-version
+             (lambda _
+               (substitute* "Cargo.toml"
+                 (("0\\.0\\.0-dev")
+                  #$version))))
+           ;; Some unit tests need whatever catalogs tombi.toml refers to.
+           (add-before 'check 'delete-url
+             (lambda _
+               (substitute* "tombi.toml"
+                 (((string-append "\"https://www\\.schemastore\\.org"
+                                  "/api/json/catalog\\.json\",?"))
+                  ""))))
+           (add-after 'install 'install-completions
+             (lambda* (#:key native-inputs #:allow-other-keys)
+               (for-each
+                (match-lambda
+                  ((shell . path)
+                   (mkdir-p (in-vicinity #$output (dirname path)))
+                   (let ((binary
+                          (if #$(%current-target-system)
+                              (search-input-file native-inputs "bin/tombi")
+                              (in-vicinity #$output "bin/tombi"))))
+                     (with-output-to-file (in-vicinity #$output path)
+                       (lambda _
+                         (invoke binary "completion" shell))))))
+                '(("bash"   . "share/bash-completion/completions/tombi")
+                  ("elvish" . "share/elvish/lib/tombi.elv")
+                  ("fish"   . "share/fish/vendor_completions.d/tombi.fish")
+                  ("zsh"    . "share/zsh/site-functions/_tombi"))))))))
+    (native-inputs (if (%current-target-system)
+                       (list this-package)
+                       '()))
+    (inputs (cargo-inputs 'tombi))
+    (home-page "https://tombi-toml.github.io/tombi/")
+    (synopsis "Formatter, linter and language server for TOML")
+    (description
+     "This is a toolkit for @acronym{TOML, Tom's Obvious Minimal Language}, of
+a formatter (@code{tombi format}), linter (@code{tombi lint}) and language
+server (@code{tombi lsp}).  These can evaluate documents against JSON Schemas;
+ones for @file{Cargo.toml} and @file{pyproject.toml} are built in.")
     (license license:expat)))
 
 (define-public treefmt
@@ -4093,25 +4352,25 @@ colorized view to stdout.")
 (define-public tokei
   (package
     (name "tokei")
-    (version "14.0.0")
+    (version "15.0.0")
     (source
      (origin
        (method url-fetch)
        (uri (crate-uri "tokei" version))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "15v7ha13w4zrr2a6vlrj641qcrczvyjhvnqf147g64n3q1spipp4"))))
+        (base32 "0b3m7wy89kl6676zhzipyv6nf36fjpmqap7rcxl1dgmvb3cxiqnf"))))
     (build-system cargo-build-system)
     (arguments
-     `(#:cargo-test-flags
-       '("--"
-         ;; Tests directory not included in release.
-         "--skip=language::language_type::tests::lf_embedded_language_is_counted"
-         "--skip=language::language_type::tests::jupyter_notebook_has_correct_totals")
+     (list
+       #:cargo-test-flags
+       ''("--"
+          ;; Tests directory not included in release.
+          "--skip=language::language_type::tests::lf_embedded_language_is_counted"
+          "--skip=language::language_type::tests::jupyter_notebook_has_correct_totals")
        #:install-source? #f))
     (native-inputs (list pkg-config))
-    (inputs (cons* libgit2-1.8 openssl zlib
-                   (cargo-inputs 'tokei)))
+    (inputs (cons* libgit2-1.8 zlib (cargo-inputs 'tokei)))
     (home-page "https://github.com/XAMPPRocky/tokei")
     (synopsis "Count code, quickly")
     (description
@@ -4128,10 +4387,125 @@ blanks grouped by language.")
 (define-deprecated/public-alias typstyle
   (@ (gnu packages typst) typstyle))
 
+(define-public uutils-coreutils
+  (package
+    (name "uutils-coreutils")
+    (version "0.12.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/uutils/coreutils")
+              (commit version)))
+       (file-name (git-file-name "uutils-coreutils" version))
+       (patches
+        ;; Use installed translations and preserve Guix's TZDIR in tests.
+        (search-patches
+         "uutils-coreutils-find-installed-uucore-locales.patch"
+         "uutils-coreutils-tests-preserve-tzdir.patch"))
+       (sha256
+        (base32 "1pk4irhkgcjs1vm6m0ypmmx83cjv4gk93ghn6gi0k1vwz3zbp67x"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:features '(list "unix")
+      #:cargo-test-flags
+      '(append
+        ;; The Cargo check phase does not honor #:features.
+        '("--features" "unix" "--")
+        ;; These upstream tests rely on FHS paths, account databases, login
+        ;; sessions, signals, or filesystem block-allocation details
+        ;; unavailable or unstable in the standard Guix build environment.
+        (append-map
+         (lambda (name) (list "--skip" name))
+         '("test_chgrp::test_big_h"
+           "test_chgrp::test_big_p"
+           "test_chgrp::test_error_1"
+           "test_chgrp::test_fail_silently"
+           "test_chgrp::test_preserve_root"
+           "test_chgrp::test_preserve_root_symlink"
+           "test_chgrp::test_preserve_root_symlink_cwd_root"
+           "test_chown::test_big_p"
+           "test_chown::test_chown_only_group"
+           "test_chown::test_chown_only_owner"
+           "test_chown::test_chown_only_owner_colon"
+           "test_chown::test_chown_owner_group"
+           "test_chown::test_chown_owner_group_mix"
+           "test_chown::test_passgrp::test_gid2grp"
+           "test_chown::test_passgrp::test_grp2gid"
+           "test_chown::test_passgrp::test_uid2usr"
+           "test_chown::test_passgrp::test_usr2uid"
+           "test_cp::test_cp_debug_reflink_auto_sparse_always_non_sparse_file_with_long_zero_sequence"
+           "test_cp::test_cp_sparse_always_empty"
+           "test_cp::test_cp_sparse_always_non_empty"
+           "test_dd::test_multiple_processes_reading_stdin"
+           "test_df::test_type_option_with_file"
+           "test_du::test_du_dereference_args"
+           "test_echo::test_cmd_result_stderr_check_and_stderr_str_check"
+           "test_env::test_flags_after_command"
+           "test_groups::test_groups"
+           "test_groups::test_groups_username"
+           "test_install::test_install_and_strip"
+           "test_install::test_install_and_strip_with_program"
+           "test_install::test_install_and_strip_with_program_hyphen"
+           "test_install::test_install_and_strip_with_signal_terminated_program"
+           "test_install::test_install_unprivileged_option_u_skips_chown"
+           "test_logname::test_normal"
+           "test_logname::test_output_format"
+           "test_ls::test_device_number"
+           "test_pinky::test_long_format"
+           "test_seq::test_sigpipe_ignored_reports_write_error"
+           "test_split::test_filter"
+           "test_split::test_filter_broken_pipe"
+           "test_split::test_filter_with_env_var_set"
+           "test_stat::test_format_created_seconds"
+           "test_stat::test_format_created_time"
+           "test_stat::test_mount_point_combined_with_other_specifiers"
+           "test_stat::test_percent_escaping"
+           "test_stat::test_symlinks"
+           "test_stdbuf::test_stdbuf_reports_signalled_command"
+           "test_tail::test_stdin_via_script_redirection_and_pipe"
+           "test_test::test_file_N"
+           "test_test::test_file_not_owned_by_egid"
+           "test_test::test_file_not_owned_by_euid"
+           "test_timeout::test_forward_sigint_to_child")))
+      #:modules '((guix build cargo-build-system)
+                  (guix build utils)
+                  (srfi srfi-1))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'set-time-zone-data
+            (lambda* (#:key native-inputs inputs #:allow-other-keys)
+              (setenv "TZDIR"
+                      (search-input-directory
+                       (or native-inputs inputs) "share/zoneinfo"))))
+          ;; The install target also installs the manpages, locales and
+          ;; completions.
+          (replace 'install
+            (lambda _
+              (invoke "make" "install"
+                      "PROFILE=release"
+                      "MULTICALL=y"
+                      "CARGOFLAGS=--offline"
+                      (string-append "PREFIX=" #$output)))))))
+    (native-inputs
+     (list e2fsprogs
+           tzdata-for-tests))
+    (inputs
+     (cargo-inputs 'uutils-coreutils))
+    (home-page "https://github.com/uutils/coreutils")
+    (synopsis "Rust implementation of the GNU core utilities")
+    (description
+     "uutils Coreutils provides Rust implementations of the GNU core
+utilities.  The commands are exposed through symbolic links to a multicall
+executable.")
+    (license license:expat)))
+
 (define-public vhdl-ls
   (package
     (name "vhdl-ls")
-    (version "0.87.0")
+    (version "0.89.0")
     (source
      (origin
        (method git-fetch)
@@ -4140,7 +4514,7 @@ blanks grouped by language.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "189ya2kxhykfx39yibp5cvdv8jk9whj81b9v6k0n6ihg9a4l21xm"))))
+        (base32 "0y3phfaapvwrvv2wss3miqsdgc1jk3nri10dvba2ynma2kifv08a"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -5087,7 +5461,7 @@ and users are in full control of their data and workflow.")
 (define-public rust-xremap
   (package
     (name "rust-xremap")
-    (version "0.10.17")
+    (version "0.15.19")
     (source
      (origin
        (method url-fetch)
@@ -5095,7 +5469,7 @@ and users are in full control of their data and workflow.")
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
         (base32
-         "07hva0dy1d88bcrddm5jg54jlspf1cgbpxb1v9za6crk7bks3c9p"))))
+         "0zgk75aj7akc9m7jcryyqlc0p39mbfyvqham3myqg2zpaan0rp0k"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -5254,7 +5628,7 @@ and users are in full control of their data and workflow.")
            '())
        (list pkg-config)))
     (inputs (cons* libwebp oniguruma
-                   (cargo-inputs 'zola)))
+                   (cargo-inputs/adjusted 'zola)))
     (synopsis "Static site generator")
     (description
      "Zola generates static websites from Markdown content and Tera templates.

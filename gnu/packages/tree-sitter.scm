@@ -1263,9 +1263,9 @@ which will be used as a snippet in origin."
 (define-public tree-sitter-markdown
   (tree-sitter-grammar
    "markdown" "Markdown (CommonMark Spec v0.30)"
-   "0vz9r1dbbdj8vwf45izmbajhjbl98ww2dvlk1faqy33kx7plsiar"
-   "0.5.3"
-   #:repository-url "https://github.com/MDeiml/tree-sitter-markdown"
+   "15r7dgb0zbw6ybwqyhak10h86pc6ypvwah3p58d77sidvy448gpi"
+   "0.5.4"
+   #:repository-url "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
    #:grammar-directories '("tree-sitter-markdown"
                            "tree-sitter-markdown-inline")
    #:get-cleanup-snippet
@@ -1905,8 +1905,8 @@ which will be used as a snippet in origin."
 (define-public tree-sitter-systemverilog
   (tree-sitter-grammar
    "systemverilog" "SystemVerilog"
-   "1qmdhd0ln6zhrwj1zpc96ws0x2gdb9fkfk7fwp1zjvkz6fkjc3la"
-   "0.4.0"
+   "1mfkmknkadaf6n408i19dw6xzgzszrg5dg338pqvzrmphhw5g1hc"
+   "0.5.0"
    #:repository-url "https://github.com/gmlarumbe/tree-sitter-systemverilog"))
 
 (define-public tree-sitter-tablegen
@@ -2078,42 +2078,9 @@ files.")))
 (define-public tree-sitter-vhdl
   (tree-sitter-grammar
    "vhdl" "VHDL"
-   "11q2sxac26mn00a7k4vy1wgd6bhh0v0p8arj9r8zb9phn3sqwwjm"
-   "2.0.0"
+   "1rrf1bvnf3bdvgxxy8rrpjy9jmj2gmdipx0l0mg7ffhagc9ipig0"
+   "2.1.1"
    #:repository-url "https://github.com/jpt13653903/tree-sitter-vhdl"))
-
-;;; TODO: Remove this package when emacs-vhdl-ts-mode switches to jpt13653903.
-;;; We keep old one as alemuller is still required by emacs-vhdl-ts-mode.
-;;; See:
-;;; https://github.com/gmlarumbe/vhdl-ts-mode/issues/17
-(define-public tree-sitter-vhdl-0
-  (let ((version "0.1.1") ; In package.json, but untagged
-        (commit "a3b2d84990527c7f8f4ae219c332c00c33d2d8e5")
-        (revision "0"))
-    (tree-sitter-grammar
-     "vhdl" "VHDL"
-     "0gz2b0qg1jzi2q6wgj6k6g35kmni3pqglq4f5kblkxx909463n8a"
-     (git-version version revision commit)
-     #:repository-url "https://github.com/alemuller/tree-sitter-vhdl"
-     #:commit commit
-     #:get-cleanup-snippet
-     (lambda (grammar-directories)
-       #~(begin
-           (use-modules (guix build utils))
-           ;; FIXME: Language not found.
-           (delete-file-recursively "test/highlight")
-           ;; Fix a query error in the highlight.scm query test. This would be
-           ;; easier with a patch, but this works too, and we still get to use
-           ;; tree-sitter-grammar. The fix is taken from here:
-           ;; https://github.com/n8tlarsen/tree-sitter-vhdl/commit/dabf157c6bb7220d72d3ceba0ce1abd90bf62187
-           ;; This is a documented issue that has not been resolved for nearly 2
-           ;; years.
-           ;; https://github.com/alemuller/tree-sitter-vhdl/issues/2
-           (substitute* "queries/highlights.scm"
-             (("\\(integer_decimal\n") "(integer_decimal)\n")
-             (("\\(integer\\)") "")
-             (("\"0\")") "\"0\""))
-           #$(tree-sitter-delete-generated-files grammar-directories))))))
 
 (define-public tree-sitter-vim
   (tree-sitter-grammar "vim"

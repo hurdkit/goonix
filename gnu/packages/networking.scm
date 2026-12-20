@@ -974,54 +974,6 @@ at the link-layer level.")
 (define-public nng
   (package
     (name "nng")
-    (version "1.5.2")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/nanomsg/nng")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1sap0iny3z9lhmaiassv8jc399md1307y32xxx3mrr74jcpcrf59"))))
-    (build-system cmake-build-system)
-    (arguments
-     `(#:configure-flags
-       (list "-DNNG_ENABLE_COVERAGE=ON"
-             "-DNNG_ENABLE_TLS=ON"
-             "-DBUILD_SHARED_LIBS=ON")
-       #:phases
-       (modify-phases %standard-phases
-         (add-after 'unpack 'disable-failing-tests
-           (lambda _
-             ;; These tests require network access.
-             (substitute* "tests/CMakeLists.txt"
-               (("add_nng_test1\\(httpclient 60 NNG_SUPP_HTTP\\)") "")
-               (("add_nng_test\\(tls 60\\)") ""))
-             (substitute* "src/platform/CMakeLists.txt"
-               (("nng_test\\(platform_test\\)") "")
-               (("nng_test\\(resolver_test\\)") ""))
-             (substitute* "src/sp/transport/tcp/CMakeLists.txt"
-               (("nng_test\\(tcp_test\\)") ""))
-             (substitute* "src/sp/transport/ws/CMakeLists.txt"
-               (("nng_test_if\\(WS_ON ws_test\\)") ""))
-             (substitute* "src/supplemental/websocket/CMakeLists.txt"
-               (("nng_test\\(wssfile_test\\)") "")))))))
-    (native-inputs (list oksh))
-    (inputs (list mbedtls-lts))
-    (synopsis "Lightweight messaging library")
-    (description "NNG project is a rewrite of the scalability protocols library
-known as libnanomsg, and adds significant new capabilities, while retaining
-compatibility with the original.  It is a lightweight, broker-less library,
-offering a simple API to solve common recurring messaging problems, such as
-publish/subscribe, RPC-style request/reply, or service discovery.")
-    (home-page "https://nng.nanomsg.org/")
-    (license license:expat)))
-
-(define-public nng-1.11
-  (package
-    (inherit nng)
-    (name "nng")
     (version "1.11")
     (source
      (origin
@@ -1032,6 +984,7 @@ publish/subscribe, RPC-style request/reply, or service discovery.")
        (file-name (git-file-name name version))
        (sha256
         (base32 "1l4rxwnc9knndwmy7xg53adyrm17ld7c5gxwm7vgfmgfy0my4zy8"))))
+    (build-system cmake-build-system)
     (arguments
      (list
       ;; At least on aarch64-linux, running tests in parallel leads to ports
@@ -1061,7 +1014,20 @@ publish/subscribe, RPC-style request/reply, or service discovery.")
                (("nng_test\\(wssfile_test\\)") ""))
              ;; expected Address invalid (15), got Try again (8)
              (substitute* "src/sp/transport/tls/CMakeLists.txt"
-               (("nng_test_if\\(NNG_ENABLE_TLS tls_tran_test\\)") "")))))))))
+               (("nng_test_if\\(NNG_ENABLE_TLS tls_tran_test\\)") "")))))))
+    (native-inputs (list oksh))
+    (inputs (list mbedtls-3))
+    (synopsis "Lightweight messaging library")
+    (description "NNG project is a rewrite of the scalability protocols library
+known as libnanomsg, and adds significant new capabilities, while retaining
+compatibility with the original.  It is a lightweight, broker-less library,
+offering a simple API to solve common recurring messaging problems, such as
+publish/subscribe, RPC-style request/reply, or service discovery.")
+    (home-page "https://nng.nanomsg.org/")
+    (license license:expat)))
+
+;; Deprecated on 2026-11-20.
+(define-deprecated-package nng-1.11 nng)
 
 (define-public nanomsg
   (package
@@ -2994,6 +2960,52 @@ the bandwidth, loss, and other parameters.")
                    license:ncsa              ; src/{units,iperf_locale,tcp_window_size}.c
                    license:expat             ; src/{cjson,net}.[ch]
                    license:public-domain)))) ; src/portable_endian.h
+
+(define-public fireperf
+  (package
+    (name "fireperf")
+    (version "0.4.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://git.ipfire.org/pub/git/fireperf.git")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0xl3wa6x6srrfwxhii7dmmn1a1jq6f3v5k77k7j361qk4z6y3bly"))))
+    (build-system gnu-build-system)
+    (arguments
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-source-shebangs 'patch-shell-paths
+            (lambda* (#:key inputs #:allow-other-keys)
+              (substitute* "tests/zerocopy.sh"
+                (("/bin/bash")
+                 (search-input-file inputs "/bin/bash"))))))))
+    (inputs (list ncurses liburing))
+    (native-inputs (list bash ;tests/iperf.sh needs net indirections.
+                         automake
+                         autoconf
+                         libtool
+                         pkg-config
+                         iperf
+                         python-minimal
+                         gettext-minimal
+                         intltool
+                         asciidoc
+                         libxslt
+                         docbook-xsl
+                         docbook-xml))
+    (home-page "https://www.ipfire.org/fireperf")
+    (synopsis "@code{iperf}-compatible network performance benchmarking tool")
+    (description
+     "@code{fireperf} is a @code{iperf3}-compatible network performance benchmarking
+tool, providing a TUI to view test progress and results.  It uses fewer resources than
+@code{iperf} to send the same amount of data, and the @code{fireperf} server can
+handle multiple client connections at once.")
+    (license license:gpl3+)))
 
 (define-public nethogs
   (package

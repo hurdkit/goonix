@@ -350,7 +350,7 @@ Conferencing} and @acronym{ICB, Internet Citizen's Band}.")
 (define-public weechat
   (package
     (name "weechat")
-    (version "4.10.3")
+    (version "4.10.5")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -359,7 +359,7 @@ Conferencing} and @acronym{ICB, Internet Citizen's Band}.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "02kidvd3wpiwcm335aylb6bnrziin3x51ylpi9rjy2v5g522vfnl"))))
+                "1wr8pymnc415x6i6gmzvimkcwksls7s5cj7g6rvvgdcl09diilm6"))))
     (build-system cmake-build-system)
     (outputs '("out" "doc"))
     (native-inputs

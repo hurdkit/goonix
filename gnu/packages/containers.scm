@@ -120,7 +120,7 @@
 (define-public go-github-com-checkpoint-restore-checkpointctl
   (package
     (name "go-github-com-checkpoint-restore-checkpointctl")
-    (version "1.6.0")
+    (version "1.7.0")
     (source
      (origin
        (method git-fetch)
@@ -129,14 +129,10 @@
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1xw9pzibygb1l8dw0acyjlbb6lryjsxgsk7y02c6bn3rz4i027nx"))
+        (base32 "05w6g7v4xa9n1ih5p9f5cbz5xxcgfcv1dj2zwwvfzjm7x7ian0mq"))
        (snippet
-        #~(begin
-            (use-modules (guix build utils))
-            (delete-file-recursively "vendor")
-            (substitute* (find-files "." "\\.go$")
-              ;; See: <https://github.com/checkpoint-restore/checkpointctl/issues/233>.
-              (("github.com/containers/storage") "go.podman.io/storage"))))))
+        #~(begin (use-modules (guix build utils))
+                 (delete-file-recursively "vendor")))))
     (build-system go-build-system)
     (arguments
      (list
@@ -145,12 +141,16 @@
       ;; metadata_fifo_test.go:135: failed to create Unix socket <...>.
       #:test-flags #~(list "-skip" "TestOpenRegularFileRejectsUnixSocket")))
     (native-inputs
-     (list go-github-com-spf13-cobra))
+     (list go-github-com-spf13-cobra
+           go-google-golang-org-protobuf))
     (propagated-inputs
      (list go-github-com-checkpoint-restore-go-criu-v8
+           go-github-com-cyphar-filepath-securejoin
            go-github-com-opencontainers-runtime-spec
+           go-github-com-pierrec-lz4-v4
            go-github-com-xlab-treeprint
-           go-go-podman-io-storage))
+           go-go-podman-io-storage
+           go-golang-org-x-sys))
     (home-page "https://github.com/checkpoint-restore/checkpointctl")
     (synopsis "Tool for in-depth analysis of container checkpoints")
     (description
@@ -237,7 +237,7 @@ loading Compose files as specified by the
 (define-public go-github-com-containerd-accelerated-container-image
   (package
     (name "go-github-com-containerd-accelerated-container-image")
-    (version "1.4.3")
+    (version "1.4.5")
     (source
      (origin
        (method git-fetch)
@@ -246,10 +246,10 @@ loading Compose files as specified by the
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "086ywdk8mnqnjj3a07ggcyf52cqqsr8cbx2iw2qrncd1slb9l0vv"))
+        (base32 "15plpqbx830j0pv69ki9am3aia6ncxhg420297z7id719lmgr967"))
        (modules '((guix build utils)))
-        (snippet
-         #~(begin
+       (snippet
+        #~(begin
             ;; It requires Windows-only packages in check phase
             ;; (go-github-com-microsoft-hcsshim)
             (delete-file-recursively "cmd/ctr")))))
@@ -2183,7 +2183,7 @@ overlaybd image
 (define-public buildah
   (package
     (name "buildah")
-    (version "1.44.1")
+    (version "1.46.1")
     (source
      (origin
        (method git-fetch)
@@ -2191,7 +2191,7 @@ overlaybd image
              (url "https://github.com/containers/buildah")
              (commit (string-append "v" version))))
        (sha256
-        (base32 "0ivy7i0pqzhpsnd38l9favi32vgm0xcsn5bg4cxxqg6yzgw0fshh"))
+        (base32 "1n6apm338czzygfrxwvgx658a0mh50ra5kiai1hyjxy5gskv19pb"))
        (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (arguments
@@ -2333,7 +2333,7 @@ as created by Podman, CRI-O and containerd.")))
 (define-public cni-plugins
   (package
     (name "cni-plugins")
-    (version "1.9.1")
+    (version "1.10.0")
     (source
      (origin
        (method git-fetch)
@@ -2342,10 +2342,7 @@ as created by Podman, CRI-O and containerd.")))
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "12z6w2jk6xgfiwdxys7skpkxldz1cgaa7scgfcr90lsghay59s6w"))
-       (snippet
-        #~(begin (use-modules (guix build utils))
-                 (delete-file-recursively "vendor")))))
+        (base32 "0f3446777lrlz5pvmswviwrzxiwbbwqv9y8rjvcwkxw0dzqmh3r5"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -2580,7 +2577,7 @@ defined in a per-project configuration file.")
 (define-public crun
   (package
     (name "crun")
-    (version "1.30.1")
+    (version "1.31")
     (source
      (origin
        (method git-fetch)
@@ -2590,7 +2587,7 @@ defined in a per-project configuration file.")
               (recursive? #t)))
        (sha256
         (base32
-         "0xcplka3n3blj7yycdxc0v9231fbcpbhn2kx9vdysa5p13bv1hvh"))
+         "1cqz61xadpjd4zgbh21k4cwl95cqds0x0jby8kj3zdzyxrrl69wc"))
        (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (arguments
@@ -2637,7 +2634,7 @@ Container Runtime fully written in C.")
 (define-public distrobox
   (package
     (name "distrobox")
-    (version "1.8.2.4")
+    (version "1.8.2.5")
     (source
      (origin
        (method git-fetch)
@@ -2645,7 +2642,7 @@ Container Runtime fully written in C.")
              (url "https://github.com/89luca89/distrobox")
              (commit version)))
        (sha256
-        (base32 "07kqgr5diwvkks3fn1r0nnpfqq6gngqyx4x7lxs06ri6g0a4knvf"))
+        (base32 "1jzd3zhvrkibjql4a4r1g09cvlkgbzhg2hdaj5qwmbn7jh3jv8xj"))
        (file-name (git-file-name name version))))
     (build-system copy-build-system)
     (arguments
@@ -3375,7 +3372,11 @@ specifications from the docs/spec/api.md.tmpl file.
               (when tests?
                 (invoke
                  "guile" "-L" "./modules" "-s" "tests/test-compose.scm")))))))
-    (native-inputs (list guile-3.0))
+    ;; Compile with the same Guile that guix was built with to avoid
+    ;; incompatible bytecode to be loaded.
+    (native-inputs
+     (list
+      (lookup-package-native-input (this-package-input "guix") "guile")))
     ;; Avoid setting propagated so that we use the user’s profile.
     (inputs (list guix guile-dotenv guile-yamlpp))
     (synopsis "Guix' docker compose compatibility layer")
@@ -3416,7 +3417,7 @@ Guix machinery.")
 (define-public libslirp
   (package
     (name "libslirp")
-    (version "4.9.4")
+    (version "4.9.7")
     (source
      (origin
        (method git-fetch)
@@ -3424,7 +3425,7 @@ Guix machinery.")
              (url "https://gitlab.freedesktop.org/slirp/libslirp")
              (commit (string-append "v" version))))
        (sha256
-        (base32 "19f1p37b4ybqbgk817g3sqhdvr1gl3d1063hj7zg1jqa301s2afw"))
+        (base32 "0pplahxmy8l795nf2xpg9gdlwg7szyv9gshsaaps2sz8nkcrj2m6"))
        (file-name (git-file-name name version))))
     (build-system meson-build-system)
     (propagated-inputs
@@ -3518,7 +3519,7 @@ Layer-4 sockets.")
 (define-public podman
   (package
     (name "podman")
-    (version "6.1.4")
+    (version "6.2.1")
     (outputs '("out" "docker"))
     (properties
      `((output-synopsis "docker" "docker alias for podman")))
@@ -3529,7 +3530,7 @@ Layer-4 sockets.")
              (url "https://github.com/podman-container-tools/podman")
              (commit (string-append "v" version))))
        (sha256
-        (base32 "1qz94yyccqgsnpg7c1azldk01l5hvc1m61s62j1m3a4ih8vg2cs5"))
+        (base32 "1lgw6k5phf9x391viv00vh57dvd5m5n6zgbj0lxxrkd65z85si1h"))
        (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (arguments
@@ -3777,7 +3778,7 @@ Open Container Initiative specification.")))
 (define-public skopeo
   (package
     (name "skopeo")
-    (version "1.24.1")
+    (version "1.25.1")
     (source
      (origin
        (method git-fetch)
@@ -3786,7 +3787,7 @@ Open Container Initiative specification.")))
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "00hx4j2zff9j3lq5yc4ybiqrk64b4xi6r9n8j267d05imyirpclc"))
+        (base32 "0m8kzdqqslw0lg327pblhmalnwjlhnqk1j7jps8c56a1rmdif7rm"))
        (snippet
         #~(begin
             (use-modules (guix build utils))

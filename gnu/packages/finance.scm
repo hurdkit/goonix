@@ -1328,13 +1328,7 @@ Ledger Blue/Nano S.")
                           "test_legacy_basic"
                           "test_unsigned"
                           "test_vendor_header")
-                    " and not "))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'relax-requirements
-            (lambda _
-              (substitute* "pyproject.toml"
-                (("platformdirs>=4.4.0") "platformdirs")))))))
+                    " and not "))))
     (propagated-inputs
      (list python-click
            python-construct
@@ -1572,13 +1566,16 @@ features:
 (define-public python-stdnum
   (package
     (name "python-stdnum")
-    (version "2.1")
+    (version "2.2")
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "python_stdnum" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/arthurdejong/python-stdnum")
+              (commit version)))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0yir8hka3vmpk0qhiaffagkdjg3mjgai808s0razsggbd5cn80bb"))))
+        (base32 "1k03pgnh3diai8bayszlhh3kk0mi3mibc63fy8wznfg0sq7ndxaz"))))
     (build-system pyproject-build-system)
     (native-inputs (list python-pytest python-setuptools))
     (home-page "https://arthurdejong.org/python-stdnum/")
@@ -2513,18 +2510,16 @@ files.")
 (define-public python-qrbill
   (package
     (name "python-qrbill")
-    ;; Version 1.2.0 is broken.
-    ;; See: <https://github.com/claudep/swiss-qr-bill/issues/108>.
-    (version "1.1.0")
+    (version "1.3.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url "https://github.com/claudep/swiss-qr-bill")
+              (url "https://codeberg.org/claudep/swiss-qr-bill")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1zsb90bvw62q4miv9wzarfkm4f6p2aivx4nnwxplpyjg73kylqqs"))))
+        (base32 "0s7z68i5qg4wg4vmzjrn9wpl2am9808p3gcp2nqzga60ccx2hvl9"))))
     (build-system pyproject-build-system)
     (native-inputs
      (list python-pytest
@@ -2534,7 +2529,7 @@ files.")
            python-stdnum
            python-qrcode
            python-svgwrite))
-    (home-page "https://github.com/claudep/swiss-qr-bill")
+    (home-page "https://codeberg.org/claudep/swiss-qr-bill")
     (synopsis "Python library and application for generating Swiss QR-bills")
     (description
      "@code{qrbill} generates Swiss QR-bill payment slips.

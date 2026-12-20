@@ -3027,39 +3027,29 @@ patches that can be used with softsynths such as Timidity and WildMidi.")
 (define-public freepats-gm
   (package
     (name "freepats-gm")
-    (version "20210329")
+    (version "20221026")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://freepats.zenvoid.org/SoundSets/"
-                                  "FreePats-GeneralMIDI/FreePatsGM-SF2-"  version ".7z"))
+                                  "FreePats-GeneralMIDI/"
+                                  "FreePatsGM-SF2-"  version ".7z"))
               (sha256
                (base32
-                "19a1mp9yi33j2zff4mjvhrjz97dwwgjwzfdlf84j9xyydhx0crhc"))))
-    (build-system trivial-build-system)
-    (native-inputs
-     `(("p7zip" ,p7zip)))
+                "0pa1npwa7rhf07m3f77828jh45drlqdgk6qip9ndhfhyhmvwgxf2"))))
+    (build-system copy-build-system)
     (arguments
-     `(#:modules ((guix build utils))
-       #:builder
-       (let ((dir (string-append "FreePatsGM-SF2-" ,version))
-             (file (string-append "FreePatsGM-" ,version ".sf2"))
-             (out (string-append %output "/share/soundfonts"))
-             (doc (string-append %output "/share/doc/freepats-gm-" ,version)))
-         (use-modules (guix build utils))
-         (invoke (string-append (assoc-ref %build-inputs "p7zip") "/bin/7z")
-                 "e" (assoc-ref %build-inputs "source")
-                 (string-append dir "/" file)
-                 (string-append dir "/gpl.txt")
-                 (string-append dir "/cc0.txt")
-                 (string-append dir "/readme.txt"))
-         (mkdir-p out)
-         (copy-file file (string-append out "/FreePatsGM.sf2"))
-         (mkdir-p doc)
-         (for-each
-          (lambda (file)
-            (copy-file file (string-append doc "/" file)))
-          (find-files "." "\\.txt$"))
-         #t)))
+     (list
+      #:install-plan
+      #~'((#$(string-append "FreePatsGM-" version ".sf2")
+           "share/soundfonts/FreePatsGM.sf2")
+          ("." #$(string-append "share/doc/freepats-gm-" version)
+           #:include-regexp ("\\.txt$")))
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'unpack
+            (lambda* (#:key inputs #:allow-other-keys)
+              (invoke "7z" "e" (assoc-ref inputs "source")))))))
+    (native-inputs (list 7zip))
     (home-page "https://freepats.zenvoid.org/SoundSets/general-midi.html")
     (synopsis "General MIDI sound set")
     (description "FreePats is a project to create a free (as in free software)
@@ -3731,6 +3721,72 @@ with applications that support them (e.g. PulseAudio).")
 implementation of the Open Sound Control (@dfn{OSC}) protocol.")
     (license license:lgpl2.1+)))
 
+(define-public polyphone
+  (package
+    (name "polyphone")
+    (version "2.6.0")
+    (source (origin
+              (method git-fetch)
+              (uri (git-reference
+                     (url "https://github.com/davy7125/polyphone")
+                     (commit version)))
+              (file-name (git-file-name name version))
+              (sha256
+               (base32 "0xjck99wsk96ic0af895j9fv19bxgrzv2b1p6j28bvcnnpa9rr14"))
+              (modules '((guix build utils)))
+              (patches (search-patches "polyphone-paranoid-audio.patch"))
+              (snippet
+               #~(with-directory-excursion "sources/lib"
+                   (for-each delete-file-recursively
+                             (list "_option_rtaudio"
+                                   "_option_rtmidi"
+                                   "_option_sfarklib"
+                                   "_option_stk"))))))
+    (build-system gnu-build-system)
+    (arguments
+     (list
+      #:configure-flags #~(list (string-append "PREFIX=" #$output))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-qmake
+            (lambda _
+              (substitute* "sources/polyphone.pro"
+                (("^DEFINES \\+= USE_LOCAL_RTAUDIO" all)
+                 (string-append "#" all))
+                ;; XXX: Remove when bumping rtaudio to 6.0
+                (("#(DEFINES \\+= RT_AUDIO_5_2)" all def)
+                 def))))
+          (replace 'configure
+            (lambda* (#:key configure-flags inputs native-inputs
+                 #:allow-other-keys)
+              (apply invoke "qmake"
+                     (append configure-flags
+                              (list "sources/polyphone.pro")))
+              (substitute* "Makefile"
+                (("[[:graph:]]+/bin/lrelease")
+                 (search-input-file (or native-inputs inputs)
+                                    "/bin/lrelease"))))))))
+    (inputs (list alsa-lib
+                  jack-1
+                  libsndfile
+                  libvorbis
+                  openssl
+                  pulseaudio            ; for rtaudio
+                  qtbase
+                  qtsvg
+                  rtaudio
+                  rtmidi
+                  sfarklib
+                  stk))
+    (native-inputs (list pkg-config qttools))
+    (home-page "https://www.polyphone.io/")
+    (synopsis "Create and refine soundfonts")
+    (description
+     "Polyphone lets you create soundfonts from your own recordings,
+refine existing ones, convert them to other formats and play them with its
+built-in synthesizer.")
+    (license license:gpl3+)))
+
 (define-public rtaudio
   (package
     (name "rtaudio")
@@ -4047,9 +4103,6 @@ library.  It supports almost the complete functionality of liblo, allowing you
 to send and receive OSC messages using a nice and simple Python API.  Also
 included are the command line utilities @code{send_osc} and @code{dump_osc}.")
     (license license:lgpl2.1+)))
-
-;; XXX: Deprecated on <2026-05-02>.
-(define-deprecated-package python-pyliblo python-pyliblo3)
 
 (define-public python-sofa
   (package
@@ -5001,6 +5054,29 @@ for \"realtime\" in the index of the Guix manual to learn how to achieve this
 using Guix System.")
     (license license:gpl2+)))
 
+(define-public timgm6mb
+  (package
+    (name "timgm6mb")
+    (version "20100822")
+    (source (origin
+              (method git-fetch)
+              (uri (git-reference
+                     (url "https://github.com/arbruijn/TimGM6mb")
+                     (commit (string-append "v" version))))
+              (file-name (git-file-name name version))
+              (sha256
+               (base32
+                "07wj6gxi0d04jhp2dyqqb0iwhpjf72f1r0dddmn7iixns4fq1q5i"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan #~'(("TimGM6mb.sf2" "share/soundfonts/"))))
+    (home-page "https://github.com/arbruijn/TimGM6mb")
+    (synopsis "Small, but complete GM SoundFont")
+    (description "TimGM6MB is a small (6 MB size) SoundFont covering all
+basic @acronym{GM, General MIDI} instruments.")
+    (license license:gpl2)))
+
 (define-public libshout-idjc
   (package
     (name "libshout-idjc")
@@ -5354,10 +5430,7 @@ the Turtle syntax.")
      `(#:tests? #f))                    ;no check target
     (inputs
      (list lv2
-           gtk+-2
-           gtk+
-           qtbase-5
-           qtx11extras))
+           gtk+))
     (native-inputs
      (list pkg-config))
     (home-page "https://drobilla.net/software/suil/")

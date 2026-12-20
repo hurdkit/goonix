@@ -5,7 +5,7 @@
 ;;; Copyright © 2017 Ricardo Wurmus <rekado@elephly.net>
 ;;; Copyright © 2017, 2019, 2022 Tobias Geerinckx-Rice <me@tobias.gr>
 ;;; Copyright © 2020 Guy Fleury Iteriteka <gfleury@disroot.org>
-;;; Copyright © 2021-2024 Efraim Flashner <efraim@flashner.co.il>
+;;; Copyright © 2021-2024, 2026 Efraim Flashner <efraim@flashner.co.il>
 ;;; Copyright © 2021, 2024 Maxim Cournoyer <maxim@guixotic.coop>
 ;;; Copyright © 2022 ( <paren@disroot.org>
 ;;; Copyright © 2022 Esther Flashner <esther@flashner.co.il>
@@ -34,7 +34,6 @@
   #:use-module (guix git-download)
   #:use-module (guix gexp)
   #:use-module (guix utils)
-  #:use-module ((guix build utils) #:hide (delete which))
   #:use-module (guix build-system)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system cmake)
@@ -310,6 +309,11 @@
                             "tests/sanitizers/msan_noerror.d"
                             "tests/sanitizers/msan_uninitialized.d")
                          #~())
+                  #$@(if (target-aarch64?)
+                         ;; See: .github/actions/4b-test-lit/action.yml
+                         #~("tests/debuginfo/nested_gdb.d"
+                            "tests/sanitizers/fuzz_basic.d")
+                         #~())
                   #$@(if (target-riscv64?)
                          #~("tests/dmd/codegen/simd_alignment.d"
                             "tests/dmd/compilable/test23705.d"
@@ -371,10 +375,7 @@
                                           #~())))
                   (run-tests "druntime integration tests"
                              (list "druntime-test")
-                             (list "druntime-test-runner"
-                                   #$@(if (target-aarch64?)
-                                          #~("druntime-test-exceptions-debug")
-                                          #~())))
+                             (list "druntime-test-runner"))
                   ;; Building these tests is very resource intensive, so
                   ;; limit the job count.
                   (run-tests
@@ -382,11 +383,7 @@
                    (list "phobos"
                          "etc\\.c\\."
                          "^std")
-                   (list #$@(if (target-aarch64?)
-                                #~("std.internal.math.gammafunction-.*shared"
-                                   "std.math.exponential-shared")
-                                #~())
-                         #$@(if (target-riscv64?)
+                   (list #$@(if (target-riscv64?)
                                 #~("std.internal.math.errorfunction-.*shared"
                                    "std.internal.math.gammafunction-.*shared"
                                    "std.math.exponential-.*shared"
@@ -518,7 +515,7 @@ This compiler is based on the DMD frontend version 2.112.1.")
     ;; and their names must have the same length to avoid corrupting the
     ;; binary.
     (name "dmd")
-    (version "2.113.0")
+    (version "2.114.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -529,9 +526,7 @@ This compiler is based on the DMD frontend version 2.112.1.")
               ;; native-inputs below.
               (sha256
                (base32
-                "1b1zf7vck35ab67npjiakpyh60g5dlyl4f7v8chjnc2bwzyyc58a"))
-              (patches
-               (search-patches "dmd-hurd.patch"))))
+                "0rsy95cv5ckdvay19l0jcvvvc9wwcv7flaz006cgj1820j727azl"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -629,15 +624,6 @@ This compiler is based on the DMD frontend version 2.112.1.")
                 ;; This test creates a shell script and runs it.
                 (substitute* "dmd/compiler/test/dshell/test6952.d"
                   (("/usr/bin/env bash") #$target-bin-sh))
-
-                ;; In the sarif json output, the compiler version string ends
-                ;; with a raw newline for some reason, causing these tests to
-                ;; fail.
-                (for-each
-                 delete-file
-                 '("dmd/compiler/test/compilable/sarif_success_test.d"
-                   "dmd/compiler/test/fail_compilation/sarif_test.d"
-                   "dmd/compiler/test/fail_compilation/sarifmultiple_test.d"))
 
                 ;; tries to debug 64bit executable
                 ;; not in executable format: file format not recognized
@@ -763,9 +749,8 @@ This compiler is based on the DMD frontend version 2.112.1.")
               (file-name (git-file-name "phobos" version))
               (sha256
                (base32
-                "1w2ncn6q2fiq05wsygdfyyb0sbnsiddlnajkmajqcdcxjlih90cp"))
-              (patches (search-patches "dmd-phobos-support-TZDIR.patch"
-                                       "phobos-hurd.patch"))))))
+                "1680glymd16bpsgdzq414n9ha89ixd8vg5knzqwk32ldybyinhfi"))
+              (patches (search-patches "dmd-phobos-support-TZDIR.patch"))))))
     (outputs '("out" "lib" "debug"))
     (home-page "https://github.com/dlang/dmd")
     (synopsis "Reference D Programming Language compiler")
@@ -826,7 +811,7 @@ compiler for the D programming language.")
 (define-public dub
   (package
     (name "dub")
-    (version "1.42.0")
+    (version "1.43.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -835,13 +820,15 @@ compiler for the D programming language.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1qql90zdnizv9jasivya4k8xg75ya9jkbzg5ixm8fmnnqnrfjyqq"))))
+                "1pkiixqzqzdd9qk6m40b2gvp1kw7yk3ri5rrw588vw5my034q8sy"))))
     (build-system gnu-build-system)     ; not really, uses a custom build script
     (arguments
      (list
-      #:modules
-      `(,@%default-gnu-modules
-        (srfi srfi-26))
+      #:imported-modules (append %copy-build-system-modules
+                                 %default-gnu-imported-modules)
+      #:modules '((guix build gnu-build-system)
+                  ((guix build copy-build-system) #:prefix copy:)
+                  (guix build utils))
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'patch-tests
@@ -862,50 +849,60 @@ compiler for the D programming language.")
                           "test/issue2698-cimportpaths-broken-with-dmd-ldc"
                           "test/pr2642-cache-db"
                           "test/pr2644-describe-artifact-path"
-                          "test/pr2647-build-deep"))))
+                          "test/pr2647-build-deep"))
+              (when #$(this-package-native-input "gdmd")
+                (for-each delete-file-recursively
+                          '("test/depen-build-settings"
+                            "test/issue3029_subpack_exe_default_conf"
+                            "test/use-c-sources")))))
           (replace 'configure
             (lambda _
               (setenv "CC" #$(cc-for-target))))
           (replace 'build
             (lambda _
-              (invoke "ldmd2" "-run" "build.d")))
+              (invoke (or (which "ldmd2") (which "gdmd"))
+                      "-run" "build.d")))
           (add-after 'build 'prepare-post-build
             (lambda _
-              (setenv "DC" "ldc2")
+              (setenv "DC" (or (which "ldc2") (which "gdmd")))
               (setenv "DUB" "bin/dub")
               ;; Don't store cache in $HOME, we have no home.
               (setenv "DUB_HOME" "/tmp/dub-test-home")))
           (add-after 'prepare-post-build 'generate-man
             (lambda _
               (setenv "DIFFABLE" "1")   ; replaces currentTime with a static one
+              (when #$(this-package-native-input "gdmd")
+                (setenv "DFLAGS" "-fall-instantiations"))
               (invoke "bin/dub"  "--single" "./scripts/man/gen_man.d")))
           (replace 'check
             (lambda* (#:key tests? #:allow-other-keys)
               (when tests?
                 (invoke "sh" "./test/run-unittest.sh"))))
           (replace 'install
-            (lambda* (#:key outputs #:allow-other-keys)
-              (let* ((out (assoc-ref outputs "out"))
-                     (bin (string-append out "/bin"))
-                     (man1 (string-append out "/share/man/man1"))
-                     (bash-comp (string-append out "/etc/bash_completion.d"))
-                     (fish-comp (string-append
-                                 out "/share/fish/vendor_completions.d"))
-                     (zsh-comp (string-append out "/share/zsh/site-functions")))
-                (install-file "bin/dub" bin)
-                (with-directory-excursion "scripts/man"
-                  (for-each (cut install-file <> man1)
-                            (find-files "." "\\.1$")))
-                (install-file "scripts/bash-completion/dub.bash" bash-comp)
-                (install-file "scripts/fish-completion/dub.fish" fish-comp)
-                (install-file "scripts/zsh-completion/_dub" zsh-comp))))
-          (add-after 'install 'remove-d-include-references
-            #$(remove-d-include-references-phase
-               (this-package-native-input "ldc"))))))
+            (lambda args
+              (apply (assoc-ref copy:%standard-phases 'install)
+                     #:install-plan
+                     '(("bin/dub" "bin/")
+                       ("scripts/bash-completion/dub.bash"
+                        "share/bash-completion/completions/dub")
+                       ("scripts/fish-completion/dub.fish"
+                        "share/fish/vendor_completions.d/")
+                       ("scripts/zsh-completion/_dub"
+                        "share/zsh/site-functions/")
+                       ("scripts/man" "share/man/man1/"
+                        #:include-regexp ("\\.1$")))
+                     args)))
+          #$@(if (this-package-native-input "ldc")
+                 #~((add-after 'install 'remove-d-include-references
+                      #$(remove-d-include-references-phase
+                          (this-package-native-input "ldc"))))
+                 #~()))))
     (inputs
      (list curl))
     (native-inputs
-     (list ldc))
+     (if (supported-package? ldc)
+         (list ldc)
+         (list gdmd)))
     (home-page "https://dub.pm/")
     (synopsis "Package and build manager for D projects")
     (description
@@ -922,7 +919,7 @@ needed.")
 (define-public d-tools
   (package
     (name "d-tools")
-    (version "2.113.0")
+    (version "2.114.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference

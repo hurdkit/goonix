@@ -1,5 +1,6 @@
 ;;; GNU Guix --- Functional package management for GNU
 ;;; Copyright © 2023 Ricardo Wurmus <rekado@elephly.net>
+;;; Copyright © 2026 Cayetano Santos <csantosb@disroot.org>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -25,6 +26,7 @@
   #:use-module (guix build-system pyproject)
   #:use-module (gnu packages check)
   #:use-module (gnu packages databases)
+  #:use-module (gnu packages xml)
   #:use-module (gnu packages markup)
   #:use-module (gnu packages monitoring)
   #:use-module (gnu packages python-build)
@@ -37,7 +39,7 @@
 (define-public python-core-sr-ht
   (package
     (name "python-core-sr-ht")
-    (version "0.84.7")
+    (version "0.84.10")
     (source
      (origin
        (method git-fetch)
@@ -47,15 +49,13 @@
              (recursive? #true)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1pqin2javjzk1bi7058bl1fvkq90lb41g2378fcxfjm2r8fxgdzd"))))
+        (base32 "1bpx8jkr3rghqvcy0vxfrymkm20pax0x4ww9l0c2qwic4pf2mcbh"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:tests? #f))                   ;there are none
     (propagated-inputs
-     (list python-alembic
-           python-beautifulsoup4
-           python-bleach
+     (list python-beautifulsoup4
            python-celery
            python-cryptography
            python-flask
@@ -82,7 +82,7 @@
 (define-public python-builds-sr-ht
   (package
     (name "python-builds-sr-ht")
-    (version "0.105.4")
+    (version "0.105.7")
     (source
      (origin
        (method git-fetch)
@@ -91,16 +91,24 @@
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0vgg5j5sms9czpdjaw1rs70rbqngx4090csx43nf53i5w4akr4j6"))))
+        (base32 "1kn84pp82wnz0bb2m1nhqxrv7labwq9k6zci7ziwq4qij3mlxsz5"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:tests? #f))                   ;there are none
     (propagated-inputs
-     (list python-bleach
+     (list python-ansi2html
            python-core-sr-ht
-           python-markdown
+           python-cryptography
+           python-flask
+           python-httpx
+           python-humanize
+           python-lxml
+           python-markupsafe
+           python-prometheus-client
+           python-pydantic
            python-pyyaml
-           python-redis))
+           python-requests
+           python-sqlalchemy))
     (native-inputs
      (list python-setuptools python-setuptools-scm))
     (home-page "https://git.sr.ht/~sircmpwn/builds.sr.ht")
@@ -113,7 +121,7 @@ integration} build service.")
 (define-public python-hub-sr-ht
   (package
     (name "python-hub-sr-ht")
-    (version "0.32.2")
+    (version "0.33.4")
     (source
      (origin
        (method git-fetch)
@@ -122,7 +130,7 @@ integration} build service.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0wpd0bl9jc0p9cdggrpznx7axsx0rmirdl3k13s010x9zmdqff8z"))))
+        (base32 "0b1vr6j4q73nxaiazbamx8y495dcyxkilh2383n7visd3h5anlh5"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:tests? #f))                   ;there are none
@@ -139,7 +147,7 @@ integration} build service.")
 (define-public python-lists-sr-ht
   (package
     (name "python-lists-sr-ht")
-    (version "0.71.4")
+    (version "0.72.5")
     (source
      (origin
        (method git-fetch)
@@ -148,12 +156,23 @@ integration} build service.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1c0hvf2gl05yjf5zaj74b5y8n3y7km6zgffzh7r6y8vjnwhmw995"))))
+        (base32 "0fixm5mnbr72d1qjxqjfvj0fmbyiv6hffc62jbbgvzf7m4fwnxby"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:tests? #f))                   ;there are none
     (propagated-inputs
-     (list python-core-sr-ht python-pygit2))
+     (list python-flask
+           python-httpx
+           python-jinja2
+           python-markupsafe
+           python-nh3
+           python-pydantic
+           python-pydantic
+           python-pygit2
+           python-pygit2
+           python-requests
+           python-sqlalchemy
+           python-core-sr-ht))
     (native-inputs
      (list python-setuptools python-setuptools-scm))
     (home-page "https://git.sr.ht/~sircmpwn/lists.sr.ht")
@@ -194,7 +213,7 @@ services.")
 (define-public python-todo-sr-ht
   (package
     (name "python-todo-sr-ht")
-    (version "0.85.3")
+    (version "0.85.7")
     (source
      (origin
        (method git-fetch)
@@ -203,7 +222,7 @@ services.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0q3ls24njl0gh21ni08m0g0j9cv0l0clab9dip7dkmg3vczyn70c"))))
+        (base32 "05hiv4yk06w6jwndq75864lkcjqanwfcb0gayf7f288288xrs076"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:tests? #false))                   ;there are none

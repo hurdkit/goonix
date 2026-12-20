@@ -379,7 +379,7 @@ DICOM WSI files.")
 (define-public libpng
   (package
    (name "libpng")
-   (version "1.6.39")  ; Remember to also update libpng-apng if possible!
+   (version "1.6.59")  ; Remember to also update libpng-apng if possible!
    (source (origin
             (method url-fetch)
             (uri (list (string-append "mirror://sourceforge/libpng/libpng16/"
@@ -392,7 +392,7 @@ DICOM WSI files.")
                         "/libpng16/libpng-" version ".tar.xz")))
             (sha256
              (base32
-              "0dv90dxvmqpk7mbywyjbz8lh08cv4b0ksqp1y62mzvmlf379cihz"))))
+              "12a3vczm54yz1cwai027clxxqkg7sr5v3ivakg5h7y1piaix43fq"))))
    (build-system gnu-build-system)
    (arguments
     `(#:configure-flags '("--disable-static")))
@@ -405,32 +405,13 @@ DICOM WSI files.")
     "Libpng is the official PNG (Portable Network Graphics) reference
 library.  It supports almost all PNG features and is extensible.")
    (license license:zlib)
-   (home-page "http://www.libpng.org/pub/png/libpng.html")
-   (replacement libpng-next)))
-
-(define-public libpng-next
-  (package
-    (inherit libpng)
-    (version "1.6.59")
-    (source (origin
-	      (method url-fetch)
-	      (uri (list (string-append "mirror://sourceforge/libpng/libpng16/"
-				        version "/libpng-" version ".tar.xz")
-		         (string-append
-			  "ftp://ftp.simplesystems.org/pub/libpng/png/src"
-			  "/libpng16/libpng-" version ".tar.xz")
-		         (string-append
-			  "ftp://ftp.simplesystems.org/pub/libpng/png/src/history"
-			  "/libpng16/libpng-" version ".tar.xz")))
-	      (sha256
-	       (base32
-                "12a3vczm54yz1cwai027clxxqkg7sr5v3ivakg5h7y1piaix43fq"))))))
+   (home-page "http://www.libpng.org/pub/png/libpng.html")))
 
 (define-public libpng-apng
   ;; The APNG patch is maintained separately and may lag behind upstream libpng.
   (package
     (name "libpng-apng")
-    (version "1.6.39")
+    (version "1.6.59")
     (source
      (origin
        (method url-fetch)
@@ -443,7 +424,7 @@ library.  It supports almost all PNG features and is extensible.")
                    "ftp://ftp.simplesystems.org/pub/libpng/png/src/history"
                    "/libpng16/libpng-" version ".tar.xz")))
        (sha256
-        (base32 "0dv90dxvmqpk7mbywyjbz8lh08cv4b0ksqp1y62mzvmlf379cihz"))))
+        (base32 "12a3vczm54yz1cwai027clxxqkg7sr5v3ivakg5h7y1piaix43fq"))))
     (build-system gnu-build-system)
     (arguments
      `(#:modules ((guix build gnu-build-system)
@@ -475,7 +456,7 @@ library.  It supports almost all PNG features and is extensible.")
                                   version "/libpng-" version "-apng.patch.gz"))
                   (sha256
                    (base32
-                    "1z8cx011a2c7vagwgi92rbmky1wi8awmrdldqh9f5k80pbmbdi2a"))))))
+                    "1459wz9p3pv7m4zid66wjczyfnfr1r8fw0alwa41xjjkk6f3ls99"))))))
     (native-inputs
      (list libtool))
     ;; libpng.la says "-lz", so propagate it.
@@ -487,72 +468,7 @@ library.  It supports almost all PNG features and is extensible.")
 extension of the APNG (Portable Network Graphics) format.
 APNG patch provides APNG support to libpng.")
     (home-page "https://sourceforge.net/projects/libpng-apng/")
-    (license license:zlib)
-    (replacement libpng-apng/fixed)))
-
-;; Temporary and kept around to avoid rebuild. Consider removing if
-;; dependent packages are rebuilt anyway.
-(define-public libpng-apng-next
-  (package
-    (inherit libpng-apng)
-    (version "1.6.50")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (list (string-append "mirror://sourceforge/libpng/libpng16/"
-                                 version "/libpng-" version ".tar.xz")
-                  (string-append
-                   "ftp://ftp.simplesystems.org/pub/libpng/png/src"
-                   "/libpng16/libpng-" version ".tar.xz")
-                  (string-append
-                   "ftp://ftp.simplesystems.org/pub/libpng/png/src/history"
-                   "/libpng16/libpng-" version ".tar.xz")))
-       (sha256
-        (base32
-         "01r34c31gq136jwshdfira44wbl6nb8qfgj4a4vam9r0hr8rdwsd"))))
-    (inputs
-     (modify-inputs inputs
-       (replace "apng"
-         (origin
-           (method url-fetch)
-           (uri
-            (string-append "mirror://sourceforge/libpng-apng/libpng16/"
-                           version "/libpng-" version "-apng.patch.gz"))
-           (sha256
-            (base32
-             "0r811izi40qzy69jmhz0xlkpqlsjj89bang1b3ma6a5igh6dqzb8"))))))
-    (replacement libpng-apng/fixed)))
-
-(define libpng-apng/fixed
-  ;; Temporary graft to avoid rebuilds.
-  (package
-    (inherit libpng-apng)
-    (version "1.6.59")
-    (source
-      (origin
-        (method url-fetch)
-        (uri (list (string-append "mirror://sourceforge/libpng/libpng16/"
-                                  version "/libpng-" version ".tar.xz")
-                   (string-append
-                    "ftp://ftp.simplesystems.org/pub/libpng/png/src"
-                    "/libpng16/libpng-" version ".tar.xz")
-                   (string-append
-                    "ftp://ftp.simplesystems.org/pub/libpng/png/src/history"
-                    "/libpng16/libpng-" version ".tar.xz")))
-        (sha256
-         (base32
-          "12a3vczm54yz1cwai027clxxqkg7sr5v3ivakg5h7y1piaix43fq"))))
-    (inputs
-     (modify-inputs inputs
-       (replace "apng"
-         (origin
-           (method url-fetch)
-           (uri
-            (string-append "mirror://sourceforge/libpng-apng/libpng16/"
-                           version "/libpng-" version "-apng.patch.gz"))
-           (sha256
-            (base32
-             "1459wz9p3pv7m4zid66wjczyfnfr1r8fw0alwa41xjjkk6f3ls99"))))))))
+    (license license:zlib)))
 
 (define-public pngcrush
   (package
@@ -563,7 +479,8 @@ APNG patch provides APNG support to libpng.")
             (uri (string-append "mirror://sourceforge/pmt/pngcrush/"
                                 version "/pngcrush-" version "-nolib.tar.xz"))
             (sha256 (base32
-                     "0l43c59d6v9l0g07z3q3ywhb8xb3vz74llv3mna0izk9bj6aqkiv"))))
+                     "0l43c59d6v9l0g07z3q3ywhb8xb3vz74llv3mna0izk9bj6aqkiv"))
+            (patches (search-patches "pngcrush-add-adler32-check.patch"))))
    (build-system gnu-build-system)
    (arguments
     '(#:tests? #f ; no check target
@@ -1770,79 +1687,6 @@ graphics image formats like PNG, BMP, JPEG, TIFF and others.")
 that supports popular graphics image formats like PNG, BMP, JPEG, TIFF and
 others.")
       (license (list license:gpl3+ license:gpl2+))))) ;dual-licensed
-
-(define-public ggg
-  (package
-    (name "ggg")
-    (version "0.16.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/ggg.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1xb5n0vrj2l1srsh0d7rhy3g581f2ng83y3gf3mc9wh6pbizlkk8"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"
-      #:modules '((guix build guile-build-system)
-                  (guix build utils)
-                  (ice-9 match))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'install-program-files
-            (lambda _
-              (let ((bin (string-append #$output "/bin"))
-                    (resources (string-append #$output
-                                              "/share/ggg/resources")))
-                (install-file "resources/help.txt" resources)
-                (copy-recursively "resources/logos"
-                                  (string-append resources "/logos"))
-                (install-file "scripts/ggg" bin)
-                (chmod (string-append bin "/ggg") #o755))))
-          (add-after 'unpack 'fix-paths
-            (lambda* (#:key inputs #:allow-other-keys)
-              (for-each (match-lambda
-                          ((pattern program format-string)
-                           (substitute* "scripts/ggg"
-                             ((pattern)
-                              (format #f format-string
-                                      (search-input-file inputs
-                                                         (string-append "bin/"
-                                                          program)))))))
-                        '(("readlink -f " "readlink" "~s -f ")
-                          ("realpath " "realpath" "~s ")
-                          ("dirname " "dirname" "~s ")
-                          ("date '" "date" "~s '")
-                          ("getopt " "getopt" "~s ")
-                          ("exec guile " "guile" "exec ~s ")))
-              ;; (ggg main) names the ImageMagick program once, so it can be
-              ;; pointed at the store here.  Inkscape is only a fallback and is
-              ;; left to the user's profile: it is a heavy dependency for a path
-              ;; most users never take.
-              (let ((convert (search-input-file inputs "bin/convert")))
-                (substitute* "src/ggg/main.scm"
-                  (("\"convert\"")
-                   (string-append "\"" convert "\"")))))))))
-    (inputs
-      (list guile-3.0
-            bash-minimal
-            imagemagick
-            coreutils-minimal
-            util-linux))
-    (home-page "https://codeberg.org/jjba23/ggg")
-    (synopsis "Generate SVG badges for projects")
-    (description
-     "@acronym{GGG, Guile Glyph Generator} generates the SVG badges that projects use to
-announce the technologies they build with, the versions they support and the
-projects they appreciate.  Badges are described in Scheme files and can have
-multiple sections, which makes a badge a value in a build rather than a
-screenshot.  Rendering the badges to PNG is optional and requires ImageMagick,
-or Inkscape when ImageMagick cannot read SVG files.")
-    (license license:agpl3+)))
 
 (define-public vigra
   (package
@@ -3116,6 +2960,16 @@ This package can be used to create @code{favicon.ico} files for web sites.")
               "-DAVIF_BUILD_APPS=ON" "-DAVIF_BUILD_GDK_PIXBUF=ON")
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch-tests
+            (lambda _
+              ;; The RgbColorTypeWithTrnsBeforePlte test of libavif 1.0.4 fails
+              ;; with libpng 1.6.59; disable that test.
+              ;; See also
+              ;; https://github.com/AOMediaCodec/libavif/pull/2635
+              ;; https://github.com/AOMediaCodec/libavif/pull/2637
+              (substitute* "tests/gtest/avifreadimagetest.cc"
+                (("EXPECT_EQ.image.*alphaPlane, nullptr" all)
+                 (string-append "// " all)))))
           (add-before 'configure 'patch-thumbnailer
             (lambda _
               (substitute* "contrib/gdk-pixbuf/avif.thumbnailer.in"

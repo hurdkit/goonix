@@ -875,7 +875,7 @@ they exist.")
     (propagated-inputs
      (list python-alembic
            python-greenlet
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-typing-extensions))
     (home-page "https://advanced-alchemy.litestar.dev/latest/")
     (synopsis "Ready-to-go SQLAlchemy concoctions")
@@ -1324,9 +1324,6 @@ Language.")
 MySQL databases, using an API that is compliant with the Python Database API
 Specification v2.0 (PEP 249).")
     (license license:gpl2)))
-
-(define-deprecated-package python-mysql-connector-python
-  mysql-connector-python)
 
 (define-public mariadb
   (package
@@ -4598,39 +4595,6 @@ on localhost.")
 (define-public python-sqlalchemy
   (package
     (name "python-sqlalchemy")
-    (version "1.4.54")
-    (source
-     (origin
-      (method url-fetch)
-      (uri (pypi-uri "SQLAlchemy" version))
-      (sha256
-       (base32 "06n36zs280iahxj34fvq1iwq3zjlmvsalfcanwhdqdcc13nznw24"))))
-    (build-system pyproject-build-system)
-    (native-inputs
-     (list python-cython ; for C extensions
-           python-pytest python-mock python-pytest-xdist ; for tests
-           python-setuptools python-wheel))
-    (propagated-inputs
-     (list python-greenlet))
-    (arguments
-     (list
-      #:test-flags
-      '(list ;; The memory usage tests are very expensive and run in sequence;
-             ;; skip them.
-             "-k" "not test_memusage.py")))
-    (home-page "https://www.sqlalchemy.org")
-    (synopsis "Database abstraction library")
-    (description
-     "SQLAlchemy is the Python SQL toolkit and Object Relational Mapper that
-gives application developers the full power and flexibility of SQL.  It
-provides a full suite of well known enterprise-level persistence patterns,
-designed for efficient and high-performing database access, adapted into a
-simple and Pythonic domain language.")
-    (license license:x11)))
-
-(define-public python-sqlalchemy-2
-  (package
-    (name "python-sqlalchemy")
     (version "2.0.45")
     (source
      (origin
@@ -4656,38 +4620,52 @@ simple and Pythonic domain language.")
      (list python-greenlet
            python-typing-extensions))
     (home-page "https://www.sqlalchemy.org")
-    (synopsis "SQL toolkit and object relational mapper")
+    (synopsis "Database abstraction library")
     (description
-     "SQLAlchemy is the Python SQL toolkit and @acronym{ORM, Object Relational
-Mapper} that gives application developers the full power and flexibility of
-SQL.  It provides a full suite of well known enterprise-level persistence
-patterns, designed for efficient and high-performing database access, adapted
-into a simple and Pythonic domain language.")
-    (license license:expat)))
+     "SQLAlchemy is the Python SQL toolkit and Object Relational Mapper that
+gives application developers the full power and flexibility of SQL.  It
+provides a full suite of well known enterprise-level persistence patterns,
+designed for efficient and high-performing database access, adapted into a
+simple and Pythonic domain language.")
+    (license license:x11)))
+
+;; Deprecated on <2026-11-10>.
+(define-public python-sqlalchemy-2 python-sqlalchemy)
 
 (define-public python-sqlalchemy-utils
   (package
     (name "python-sqlalchemy-utils")
-    (version "0.42.1")
+    (version "0.43.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/kvesteri/sqlalchemy-utils")
-             (commit version)))
+              (url "https://github.com/kvesteri/sqlalchemy-utils")
+              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0ny1p352p0dlgrf9fnmzj7ld1rga5zj698qpla1kdaliwwh6xawn"))))
+        (base32 "06c8bwrcf1d9az4fk6jba8ay2wni3bczk2yniblxd7mydkdq0v3p"))))
     (build-system pyproject-build-system)
     (arguments
      (list
       #:test-flags
-      ;; XXX: These tests require additional inputs.
-      #~(list "--deselect=tests/test_views.py::TestMySqlTrivialView"
-              "--deselect=tests/functions/test_database.py::\
-TestDatabasePostgresPg8000::test_create_and_drop"
-              "--deselect=tests/functions/test_database.py::\
-TestDatabasePostgresPsycoPG2CFFI::test_create_and_drop")
+      ;; Tests require pg8000, psycopg2cffi, and pymysql.
+      #~(map (lambda (ls) (string-append "--deselect=tests/"
+                                         (string-join ls "::")))
+             '(("functions/test_database.py" "TestDatabasePostgresPg8000"
+                "test_create_and_drop")
+               ("functions/test_database.py"
+                "TestDatabasePostgresPsycoPG2CFFI" "test_create_and_drop")
+               ("test_views.py" "TestMySqlTrivialView"
+                "test_life_cycle_cascade")
+               ("test_views.py" "TestMySqlTrivialView"
+                "test_life_cycle_no_cascade")
+               ("test_views.py" "TestMySqlTrivialView"
+                "test_life_cycle_replace")
+               ("test_views.py" "TestMySqlTrivialView"
+                "test_life_cycle_replace_existing")
+               ("test_views.py" "TestMySqlTrivialView"
+                "test_replace_materialized")))
       #:phases
       #~(modify-phases %standard-phases
           (add-before 'check 'start-postgresql
@@ -4703,13 +4681,14 @@ TestDatabasePostgresPsycoPG2CFFI::test_create_and_drop")
                           "-o" (string-append "-k " dbdir)
                           "-l" (string-append dbdir "/db.log")
                           "start")
-	          (invoke "psql" "-h" dbdir "-d" "postgres"
+                  (invoke "psql" "-h" dbdir "-d" "postgres"
                           "-c" "CREATE DATABASE sqlalchemy_utils_test;"))))))))
-    (propagated-inputs (list python-six python-sqlalchemy))
+    (propagated-inputs (list python-sqlalchemy))
     (native-inputs
      (list postgresql
            python-dateutil
            python-flexmock
+           python-psycopg
            python-psycopg2
            python-pytest
            python-pytz
@@ -4796,7 +4775,7 @@ this library provides functions to facilitate such comparisons.")
            python-tzdata))
     (propagated-inputs
      (list python-mako
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-tomli
            python-typing-extensions))
     (home-page "https://github.com/sqlalchemy/alembic")
@@ -4970,49 +4949,6 @@ async versions of all the standard connection and cursor methods, and context
 managers for automatically closing connections.")
     (license license:expat)))
 
-(define-public python-databases
-  (package
-    (name "python-databases")
-    ;; 0.9.0 needs sqlalchemy>=2.0.7
-    ;; 0.8.0 needs sqlalchemy>=1.4.42,<1.5
-    (version "0.8.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/encode/databases")
-              (commit version)))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "183yawn8w561y1ni117rf5zaxm4gqqbcmi9fp52xd5fx2dj8qy3v"))))
-    (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:test-flags
-      ;; These need TEST_DATABASE_URLS set.
-      ;; TODO: Use "sqlite:///test.db"? See docs/contributing.md.
-      #~(list "--ignore=tests/test_databases.py"
-              "--ignore=tests/test_integration.py"
-              "--ignore=tests/test_connection_options.py")))
-    (native-inputs
-     (list python-httpx
-           python-psycopg
-           python-pytest
-           python-setuptools
-           python-starlette))
-    (propagated-inputs
-     (list python-aiosqlite
-           python-aiopg
-           python-aiomysql
-           python-asyncpg
-           python-asyncmy
-           python-sqlalchemy))
-    (home-page "https://github.com/encode/databases")
-    (synopsis "Asynchronous database abstraction library")
-    (description "Databases provides a wrapper around asynchronous database
-libraries with SQLALchemy.")
-    (license license:bsd-3)))
-
 (define-public python-psycopg2
   (package
     (name "python-psycopg2")
@@ -5157,37 +5093,6 @@ with the @code{psycopg} PostgreSQL driver.")
 database adapter for Python.")
     (license license:lgpl3+)))
 
-;; XXX: The latest version is from 2018, source was deleted from
-;; Bitbucket.org, consider to withdraw if it keeps failing.
-(define-public python-sadisplay
-  (package
-    (name "python-sadisplay")
-    (version "0.4.9")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (pypi-uri "sadisplay" version))
-       (sha256
-        (base32 "15jxwgla3q4xsp6rw8inqaiy1kdzc8l2cixj8amqcf0ji47icrxg"))))
-    (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:test-flags
-      #~(list "--deselect=tests/test_describe.py::test_inherits"
-              "--deselect=tests/test_describe.py::test_single_mapper")))
-    (native-inputs
-     (list python-pytest
-           python-setuptools
-           python-wheel))
-    (propagated-inputs
-     (list python-sqlalchemy))
-    (home-page "https://bitbucket.org/estin/sadisplay")
-    (synopsis "SQLAlchemy schema displayer")
-    (description
-     "This package provides a program to build Entity Relationship diagrams
-from a SQLAlchemy model (or directly from the database).")
-    (license license:bsd-3)))
-
 (define-public yoyo-migrations
   (package
     (name "yoyo-migrations")
@@ -5243,86 +5148,26 @@ postgresql = postgresql://nixbld@/yoyo_test~%")))
 files or Python scripts that define a list of migration steps.")
     (license license:asl2.0)))
 
-(define-public mutastructura
+(define-public python-mysqlclient
   (package
-    (name "mutastructura")
-    (version "0.9.1")
+    (name "python-mysqlclient")
+    (version "2.3.2")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://codeberg.org/jjba23/mutastructura")
-             (commit (string-append "v" version))))
+              (url "https://github.com/PyMySQL/mysqlclient")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "12qjy0pgwd2l3vxxx99pgb0i2hana5py4ll6x4lqlmd3vidz2y6p"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"
-      #:modules '((guix build guile-build-system)
-                  (guix build utils)
-                  (ice-9 match))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'install-program-files
-            (lambda _
-              (let* ((bin (string-append #$output "/bin"))
-                     (share (string-append #$output "/share")))
-                (copy-recursively "resources"
-                                  (string-append share "/resources"))
-                (install-file "scripts/mutastructura" bin)
-                (chmod (string-append bin "/mutastructura") #o755))))
-          (add-after 'unpack 'fix-paths
-            (lambda* (#:key inputs #:allow-other-keys)
-              (for-each (match-lambda
-                          ((pattern program format-string)
-                           (substitute* "scripts/mutastructura"
-                             ((pattern)
-                              (format #f format-string
-                                      (search-input-file inputs
-                                                         (string-append "bin/"
-                                                          program)))))))
-                        '(("readlink -f " "readlink" "~s -f ")
-                          ("realpath " "realpath" "~s ")
-                          ("dirname " "dirname" "~s ")
-                          ("getopt " "getopt" "~s ")
-                          ("exec guile " "guile" "exec ~s "))))))))
-    (propagated-inputs (list guile-dbi
-                             guile-dbd-mysql
-                             guile-dbd-sqlite3
-                             guile-dbd-postgresql
-                             guile-gcrypt))
-    (inputs (list guile-3.0 bash-minimal coreutils util-linux))
-    (home-page "https://codeberg.org/jjba23/mutastructura")
-    (synopsis "Relational database schema migrations powered by Guile Scheme")
-    (description
-     "Mutastructura provides a familiar, declarative and transactional
-approach to managing database states. It exposes a user-friendly
-@acronym{CLI, command-line interface} and has support for PostgreSQL, MySQL, and SQLite.
-It also exposes library functions and can be imported and used directly from other Guile code.
-
-Features include executing migrations transactionally and computing SHA256
-checksums to track schema evolution in a @code{migrations_history} table.")
-    (license license:agpl3+)))
-
-(define-public python-mysqlclient
-  (package
-    (name "python-mysqlclient")
-    (version "2.2.7")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (pypi-uri "mysqlclient" version))
-       (sha256
-        (base32 "0i9q2vj6rb4w2iggk0mcp9jla2rm91sx7jcrgv7grm8njjsj5bi4"))))
+        (base32 "0752xgw3fxsq2k05f7359zslflgsbvvxhmx76kramfmbf8jkdr6p"))))
     (build-system pyproject-build-system)
     (arguments
      (list #:test-flags
            #~'("tests/test__mysql.py"   ;tests not needing a live db
                "tests/test_MySQLdb_times.py")))
     (native-inputs
-     (list pkg-config python-pytest python-setuptools python-wheel))
+     (list pkg-config python-pytest python-setuptools))
     (inputs (list mariadb-connector-c))
     (home-page "https://github.com/PyMySQL/mysqlclient")
     (synopsis "MySQLdb is an interface to the popular MySQL database server for Python")
@@ -5618,7 +5463,7 @@ is designed to have a low barrier to entry.")
               "-k" "not test_select_gen")))
     (propagated-inputs
      (list python-pydantic
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-typing-extensions))
     (native-inputs
      (list python-dirty-equals
@@ -5644,7 +5489,7 @@ annotations, and powered by Pydantic and SQLAlchemy.")
     (native-inputs
      (list python-pdm-backend))
     (propagated-inputs
-     (list python-pydantic python-sqlalchemy-2 python-typing-extensions))))
+     (list python-pydantic python-sqlalchemy python-typing-extensions))))
 
 (define-public python-sqlparse
   (package

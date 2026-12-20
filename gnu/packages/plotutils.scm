@@ -25,6 +25,7 @@
 (define-module (gnu packages plotutils)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module ((guix utils) #:select (target-x86-32?))
+  #:use-module (guix build-system cargo)
   #:use-module (guix build-system cmake)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system ruby)
@@ -35,6 +36,7 @@
   #:use-module (gnu packages)
   #:use-module (gnu packages algebra)
   #:use-module (gnu packages autotools)
+  #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages bdw-gc)
   #:use-module (gnu packages bison)
@@ -71,14 +73,14 @@
 (define-public asymptote
   (package
     (name "asymptote")
-    (version "3.12")
+    (version "3.15")
     (source
      (origin
        (method url-fetch)
        (uri (string-append "mirror://sourceforge/asymptote/"
                            version "/asymptote-" version ".src.tgz"))
        (sha256
-        (base32 "06wgkff6ah0jp5icj0wliy0v0y1llxkd9263jfii7wiy8sbixv7a"))
+        (base32 "13aypwd6sspwmcq117wjjnmzyab21qndza8sk2r4xsw3zky689x3"))
        (modules '((guix build utils)))))
     (build-system gnu-build-system)
     ;; Note: The 'asy' binary retains a reference to docdir for use with its
@@ -88,7 +90,7 @@
      (list autoconf-2.71
            automake
            bison
-           boost-1.83
+           boost
            cmake-minimal
            emacs-minimal
            flex
@@ -129,7 +131,8 @@
            python
            python-cson
            python-numpy
-           python-pyqt
+           python-pyside-6
+           python-pyqt-6
            readline
            spirv-tools
            vulkan-loader
@@ -568,6 +571,59 @@ characters.  Supported charts are: barplot, boxplot, densityplot,
 histogram, lineplot, and scatterplot.")
     (home-page "https://github.com/red-data-tools/unicode_plot.rb")
     (license license:expat)))
+
+(define-public xan
+  (package
+    (name "xan")
+    (version "0.61.0")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (crate-uri "xan" version))
+       (file-name (string-append name "-" version ".tar.gz"))
+       (sha256
+        (base32 "1v0dwgprc4xss9yfcl4b1r3p3cwj6rchp9mh39d1rp6jn5sbww8z"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list #:install-source? #f
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-before 'check 'set-timezone-directory
+                 (lambda* (#:key inputs #:allow-other-keys)
+                   (setenv "TZDIR"
+                           (search-input-directory
+                            inputs "share/zoneinfo")))))
+
+           #:cargo-test-flags
+           ''("--"
+              ;; These tests require file 'tests/resources/series.csv', which
+              ;; is missing from the source tarball.
+              "--skip=test_parallel::parallel_count_single_file"
+              "--skip=test_parallel::parallel_count_single_file_preprocess"
+              "--skip=test_parallel::parallel_freq_single_file"
+              "--skip=test_parallel::parallel_top_single_file")))
+    (native-inputs (list pkg-config tzdata-for-tests))
+    (inputs
+     (append (list `(,zstd "lib"))
+             (cargo-inputs 'xan)))
+    (home-page "https://github.com/medialab/xan")
+    (synopsis "Process and visualize @acronym{CSV, comma-separated values}
+files")
+    (description "@code{xan} is a command-line tool that can be used to
+process files formatted as @acronym{CSV, comma-separated values} directly from
+the shell.  It can display CSV files as tables in the terminal, and even draw
+basic data visualizations.
+
+It can easily preview, filter, slice, aggregate, sort, join CSV files, and
+exposes a large collection of composable commands that can be chained together
+to perform a wide variety of typical tasks.
+
+@code{xan} also offers its own expression language so you can perform complex
+tasks that cannot be done by relying on the simplest commands.  This
+minimalistic language has been tailored for CSV data and is faster than
+evaluating typical dynamically-typed languages such as Python, Lua, JavaScript
+etc.")
+    (license (list license:unlicense license:expat))))
 
 (define-public youplot
   (package

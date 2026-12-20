@@ -495,6 +495,37 @@ replace a file or symbolic link.")
 1.1: Authentication and Security Services.")
     (license license:bsd-3)))
 
+(define-public go-github-com-ledongthuc-pdf
+  (package
+    (name "go-github-com-ledongthuc-pdf")
+    (version "0.0.0-20261125152515-e8918f005efa")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/ledongthuc/pdf")
+              (commit (go-version->git-ref version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0k691mqadidsfc2sk2jl1n2zzv2nqmlzdlghgv1hwq8bs7a9qk3n"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/ledongthuc/pdf"
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'fix-build
+            (lambda* (#:key import-path #:allow-other-keys)
+              (with-directory-excursion (string-append "src/" import-path)
+                (substitute* "pdfpasswd/main.go"
+                  ((" // import .*") ""))))))))
+    (home-page "https://github.com/ledongthuc/pdf")
+    (synopsis "PDF Reader in Go")
+    (description
+     "Package pdf implements reading of PDF files. It's an alternative fork of
+@url{https://github.com/rsc/pdf}.")
+    (license license:bsd-3)))
+
 (define-public go-github-com-magefile-mage
   (package
     (name "go-github-com-magefile-mage")
@@ -764,6 +795,27 @@ library.")
      "This package provides an emoji is a extension for the
 @url{http://github.com/yuin/goldmark,goldmark}.")
     (license license:expat)))
+
+(define-public go-github-com-yuin-goldmark-emoji-v2
+  (package
+    (inherit go-github-com-yuin-goldmark-emoji)
+    (name "go-github-com-yuin-goldmark-emoji-v2")
+    (version "2.0.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/yuin/goldmark-emoji")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "19n6ghl71b2lmf6zy7pg5q3mjawjnmgc55lfasbn3r4qy89y5kww"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/yuin/goldmark-emoji/v2"))
+    (propagated-inputs
+     (list go-github-com-yuin-goldmark-v2))))
 
 (define-public go-golang-org-x-arch
   (package
