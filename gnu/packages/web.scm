@@ -202,6 +202,7 @@
   #:use-module (gnu packages qt)
   #:use-module (gnu packages compiler-tools)
   #:use-module (gnu packages readline)
+  #:use-module (gnu packages regex)
   #:use-module (gnu packages sdl)
   #:use-module (gnu packages search)
   #:use-module (gnu packages serialization)
@@ -622,7 +623,7 @@ one.")
 (define-public miniflux
   (package
     (name "miniflux")
-    (version "2.3.5")
+    (version "2.3.6")
     (source
      (origin
        (method git-fetch)
@@ -631,7 +632,7 @@ one.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0lwry07z07zl44bsf039zlbrqy00mw97y5b5lcx4rfx4g5gbj9ma"))))
+        (base32 "1vacqi7mbxqk1bbacl3wycf10h97m34gy9miim0n4kcc380vdp3c"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -658,6 +659,11 @@ one.")
               (substitute* "src/miniflux.app/v2/internal/urllib/url_test.go"
                 (("\\{\"example.org\", \"example.org\", false\\},")
                  "// {\"example.org\", \"example.org\", false},"))))
+          ;; Tests also starts webserver, so we also need to set GODEBUG
+          ;; for disabling the legacy ServeMux behaviour.
+          (add-before 'check 'set-godebug
+            (lambda _
+              (setenv "GODEBUG" "httpmuxgo121=0")))
           (add-after 'install 'install-manpage
             (lambda* (#:key import-path #:allow-other-keys)
               (let ((man1 (string-append #$output "/share/man/man1/"))
@@ -796,14 +802,14 @@ the same, being completely separated from the Internet.")
     ;; Track the ‘mainline’ branch.  Upstream considers it more reliable than
     ;; ’stable’ and recommends that “in general you deploy the NGINX mainline
     ;; branch at all times” (https://www.nginx.com/blog/nginx-1-6-1-7-released/)
-    (version "1.31.8")
+    (version "1.31.9")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://nginx.org/download/nginx-"
                                   version ".tar.gz"))
               (sha256
                (base32
-                "1wasqydjv9n1mmz8fnyd6pzfd5csbp0jyz5l2znd4wmpndhbflh6"))))
+                "1bc0rdnnpajj74iyblyjfz98f1q4n229yr0fix3z8mz2wbp5w751"))))
     (build-system gnu-build-system)
     (inputs (list libxcrypt libxml2 libxslt openssl pcre2 zlib))
     (arguments
@@ -897,11 +903,11 @@ and as a proxy to reduce the load on back-end HTTP or mail servers.")
 
 (define-public nginx-documentation
   ;; This documentation should be relevant for the current nginx package.
-  (let ((commit "7e51748dad9dde20b8fd19809394123ab0ad4134")
+  (let ((commit "3496a9bb39f3bc9bba9e59b9bc59b217287c6d08")
         (revision "0"))
     (package
       (name "nginx-documentation")
-      (version (git-version "1.31.8" revision commit))
+      (version (git-version "1.31.9" revision commit))
       (source
        (origin (method git-fetch)
                (uri (git-reference
@@ -910,7 +916,7 @@ and as a proxy to reduce the load on back-end HTTP or mail servers.")
                (file-name (git-file-name name version))
                (sha256
                 (base32
-                 "14xg0bi1x0p2nmznk88a08pk1jc96ad21qr66cm0zijnwb8mrcfk"))))
+                 "19yl909cgd9p00za89zdkisc56dnh288qraxghvppxmgydrcx2wp"))))
       (build-system gnu-build-system)
       (arguments
        (list
@@ -6106,8 +6112,8 @@ Cloud.")
     (license license:expat)))
 
 (define-public guix-data-service
-  (let ((commit "b656cdba98b39c9ace504c055914d1262ea1b48c")
-        (revision "80"))
+  (let ((commit "5f22adf55bea96f829927086d20740bfb17c51d0")
+        (revision "81"))
     (package
       (name "guix-data-service")
       (version (string-append "0.0.1-" revision "." (string-take commit 7)))
@@ -6119,7 +6125,7 @@ Cloud.")
                 (file-name (git-file-name name version))
                 (sha256
                  (base32
-                  "162vabsfkl173d3lcyrwfydxxv5c82jy3zfnbrl9g7px3pklsjrj"))))
+                  "053ryc6smkafiihfpn2nb8p8fraxf02cvsjgpiyfwxxy4l3shwv1"))))
       (build-system gnu-build-system)
       (arguments
        (list
@@ -6348,7 +6354,7 @@ It uses the uwsgi protocol for all the networking/interprocess communications.")
                           "true"
                           (string-append "python3 " prog)))))))))
     (inputs
-     (list oniguruma))
+     (list (@ (gnu packages regex) oniguruma)))
     (native-inputs
      (cons*
        autoconf
@@ -6638,55 +6644,6 @@ C.  It is developed as part of the NetSurf project.")
 parse both valid and invalid web content.  It is developed as part of the
 NetSurf project.")
     (license license:expat)))
-
-(define-public iter-vitae
-  (package
-    (name "iter-vitae")
-    (version "0.5.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/iter-vitae.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "08rak4lq732mil2q7mlqm6dh57s2k1n94isrshj3k3ahspcdl1p3"))))
-    (arguments
-     `(#:source-directory "src"
-       #:phases (modify-phases %standard-phases
-                  (add-before 'build 'install-program-files
-                    (lambda* (#:key outputs #:allow-other-keys)
-                      (let ((bin (string-append (assoc-ref outputs "out")
-                                                "/bin"))
-                            (share (string-append (assoc-ref outputs "out")
-                                                  "/share")))
-                        (install-file "resources/help.txt"
-                                      (string-append share "/resources"))
-                        (install-file "resources/css/iter-vitae.olive.min.css"
-                                          (string-append share "/resources/css"))
-                        (install-file "scripts/iter-vitae" bin)
-                        (install-file "scripts/log.bash"
-                                      (string-append share "/scripts/"))
-                        (chmod (string-append bin "/iter-vitae") #o755)))))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-3.0))
-    (inputs (list guile-3.0 bash-minimal))
-    (synopsis
-     "Resume / @acronym{CV, Curriculum Vitae} generator written in Guile Scheme")
-    (description
-     "Iter Vitae is a command-line utility that allows you to generate a
-Resume / @acronym{CV, Curriculum Vitae}, by reading a S-expression version
-of your CV details (in Scheme code).
-
-With a @acronym{MVC, model-view-controller} approach,
-it lets you separate the data from the presentation (how the document looks).
-
-This tool creates a web-site version of your CV (using SXML and Olive CSS),
-and is designed for long-term use, so you can update and evolve your CV over the years.
-The program supports multilingual content and is fully extensible.")
-    (home-page "https://codeberg.org/jjba23/iter-vitae")
-    (license license:agpl3+)))
 
 (define-public ikiwiki
   (package
@@ -10199,14 +10156,14 @@ the directory and document structures.")
 (define-public siege
   (package
     (name "siege")
-    (version "4.1.7")
+    (version "4.2.2")
     (source (origin
               (method url-fetch)
               (uri (string-append "http://download.joedog.org/siege/siege-"
                                   version ".tar.gz"))
               (sha256
                (base32
-                "09ihp4sycjm8ixd0k4c7lyni4b0w2nh8gghdss1r75srs7nhq57c"))))
+                "06ql8ai2yaqxk2njxbzhl2glrmbf4yzp32l850wfnsh826nbzmf0"))))
     (build-system gnu-build-system)
     (arguments
      '(#:configure-flags (list (string-append "--with-zlib="
@@ -10549,29 +10506,6 @@ for ZIM files.")
     (description "The Kiwix library provides the Kiwix software suite core.
 It contains the code shared by all Kiwix ports.")
     (license license:gpl3)))
-
-(define-public kiwix-lib-13
-  (package
-    (inherit kiwix-lib)
-    (name "kiwix-lib")
-    (version "13.1.0")
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                    (url "https://github.com/kiwix/kiwix-lib/")
-                    (commit version)))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "0mgzmqar70rj83x27a4zh7qr6yl5pi95g6i3fvvxysdjy76v18qc"))))
-    (arguments
-     (substitute-keyword-arguments arguments
-       ((#:phases phases)
-        #~(modify-phases #$phases
-            (add-before 'configure 'set-cflags
-              (lambda _
-                ;; Needed due to deprecation in libzim
-                (setenv "CPPFLAGS" "-Wno-error=deprecated-declarations")))))))))
 
 (define-public kiwix-desktop
   (package

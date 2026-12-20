@@ -70,14 +70,14 @@
 (define-public tor
   (package
     (name "tor")
-    (version "0.4.9.16")
+    (version "0.4.9.17")
     (source (origin
              (method url-fetch)
              (uri (string-append "https://dist.torproject.org/tor-"
                                  version ".tar.gz"))
              (sha256
               (base32
-               "0j0f2vk8czqq58b60g1wjrdh78mj3621cxalrayjai9g2n9y3031"))))
+               "1qmb5xl929f0hz5rziarg5xb4l4rj1ndkb5pwmzma4vhxr0jqdzz"))))
     (build-system gnu-build-system)
     (arguments
      (list #:configure-flags
@@ -291,7 +291,7 @@ key, and private key are written to a new directory.")
 (define-public onionshare-cli
   (package
     (name "onionshare-cli")
-    (version "2.6.5")
+    (version "2.7.2")
     (source
      (origin
        (method git-fetch)
@@ -300,7 +300,7 @@ key, and private key are written to a new directory.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1pb4glbz8kz30kv36pm3m4qiyansvavjzm8jv66h7xrn8l2i61a4"))
+        (base32 "0vblpgplm4hszkxfvhifqh612zilmx4cqnyywmax89ifqdb600s2"))
        (modules '((guix build utils)))
        (snippet
         #~(begin
@@ -355,26 +355,34 @@ key, and private key are written to a new directory.")
               ;; Poetry way too strict requirements.
               (substitute* (list "cli/pyproject.toml"
                                  "desktop/pyproject.toml")
-                (("^wheel = .*")
+                ((".*wheel [<>=]?= .*")
                  "\n")
-                (("^pynacl = .*")
-                 (format #f "pynacl = \"^~a\"~%"
+                (("\"pynacl [<>=]?= [^\"]*")
+                 (format #f "\"pynacl == ~a"
                          #$(package-version
                             (this-package-input "python-pynacl"))))
-                (("^stem = .*")
-                 (format #f "stem = \"^~a\"~%"
+                (("\"stem [<>=]?= [^\"]*")
+                 (format #f "\"stem == ~a"
                          #$(package-version
                             (this-package-input "python-stem"))))
-                (("^qrcode = .*")
-                 (format #f "qrcode = \"^~a\"~%"
+                (("\"qrcode [<>=]?= [^\"]*")
+                 (format #f "\"qrcode == ~a"
                          #$(package-version
                             (this-package-input "python-qrcode"))))
-                (("^gevent = .*")
-                 (format #f "gevent = \"^~a\"~%"
+                (("\"gevent [<>=]?= [^\"]*")
+                 (format #f "\"gevent == ~a"
                          #$(package-version
                             (this-package-input "python-gevent"))))
-                (("^cffi = .*")
-                 (format #f "cffi = \"^~a\"~%"
+                (("\"werkzeug [<>=]?= [^\"]*")
+                 (format #f "\"werkzeug == ~a"
+                         #$(package-version
+                            (this-package-input "python-werkzeug"))))
+                (("\"setuptools [<>=]?= [^\"]*")
+                 (format #f "\"setuptools == ~a"
+                         #$(package-version
+                            (this-package-input "python-setuptools"))))
+                (("\"cffi [<>=]?= [^\"]*")
+                 (format #f "\"cffi == ~a"
                          #$(package-version
                             (this-package-input "python-cffi")))))))
           (add-after 'unpack 'bake-tor
@@ -414,8 +422,8 @@ OnionShare.")
             (add-after 'relax-requirements 'relax-more-requirements
               (lambda _
                 (substitute* "desktop/pyproject.toml"
-                  (("^PySide6 = .*")
-                   (format #f "PySide6 = \"^~a\"~%"
+                  (("PySide6 [<>=]?= [^\"]*")
+                   (format #f "PySide6 == ~a"
                            #$(package-version
                               (this-package-input "python-pyside-6")))))))
             (add-after 'unpack 'absolutize

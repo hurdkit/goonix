@@ -417,13 +417,13 @@ libskba (working with X.509 certificates and CMS data).")
 (define-public gpgme-2
   (package
     (name "gpgme")
-    (version "2.1.0")
+    (version "2.3.1")
     (source
      (origin
       (method url-fetch)
       (uri (string-append "mirror://gnupg/gpgme/gpgme-" version ".tar.bz2"))
       (sha256
-       (base32 "0azrddb51c423il7xdqcrahvi8fyhblvvs7hzgs5jqn27yjmw744"))))
+       (base32 "0d14ckr3kklb3sy5h445zcv6nhf5j4zk5pbr3z1qynkycw74xy9b"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -491,13 +491,13 @@ and every application benefits from this.")
 (define-public qgpgme
   (package
     (name "qgpgme")
-    (version "2.1.0")
+    (version "2.2.0")
     (source
      (origin
        (method url-fetch)
        (uri (string-append "mirror://gnupg/qgpgme/qgpgme-" version ".tar.xz"))
        (sha256
-        (base32 "024gdw8i5ibmq0bjjf6znhxw93chh1j21dr25m0gk9z4xsrzwcjv"))))
+        (base32 "1cz0n3pmy3annfz3gdhcckmdpwb16xq52acbnhdriazybgzr0qiw"))))
     (build-system qt-build-system)
     (arguments
      (list

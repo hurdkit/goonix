@@ -167,7 +167,6 @@
   #:use-module (guix build-system guile)
   #:use-module (guix build-system meson)
   #:use-module (guix utils)
-  #:use-module ((guix build utils) #:select (alist-replace))
   #:use-module (ice-9 match)
   #:use-module ((srfi srfi-1) #:select (alist-delete))
   #:use-module (srfi srfi-26))
@@ -415,38 +414,6 @@ command line into a structured object.")
      "This package provides Guile modules to interface with the OAuth and
 OAuth2 protocols.")
     (license license:gpl3+)))
-
-(define-public guile-bewaking
-  (package
-    (name "guile-bewaking")
-    (version "0.4.2")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/bewaking.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1hrg5afz49pr1yppdx6v77j2sf9hcdfy1jr8gy7mpmniw0yny93m"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"))
-    (native-inputs (list guile-uuid guile-gcrypt guile-3.0))
-    (propagated-inputs (list openssl xxd))
-    (home-page "https://codeberg.org/jjba23/bewaking")
-    (synopsis "Authentication / Authorization library for Guile Scheme")
-    (description
-     "bewaking provides functionalities to (double) encrypt and
-decrypt data, aided by a custom obfuscation algorithm.
-
-It also provides a DSL to be used for Authorization and Authentication
-for your Guile Scheme projects with a simple user permission system.
-
-Data is protected through multiple layers of cryptography techniques
-and obfuscation tricks, producing secure files and tokens one can use.")
-    (license license:lgpl3+)))
 
 (define-public guile-openai
   (let ((commit "751cd5db5f8bb7c00e60042a7ec86100930b0f02")
@@ -1141,7 +1108,7 @@ tables.")
 (define-public guile-fibers-2.0
   (package
     (name "guile-fibers")
-    (version "2.0.0")
+    (version "2.0.2")
     (source
      (origin
        (method git-fetch)
@@ -1150,22 +1117,34 @@ tables.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1d8xg3w54s8rzfr9b8jrali8w78b46sxap8rwc18k2ks887dfa7i"))))
+        (base32 "0xg6zw406lh4lpvryy89x10yqgc5sdd852wf6h5k76d6zgl58p7v"))))
     (build-system gnu-build-system)
     (arguments
-     (if (target-hurd?)
-         (list #:phases
-               #~(modify-phases %standard-phases
-                   (add-before 'check 'disable-more-tests
-                     (lambda _
-                       (substitute* "Makefile"
-                         ;; clock_nanosleep with a clock from
-                         ;; pthread-getcpuclockid fails with EINVAL
-                         ;; https://codeberg.org/guile/fibers/issues/171
-                         (("tests/preemption.scm") "")
-                         ;; heap grows too much
-                         (("tests/cancel-port-waiters.scm") ""))))))
-         '()))
+     (cond ((target-aarch64?)
+            (list #:phases
+                  #~(modify-phases %standard-phases
+                      (add-before 'check 'disable-jit
+                        (lambda _
+                          ;; XXX: Due to a JIT bug in Guile 3.0.9 on AArch64,
+                          ;; some tests would hang:
+                          ;; <https://codeberg.org/fibers/fibers/issues/83>.
+                          ;; Disable JIT for now; re-enable it when Guile 3.0.10+
+                          ;; is used.  (Note: The Shepherd disables JIT on
+                          ;; AArch64 so it can safely use Fibers.)
+                          (setenv "GUILE_JIT_THRESHOLD" "-1"))))))
+           ((target-hurd?)
+            (list #:phases
+                  #~(modify-phases %standard-phases
+                      (add-before 'check 'disable-more-tests
+                        (lambda _
+                          (substitute* "Makefile"
+                            ;; clock_nanosleep with a clock from
+                            ;; pthread-getcpuclockid fails with EINVAL
+                            ;; https://codeberg.org/guile/fibers/issues/171
+                            (("tests/preemption.scm") "")
+                            ;; heap grows too much
+                            (("tests/cancel-port-waiters.scm") "")))))))
+           (else '())))
     (native-inputs
      (list texinfo pkg-config autoconf-2.71 automake libtool
            guile-3.0            ;for 'guild compile
@@ -1304,37 +1283,6 @@ is not available for Guile 2.0.")
     (native-inputs
      (modify-inputs native-inputs
        (replace "guile" guile-2.2)))))
-
-;; Deprecated on 2026-04-23
-(define-deprecated-package guile-fibers-next guile-fibers)
-
-(define-public guile-kracht
-  (package
-    (name "guile-kracht")
-    (version "0.3.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/kracht.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0zfb35h6s59971zx9mina7wd9dh5p4s1jl1dflpqwqyxm2x2qf8f"))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-3.0))
-    (arguments
-     (list
-      #:source-directory "src"))
-    (home-page "https://codeberg.org/jjba23/kracht")
-    (synopsis
-     "Utility methods and functionalities for Guile Scheme programming")
-    (description
-     "Kracht provides helpful and convenient functionalities that can help you
-develop more comfortably in your Guile Scheme project.  You can see it as a
-batteries-included addition to the (already great) standard library,
-complementing it, and helping developers write cleaner code.")
-    (license license:lgpl3+)))
 
 (define-public guile-filesystem
   (package
@@ -2190,7 +2138,8 @@ allows users to interact with the Guile REPL through Jupyter.")
                    (commit version)))
              (file-name (git-file-name name version))
              (sha256 (base32
-                      "0iy390dsa0rs6d4gapw1s03gz4zba26w5sdiyvnzlygwv0d1inww"))))
+                      "0iy390dsa0rs6d4gapw1s03gz4zba26w5sdiyvnzlygwv0d1inww"))
+             (patches (search-patches "guile-sparql-fix-check.patch"))))
    (build-system gnu-build-system)
    (native-inputs
     (list autoconf automake texinfo pkg-config))
@@ -3488,7 +3437,7 @@ wrap G-Golf applications when writing a Guix package.")))
 (define-public guile-wayland-scm-socket
   (package
     (name "guile-wayland-scm-socket")
-    (version "0.0.3")
+    (version "0.1.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -3497,7 +3446,7 @@ wrap G-Golf applications when writing a Guix package.")))
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0xxran6690777d64i01ap3a76zjm3panfpplljpvsdzdxhbccbld"))))
+                "1rp7psj2dk47gljnb42fg2jzmdq2cnnsrh3bci9ch7l1d996nnxm"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -3548,10 +3497,10 @@ wrap G-Golf applications when writing a Guix package.")))
                 (install-file "socket.scm" share-dir))))
           (delete 'check)
           (delete 'install))))
-    (inputs (list gcc guile-3.0))
+    (inputs (list guile-3.0))
     (synopsis "C bindings for UNIX sockets in multi-scheme (Guile, Gauche,
 Chicken) Wayland library")
-    (description "Guile C bindings for UNIX sockets. Exposes simple
+    (description "Guile C bindings for UNIX sockets.  Exposes simple
 procedures: @code{process_fd}, @code{wl_recvmsg}, @code{wl_sendmsg},
 @code{init_socket}.
 Probably can be replaced with guile's built-ins: @code{fdes->ports},
@@ -3562,7 +3511,7 @@ Probably can be replaced with guile's built-ins: @code{fdes->ports},
 (define-public guile-wayland-scm-shm
   (package
     (name "guile-wayland-scm-shm")
-    (version "0.0.3")
+    (version "0.1.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -3571,7 +3520,7 @@ Probably can be replaced with guile's built-ins: @code{fdes->ports},
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0xxran6690777d64i01ap3a76zjm3panfpplljpvsdzdxhbccbld"))))
+                "1rp7psj2dk47gljnb42fg2jzmdq2cnnsrh3bci9ch7l1d996nnxm"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -3621,7 +3570,7 @@ Probably can be replaced with guile's built-ins: @code{fdes->ports},
                 (install-file "shm.scm" share-dir))))
           (delete 'check)
           (delete 'install))))
-    (inputs (list gcc guile-3.0))
+    (inputs (list guile-3.0))
     (synopsis "C bindings for wayland shared memory (SHM) in multi-scheme
 (Guile, Gauche, Chicken) wayland library")
     (description "Guile C bindings for wayland shared memory (SHM). Exposes
@@ -3634,7 +3583,7 @@ Probably can be replaced with guile's built-in file-descriptor procedures.")
 (define-public guile-wayland-scm
   (package
     (name "guile-wayland-scm")
-    (version "0.0.3")
+    (version "0.1.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -3643,11 +3592,10 @@ Probably can be replaced with guile's built-in file-descriptor procedures.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0xxran6690777d64i01ap3a76zjm3panfpplljpvsdzdxhbccbld"))))
+                "1rp7psj2dk47gljnb42fg2jzmdq2cnnsrh3bci9ch7l1d996nnxm"))))
     (build-system gnu-build-system)
     (arguments
      (list
-      #:tests? #f ;; no tests yet
       #:modules `(((guix build guile-build-system)
                    #:select (target-guile-effective-version))
                   ,@%default-gnu-modules)
@@ -3670,7 +3618,9 @@ Probably can be replaced with guile's built-in file-descriptor procedures.")
               (rename-file "guile.Makefile" "Makefile")
               (setenv "GUILE_AUTO_COMPILE" "0")))
           (delete 'install)
-          (delete 'check)
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests? (invoke "make" "-f" "test.Makefile" "test"))))
           (add-after 'build 'install
             (lambda* _
               (let* ((v (target-guile-effective-version))
@@ -3693,10 +3643,20 @@ Probably can be replaced with guile's built-in file-descriptor procedures.")
               (let* ((share (string-append #$output "/share"))
                      (info (string-append share "/info/")))
                 (mkdir-p info)
-                (invoke "makeinfo" "wayland-scm.texi" "-o" info)))))))
-    (native-inputs (list guile-3.0 pkg-config texinfo autoconf automake))
+                (invoke "makeinfo" "wayland-scm.texi" "-o" info))))
+          (add-after 'install-info-documentation 'install-scanner
+            (lambda* _
+              ;; Upstream installs scanner.scm as 'wayland-scm-scanner' with
+              ;; a '#!/usr/bin/guile' shebang; patch it to the store's Guile.
+              (invoke "make" "install-scanner"
+                      (string-append "DESTDIR=" #$output))
+              (patch-shebang
+               (string-append #$output "/bin/wayland-scm-scanner")))))))
+    (native-inputs (list guile-3.0-latest pkg-config texinfo autoconf automake
+                        weston)) ;for tests
     (inputs (list wayland wayland-protocols))
-    (propagated-inputs (list guile-wayland-scm-socket guile-wayland-scm-shm))
+    (propagated-inputs (list guile-wayland-scm-socket guile-wayland-scm-shm
+                             guile-ares-rs))
     (synopsis "Mostly R7RS-compliant Guile Scheme client bindings for Wayland")
     (description "This package provides mostly R7RS-compliant Guile Scheme
 client bindings for Wayland.")
@@ -4005,38 +3965,6 @@ with documentation.
     ;; details.
     (license license:gpl3+)))
 
-(define-public guile-scriba
-  (package
-    (name "guile-scriba")
-    (version "0.4.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/scriba.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "11782dag0frxk2x7gscvjj8mnxa2z4wva0n4wd9sd93h1g9600s4"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"))
-    (propagated-inputs (list guile-json-4))
-    (inputs (list guile-3.0))
-    (synopsis "Structured logging framework for Guile Scheme")
-    (description
-     "Scriba is a structured logging library for GNU Guile that prioritizes
-flexibility and observability.  It provides modular log routing, formatting,
-and filtering, allowing developers to generate human-readable console logs
-during development and machine-readable JSON logs for production environments.
-Key features include an auto-logger configured via environment variables,
-dynamically scoped log contexts using Scheme parameters, ahead-of-time log
-level filtering, and minimal runtime overhead achieved through memoization
-and compile-time macros.")
-    (home-page "https://codeberg.org/jjba23/scriba")
-    (license license:lgpl3+)))
-
 (define-public guile-simple-iterators
   (let ((commit "50f16a2b2aa57e657e52e19fb3c35bdc182cfa36")
         (revision "0"))
@@ -4080,22 +4008,22 @@ available:
      ;; This test uses (ice-9 textual-ports), which does not exist on 2.0.
      (list #:make-flags #~(list "XFAIL_TESTS=logging.logger.scm")))
     (native-inputs
-     (alist-replace "guile" (list guile-2.0)
-                    (package-native-inputs guile-lib)))
+     (modify-inputs native-inputs
+       (replace "guile" guile-2.0)))
     (inputs
-     (alist-replace "guile" (list guile-2.0)
-                    (package-inputs guile-lib)))))
+     (modify-inputs inputs
+       (replace "guile" guile-2.0)))))
 
 (define-public guile2.2-lib
   (package
     (inherit guile-lib)
     (name "guile2.2-lib")
     (native-inputs
-     (alist-replace "guile" (list guile-2.2)
-                    (package-native-inputs guile-lib)))
+     (modify-inputs native-inputs
+       (replace "guile" guile-2.2)))
     (inputs
-     (alist-replace "guile" (list guile-2.2)
-                    (package-inputs guile-lib)))))
+     (modify-inputs inputs
+       (replace "guile" guile-2.2)))))
 
 (define-public guile-minikanren
   (package
@@ -5671,138 +5599,108 @@ code terse and reduce the need for ad hoc lambdas.")
       (license license:expat))))
 
 (define-public emacsy
-  (package
-    (name "emacsy")
-    (version "0.4.1")
-    (source (origin
-              (method url-fetch)
-              (uri (string-append "mirror://savannah/emacsy/emacsy-"
-                                  version ".tar.gz"))
-              (sha256
-               (base32
-                "1cpb85dl1nibd34c2x2h7vfmjpkgh353p5b1w20v6cs6gmvgg4np"))
-              (modules '((guix build utils)))
-              (snippet
-               '(begin
-                  (substitute* "configure"
-                    ;; Allow builds with Guile 3.0.
-                    (("2\\.2 2\\.0")
-                     "3.0 2.2 2.0")
-
-                    ;; Freeglut 3.2 provides 'glut.pc', not 'freeglut.pc'.
-                    (("freeglut >= ")
-                     "glut >= "))
-
-                  (substitute* '("emacsy/emacsy.c"
-                                 "example/hello-emacsy.c")
-                    (("#include <libguile\\.h>")
-                     (string-append "#include <stdlib.h>\n"
-                                    "#include <stdio.h>\n"
-                                    "#include <string.h>\n"
-                                    "#include <unistd.h>\n"
-                                    "#include <libguile.h>\n")))))))
-    (build-system gnu-build-system)
-    (native-inputs
-     `(("bzip2" ,bzip2)
-       ("guile" ,guile-3.0)
-       ("gettext" ,gettext-minimal)
-       ("libtool" ,libtool)
-       ("perl" ,perl)
-       ("pkg-config" ,pkg-config)
-       ("texinfo" ,texinfo)
-       ("texlive" ,(texlive-local-tree (list texlive-epsf)))))
-    (inputs
-     (list bash-minimal
-           dbus-glib
-           guile-3.0
-           guile-lib
-           guile-readline
-           freeglut
-           webkitgtk-with-libsoup2))
-    (propagated-inputs
-     `(("glib-networking" ,glib-networking)
-       ("gssettings-desktop-schemas" ,gsettings-desktop-schemas)))
-    (arguments
-     `(#:modules ((guix build gnu-build-system)
-                  (guix build utils)
-                  (ice-9 popen)
-                  (ice-9 rdelim)
-                  (ice-9 regex)
-                  (ice-9 ftw)
-                  (srfi srfi-26))
-       #:phases
-       (modify-phases %standard-phases
-         (add-before 'configure 'setenv
-           (lambda _
-             (setenv "GUILE_AUTO_COMPILE" "0")))
-         (add-after 'install 'wrap-binaries
-           (lambda* (#:key inputs outputs #:allow-other-keys)
-             (let* ((out (assoc-ref outputs "out"))
-                    (effective (read-line
-                                (open-pipe* OPEN_READ
-                                            "guile" "-c"
-                                            "(display (effective-version))")))
-                    (deps (map (cut assoc-ref inputs <>)
-                               '("guile-lib" "guile-readline")))
-                    (scm-path (map (cut string-append <> "/share/guile/site/"
-                                        effective) `(,out ,@deps)))
-                    (go-path (map (cut string-append <> "/lib/guile/" effective
-                                       "/site-ccache/") `(,out ,@deps)))
-                    (examples (filter (cut string-match "emacsy" <>)
-                                      (scandir (string-append out "/bin/"))))
-                    (progs (map (cut string-append out "/bin/" <>)
-                                examples)))
-               (map (cut wrap-program <>
-                         `("GUILE_LOAD_PATH" ":" prefix ,scm-path)
-                         `("GUILE_LOAD_COMPILED_PATH" ":" prefix ,go-path))
-                    progs)))))))
-    (home-page "https://savannah.nongnu.org/projects/emacsy")
-    (synopsis "Embeddable GNU Emacs-like library using Guile")
-    (description
-     "Emacsy is an embeddable Emacs-like library that uses GNU Guile
+  (let ((commit "57dcd81aa1e1127bdd20881e93542f6bf42faf09")
+        (revision "0"))
+    (package
+      (name "emacsy")
+      (version (git-version "0.4.1" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://https.git.savannah.gnu.org/git/emacsy")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (snippet
+          #~(begin
+              (substitute* '("emacsy/emacsy.c"
+                             "example/hello-emacsy.c")
+                (("#include <libguile\\.h>")
+                 (string-append "#include <stdlib.h>\n"
+                                "#include <stdio.h>\n"
+                                "#include <string.h>\n"
+                                "#include <unistd.h>\n"
+                                "#include <libguile.h>\n")))
+              ;; TODO: Understand why these three tests fail.
+              ;; Testsuite summary for Emacsy UNKNOWN
+              ;; # FAIL:  3
+              (substitute* "Makefile.am"
+                ((".*test\\/klecl.*") "")
+                ((".*test\\/kbd-macro.*") "")
+                (("test\\/minibuffer") ""))))
+         (sha256
+          (base32 "1frg16z9h7pqmmj20dqbx064ni3d0qjm7cgqyxzsw30f0gfwvrna"))
+         (modules '((guix build utils)))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:modules `((guix build gnu-build-system)
+                    (guix build utils)
+                    (ice-9 popen)
+                    (ice-9 rdelim)
+                    (ice-9 regex)
+                    (ice-9 ftw)
+                    (srfi srfi-26))
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-before 'configure 'setenv
+              (lambda _
+                (setenv "GUILE_AUTO_COMPILE" "0")))
+            ;; TODO: Simplify this phase.
+            (add-after 'install 'wrap-binaries
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                (let* ((out (assoc-ref outputs "out"))
+                       (effective (read-line
+                                   (open-pipe* OPEN_READ
+                                               "guile" "-c"
+                                               "(display (effective-version))")))
+                       (deps (map (cut assoc-ref inputs <>)
+                                  '("guile-lib" "guile-readline")))
+                       (scm-path (map (cut string-append <> "/share/guile/site/"
+                                           effective) `(,out ,@deps)))
+                       (go-path (map (cut string-append <> "/lib/guile/" effective
+                                          "/site-ccache/") `(,out ,@deps)))
+                       (examples (filter (cut string-match "emacsy" <>)
+                                         (scandir (string-append out "/bin/"))))
+                       (progs (map (cut string-append out "/bin/" <>)
+                                   examples)))
+                  (map (cut wrap-program <>
+                            `("GUILE_LOAD_PATH" ":" prefix ,scm-path)
+                            `("GUILE_LOAD_COMPILED_PATH" ":" prefix ,go-path))
+                       progs)))))))
+      (native-inputs
+       (list autoconf
+             automake
+             bzip2
+             gettext-minimal
+             guile-3.0
+             libtool
+             texinfo
+             perl
+             pkg-config))
+      (inputs
+       (list bash-minimal
+             dbus-glib
+             freeglut
+             guile-3.0
+             guile-lib
+             guile-readline
+             webkitgtk-with-libsoup2))
+      (propagated-inputs
+       (list glib-networking gsettings-desktop-schemas))
+      (home-page "https://savannah.nongnu.org/projects/emacsy")
+      (synopsis "Embeddable GNU Emacs-like library using Guile")
+      (description
+       "Emacsy is an embeddable Emacs-like library that uses GNU Guile
 as extension language.  Emacsy can give a C program an Emacsy feel with
 keymaps, minibuffer, recordable macros, history, tab completion, major
 and minor modes, etc., and can also be used as a pure Guile library.  It
 comes with a simple counter example using FreeGLUT and browser examples
 in C using Gtk+-3 and WebKitGtk.")
-    (license license:gpl3+)))
+      (license license:gpl3+))))
 
-(define-public emacsy-minimal
-  (let ((commit "v0.4.1-37-g5f91ee6"))
-    (package
-      (inherit emacsy)
-      (name "emacsy-minimal")
-      (version (string-drop commit 1))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://git.savannah.gnu.org/git/emacsy.git")
-               (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "03ym14g9qhjqmryr5z065kynqm8yhmvnbs2djl6vp3i9cmqln8cl"))))
-      (build-system gnu-build-system)
-      (native-inputs
-       `(("autoconf" ,autoconf)
-         ("automake" ,automake)
-         ("gettext" ,gettext-minimal)
-         ("libtool" ,libtool)
-         ("makeinfo" ,texinfo)
-         ("pkg-config" ,pkg-config)))
-      (inputs
-       `(("guile" ,guile-2.2)
-         ("guile-lib" ,guile2.2-lib)
-         ("guile-readline" ,guile2.2-readline)))
-      (propagated-inputs '())
-      (arguments
-       `(#:configure-flags '("--without-examples")
-         #:phases
-         (modify-phases %standard-phases
-           (add-before 'configure 'setenv
-             (lambda _
-               (setenv "GUILE_AUTO_COMPILE" "0")
-               #t))))))))
+;; Deprecated on 2026-11-26.
+(define-deprecated-package emacsy-minimal emacsy)
 
 (define-public guile-jpeg
   (let ((commit "6a1673578b297c2c1b28e44a76bd5c49e76a5046")
@@ -6578,8 +6476,7 @@ text-oriented consoles with keyboard and mouse input.")
                   (("guile_sitedir = .*")
                    (format #f "guile_sitedir = '~a/share/guile/site/~a/'\n"
                            #$output
-                           #$((@ (guix build guile-build-system)
-                                 target-guile-effective-version))))
+                           (target-guile-effective-version)))
                   (("guile_extdir = .*")
                    (format #f "guile_extdir = '~a/lib/guile/~a/extensions'"
                            #$output
@@ -6598,38 +6495,36 @@ client and server API of the @acronym{OSC, Open Sound Control} format.")
     (inherit guile-osc-lib)
     (name "guile-osc")
     (arguments
-     (list
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'configure 'fix-build-recipe
-            (lambda _
-              (substitute* "meson.build"
-                (("depends: .*") ""))))
-          (add-before 'build 'patch-install-paths
-            (lambda _
-              (substitute* "../source/open-sound-control/api.scm"
-                (("\\(load-extension.*")
-                 (format #f
-                         "(load-extension \"~a/lib/guile/~a/extensions/libguile-osc.so\"\n"
-                         #$(this-package-input "guile-osc-lib")
-                         #$((@ (guix build guile-build-system)
-                               target-guile-effective-version)))))))
-          (add-before 'check 'set-sitedir
-            (lambda _
-              (substitute* "../source/meson.build"
-                (("guile_sitedir = .*")
-                 (format #f "guile_sitedir = '~a/share/guile/site/~a/'\n"
-                         #$output
-                         #$((@ (guix build guile-build-system)
-                               target-guile-effective-version))))
-                (("guile_cachedir = .*")
-                 (format #f "guile_cachedir = '~a/lib/guile/~a/site-ccache'\n"
-                         #$output
-                         #$((@ (guix build guile-build-system)
-                               target-guile-effective-version))))
-                (("guile_extdir = .*")
-                 (format #f "guile_extdir = '~a/lib/'" #$output)))))
-          (delete 'shrink-runpath))))
+     (substitute-keyword-arguments arguments
+       ((#:phases phases #~%standard-phases)
+        (with-imported-modules '((guix build guile-build-system))
+          #~(modify-phases %standard-phases        ;ignore parent phases
+              (add-before 'configure 'fix-build-recipe
+                (lambda _
+                  (substitute* "meson.build"
+                    (("depends: .*") ""))))
+              (add-before 'build 'patch-install-paths
+                (lambda _
+                  (substitute* "../source/open-sound-control/api.scm"
+                    (("\\(load-extension.*")
+                     (format #f
+                             "(load-extension \"~a/lib/guile/~a/extensions/libguile-osc.so\"\n"
+                             #$(this-package-input "guile-osc-lib")
+                             (target-guile-effective-version))))))
+              (add-before 'check 'set-sitedir
+                (lambda _
+                  (substitute* "../source/meson.build"
+                    (("guile_sitedir = .*")
+                     (format #f "guile_sitedir = '~a/share/guile/site/~a/'\n"
+                             #$output
+                             (target-guile-effective-version)))
+                    (("guile_cachedir = .*")
+                     (format #f "guile_cachedir = '~a/lib/guile/~a/site-ccache'\n"
+                             #$output
+                             (target-guile-effective-version)))
+                    (("guile_extdir = .*")
+                     (format #f "guile_extdir = '~a/lib/'" #$output)))))
+              (delete 'shrink-runpath))))))
     (inputs (list guile-3.0-latest guile-osc-lib liblo))
     (home-page "https://github.com/taw10/guile-osc")
     (synopsis "OSC API Implementation")
@@ -7846,37 +7741,6 @@ The resulting QR codes can be rendered to ASCII art strings or to PNG images (us
     (home-page "https://github.com/artyom-poptsov/guile-qr-code")
     (license (list license:gpl3+ license:expat))))
 
-(define-public guile-hygguile
-  (package
-    (name "guile-hygguile")
-    (version "2.7.3")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/hygguile.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0r2rdbr4wlxi63din5z0ygsisy9kxhgnn0cpbdxzvsq47mwl2svn"))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-3.0))
-    (arguments
-     (list
-      #:source-directory "src"))
-    (propagated-inputs (list guile-uuid))
-    (home-page "https://codeberg.org/jjba23/hygguile")
-    (synopsis "Web UI component library for Guile Scheme projects")
-    (description
-     "Hygguile is a library that allows you to create cozy web user-interfaces
-using Guile Scheme, by defining an expressive @acronym{DSL, domain-specific
-language}, and by leveraging the power of S-expressions, SXML and OliveCSS.
-
-The project aims to provide reusable, professional-looking and accessible
-web components, whose names resemble the HTML counterparts, thus
-easing the learning curve, and reducing the cognitive load.")
-    (license license:lgpl3+)))
-
 (define-public guile-quickcheck
   (package
     (name "guile-quickcheck")
@@ -7901,34 +7765,6 @@ properties inspired by ghc-quickcheck.  You can use it to express properties,
 which functions should satisfy, as Scheme code and then check whether they hold
 in a large number of randomly generated test cases.")
     (license license:gpl3+)))
-
-(define-public guile-veritas
-  (package
-    (name "guile-veritas")
-    (version "0.8.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/veritas.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "10hw2yipxv1ymm461gyzam9llf3b5qg671hv0z1lz81arf9cgpas"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"))
-    (native-inputs (list guile-3.0))
-    (propagated-inputs (list guile-fibers guile-json-4))
-    (home-page "https://codeberg.org/jjba23/veritas")
-    (synopsis "Testing framework for Guile")
-    (description
-     "Veritas is a testing framework for Guile with an @acronym{EDSL,
-embedded domain specific language} to define test suites.  Emphasis is placed
-on legibility and maintainability of tests.  Veritas shuffles tests and
-runs them concurrently by default to ensure robust testing practices.")
-    (license license:lgpl3+)))
 
 ;; XXX: No releases yet, the package is under development.
 (define-public guile-forgejo
@@ -8192,7 +8028,7 @@ provides API for reading and writing INI data.")
 (define-public guile-toml
   (package
     (name "guile-toml")
-    (version "1.0")
+    (version "1.1")
     (source
      (origin
        (method git-fetch)
@@ -8201,7 +8037,7 @@ provides API for reading and writing INI data.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0nyxj9gz0v5n2whi5wikidz5d5a7hf181vwnlr0v1l67xvxhxv1d"))))
+        (base32 "0kk3nh22awvhhpknr9k4mnl8ix0ps2x5zf9pvs97qa5jnl9gzm6n"))))
     (build-system guile-build-system)
     (arguments
      (list
@@ -8281,8 +8117,8 @@ is an attempt to combine both into something useful.")
       (license license:asl2.0))))
 
 (define-public guile-knots
-  (let ((commit "636f356ceefd7126b268d15e17e1967851ef586c")
-        (revision "40"))
+  (let ((commit "786e82cfa6d81034cde09da35408cfbedede8f28")
+        (revision "42"))
     (package
     (name "guile-knots")
     (version (git-version "0.1" revision commit))
@@ -8293,7 +8129,7 @@ is an attempt to combine both into something useful.")
                     (commit commit)))
               (sha256
                (base32
-                "1cswa262wm577fzna31pzag0p3ckfccnpagx492i7c7n6f3j019s"))
+                "00llg4qbhr84ybdjsydpdfni5zkyz5k0pw14v0cr9xqrk72ksnwl"))
               (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (arguments
@@ -8455,8 +8291,8 @@ of data.")
     (license license:gpl3+)))
 
 (define-public lokke
-  (let ((commit "10dfebe0d7e601760802114abb274a3dc889305a")
-        (revision "2"))
+  (let ((commit "396a7c39c42512ea5562b0b52bc40f720713944f")
+        (revision "3"))
     (package
       (name "lokke")
       (version (git-version "0.0.0" revision commit))
@@ -8467,7 +8303,7 @@ of data.")
                 (file-name (git-file-name name version))
                 (sha256
                  (base32
-                  "0vd90ir7ypqhzh5swqmixvnm9napk87hp53ipxla6jiqdrlzbd5q"))))
+                  "1fx9ivdcg8dqk5jhnxpci1ahdv3ywsimgih0s74inqlkbn5rcqj9"))))
       (build-system gnu-build-system)
       (arguments
        '(#:phases

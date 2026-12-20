@@ -77,6 +77,7 @@
 ;;; Copyright © 2025 Untrusem <mysticmoksh@riseup.net>
 ;;; Copyright © 2026 VnPower <vnpower@loang.net>
 ;;; Copyright © 2026 Sughosha <sughosha@disroot.org>
+;;; Copyright © 2026 Cayetano Santos <csantosb@disroot.org>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -167,6 +168,7 @@
   #:use-module (gnu packages python-check)
   #:use-module (gnu packages python-build)
   #:use-module (gnu packages qt)
+  #:use-module (gnu packages shells)
   #:use-module (gnu packages sphinx)
   #:use-module (gnu packages tex)
   #:use-module (gnu packages texinfo)
@@ -298,7 +300,7 @@ command line, without displaying a keyboard at all.")
 (define-public aquamarine
   (package
     (name "aquamarine")
-    (version "0.12.1")
+    (version "0.16.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -307,11 +309,18 @@ command line, without displaying a keyboard at all.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "13qq2yzsbpslch3wj19yxhcwdxpqp5knlmyvab8g3l37n8sh8i3i"))))
+                "03hp1asx3a5xnfz8v2cbblly4gxjsanma7bby9c0bgrd6y4jkizx"))
+              ;; Disable "SimpleWindow" test, which fails with:
+              ;; "Wayland backend cannot start: wl_display_connect failed"
+              (patches (search-patches "aquamarine.patch"))))
     (build-system cmake-build-system)
     (arguments
-     (list ;; TODO: Figure out what's expected in the test environment.
-           #:tests? #f))
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'set-xdg
+            (lambda _
+              (setenv "XDG_RUNTIME_DIR" (getcwd)))))))
     (native-inputs
      (list gcc-15 hyprwayland-scanner pkg-config))
     (inputs
@@ -809,29 +818,28 @@ X11 (yet).")
 (define-public xdotool
   (package
     (name "xdotool")
-    (version "3.20211022.1")
+    (version "4.20260303.1")
     (source
-      (origin
-        (method url-fetch)
-        (uri (string-append
-              "https://github.com/jordansissel/xdotool/releases/download/v"
-              version "/xdotool-" version ".tar.gz"))
-        (sha256
-          (base32
-           "1nlsbwsdsgys607f00sc8xgb7l7cdzsb14avsg5fly3dvv7zmw4n"))))
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/jordansissel/xdotool")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1wmf2jxq64ag5pci9xvaqlgm6gr63629kllw7s85l3riyyx9j03j"))))
     (build-system gnu-build-system)
     (arguments
-     '(#:tests? #f ; Test suite requires a lot of black magic
-       #:phases
-       (modify-phases %standard-phases
-         (replace 'configure
-           (lambda* (#:key outputs #:allow-other-keys #:rest args)
-             (let ((out (assoc-ref outputs "out")))
-               (mkdir-p (string-append out "/lib"))
-               (setenv "PREFIX" out)
-               (setenv "LDFLAGS" (string-append "-Wl,-rpath=" out "/lib"))
-               (setenv "CC" "gcc")
-               #t))))))
+     (list
+      #:tests? #f ; Test suite requires a lot of black magic
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'configure
+            (lambda _
+              (mkdir-p (string-append #$output "/lib"))
+              (setenv "PREFIX" #$output)
+              (setenv "LDFLAGS" (string-append "-Wl,-rpath=" #$output "/lib"))
+              (setenv "CC" "gcc"))))))
     (native-inputs (list perl)) ; for pod2man
     (inputs (list libx11
                   libxext
@@ -1156,7 +1164,7 @@ move windows, switch between desktops, etc.).")
 (define-public scrot
   (package
     (name "scrot")
-    (version "1.12.1")
+    (version "2.0.0")
     (source
      (origin
        (method git-fetch)
@@ -1166,7 +1174,7 @@ move windows, switch between desktops, etc.).")
          (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "080wh1rb11xzzmwpmb0qxn7zhabkgqaklg4395dzf4p9p3wlf5hk"))))
+        (base32 "17zzxpp23n2wh1514klnfwrfa2gr9rz4ixkv4grc3c1qbnkfh6xk"))))
     (build-system gnu-build-system)
     (native-inputs
      (list autoconf autoconf-archive automake pkg-config))
@@ -1178,7 +1186,8 @@ move windows, switch between desktops, etc.).")
            libxcomposite
            libxext
            libxfixes
-           libxinerama))
+           libxinerama
+           libxrandr))
     (home-page "https://github.com/resurrecting-open-source-projects/scrot")
     (synopsis "Command-line screen capture utility for X Window System")
     (description
@@ -1188,6 +1197,45 @@ of the screen selected by mouse.")
     ;; X11 license.
     (license (license:x11-style "file://COPYING"
                                 "See 'COPYING' in the distribution."))))
+
+(define-public scrotty
+  ;; no release, we take version from Makefile
+  (let ((commit "8908c18ff2d7a09a85fd545c9c22372c3b9d122a")
+        (revision "0"))
+    (package
+      (name "scrotty")
+      (version (git-version "2.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://codeberg.org/maandree/scrotty")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1rzwdbmv8c05q0dlimfkw4l7nyzmbqmwfxf2qp63wlncyfryas8a"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:make-flags
+        #~(list (string-append "PREFIX=" #$output)
+                (string-append "CC=" #$(cc-for-target)))
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-before 'install 'fix-fish-completion-path
+              (lambda _
+                (substitute* "mk/shell.mk"
+                  (("fish\\/completions")
+                   "fish/vendor_completions.d")))))))
+      (native-inputs (list pkg-config texinfo gettext-minimal
+                           auto-auto-complete))
+      (inputs (list libpng))
+      (home-page "https://codeberg.org/maandree/scrotty")
+      (synopsis "Screenshot program for the framebuffer")
+      (description
+       "Scrotty is a minimalist screenshotter for your framebuffers.
+It takes a screenshot of your TTY session.  X is not supported.")
+      (license license:gpl3+))))
 
 (define-public slop
   (package
@@ -1413,7 +1461,7 @@ shows it again when the mouse cursor moves or a mouse button is pressed.")
 (define-public xlockmore
   (package
     (name "xlockmore")
-    (version "5.72")
+    (version "5.91")
     (source (origin
               (method url-fetch)
               (uri (list (string-append "http://sillycycle.com/xlock/"
@@ -1424,7 +1472,7 @@ shows it again when the mouse cursor moves or a mouse button is pressed.")
                                         "xlockmore-" version ".tar.xz")))
               (sha256
                (base32
-                "0wn77ri29rhk1w3wik2hpqb8lks1pyqzdk6d583mawxfcxcrf4fm"))))
+                "04b2xranzs8290p3m9l9pjp9qbpkrrrka0ikjf1pg5bimh8ah7i4"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -1733,7 +1781,7 @@ Escape key when Left Control is pressed and released on its own.")
 (define-public libwacom
   (package
     (name "libwacom")
-    (version "2.13.0")
+    (version "2.20.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -1742,7 +1790,7 @@ Escape key when Left Control is pressed and released on its own.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0i4svxcg606ph72pv9img3gaw3svi827d2c6bdphlxk7cz81x51q"))))
+                "0q36c3aibp5a9qf677cz88lsfbkicr2jgscnjsn9s1ki6fqikwva"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -2309,7 +2357,7 @@ Extensions, Shortcuts, File browser mode and Custom Color Themes.")
 (define-public rofi
   (package
     (name "rofi")
-    (version "2.0.0")
+    (version "2.1.1")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://github.com/davatorium/rofi/"
@@ -2317,7 +2365,7 @@ Extensions, Shortcuts, File browser mode and Custom Color Themes.")
                                   version "/rofi-" version ".tar.xz"))
               (sha256
                (base32
-                "13cd39973aahijhcgayq6345snw08sqjk8yf6la9mvw9y4kywmba"))))
+                "1whwmbv3d518p7z6nd1vlpv4qh16r0ldc5136n4s34ksrg7pfmsg"))))
     (build-system meson-build-system)
     (native-inputs
      (list bison
@@ -3410,7 +3458,7 @@ The cutbuffer and clipboard selection are always synchronized.")
 (define-public jgmenu
   (package
     (name "jgmenu")
-    (version "4.4.1")
+    (version "4.7.1")
     (source
      (origin
        (method git-fetch)
@@ -3419,7 +3467,7 @@ The cutbuffer and clipboard selection are always synchronized.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1a9irlrpa3mi3101cn9hi1ch5k1v4p0h83ni5j63qmlc5g7pcbsh"))))
+        (base32 "0vw2mn706k7znqpaq89qnxj3833mwhcmg5ysy0w9zh5w8pdr1snq"))))
     (build-system gnu-build-system)
     (native-inputs
      (list cppcheck perl pkg-config))
@@ -3432,14 +3480,15 @@ The cutbuffer and clipboard selection are always synchronized.")
            libxrandr
            pango))
     (arguments
-     `(#:test-target "test"
-       #:phases
-       (modify-phases %standard-phases
-         (replace 'configure
-           (lambda* (#:key outputs #:allow-other-keys)
-             (setenv "CC" ,(cc-for-target))
-             (invoke "./configure"
-                     (string-append "--prefix=" (assoc-ref outputs "out"))))))))
+     (list
+      #:test-target "test"
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'configure
+            (lambda _
+              (setenv "CC" #$(cc-for-target))
+              (invoke "./configure"
+                      (string-append "--prefix=" #$output)))))))
     (synopsis "Simple X11 menu")
     (description
      "This is a simple menu for X11 designed for scripting and tweaking.  It
@@ -4059,35 +4108,33 @@ autostarter compliant with the XDG autostart specification.")
 (define-public hsetroot
   (package
     (name "hsetroot")
-    (version "1.0.5")
-    (home-page "https://github.com/himdel/hsetroot")
+    (version "1.1.0")
     (source (origin
               (method git-fetch)
               (file-name (git-file-name name version))
               (uri (git-reference
-                    (url home-page)
+                     (url "https://github.com/himdel/hsetroot")
                     (commit version)))
               (sha256
                (base32
-                "1jbk5hlxm48zmjzkaq5946s58rqwg1v1ds2sdyd2ba029hmvr722"))))
+                "01hnvsdp34ainvwy59vgj6z31bcr3viwi3ga341mfvgr31vc99zr"))))
     (build-system gnu-build-system)
     (arguments
-     `(#:tests? #f
-       #:make-flags
-       (list
-        ,(string-append "CC=" (cc-for-target))
-        (string-append "PREFIX=" (assoc-ref %outputs "out")))
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure)
-         (add-before 'install 'mkdir-install-path
-           (lambda* (#:key outputs #:allow-other-keys)
-             (let ((out (assoc-ref outputs "out")))
-               (mkdir-p (string-append out "/bin"))))))))
+     (list
+      #:tests? #f
+      #:make-flags #~(list (string-append "CC=" #$(cc-for-target))
+                           (string-append "PREFIX=" #$output))
+      #:phases
+      #~(modify-phases %standard-phases
+          (delete 'configure)
+          (add-before 'install 'mkdir-install-path
+            (lambda _
+              (mkdir-p (string-append #$output "/bin")))))))
     (inputs
-     (list libx11 imlib2 libxinerama))
+     (list libx11 imlib2 libxinerama libxrandr))
     (native-inputs
      (list pkg-config))
+    (home-page "https://github.com/himdel/hsetroot")
     (synopsis "Imlib2-based wallpaper changer")
     (description
      "The @command{hsetroot} command composes wallpapers for X.
@@ -4120,7 +4167,7 @@ This package is the fork of hsetroot by Hyriand.")
 (define-public hyprsunset
   (package
     (name "hyprsunset")
-    (version "0.3.3")
+    (version "0.4.0")
     (source
      (origin
        (method git-fetch)
@@ -4129,7 +4176,7 @@ This package is the fork of hsetroot by Hyriand.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1k2gzbin4k18n81a0jpj8gbfphnib6kz4bbhbyhygb4p607sfkk2"))))
+        (base32 "1zldly2sizmy8y1g3rz2bpj8yggj3dw0w769py4xg7zsjy5xa6ij"))))
     (build-system cmake-build-system)
     (arguments
      (list #:tests? #f)) ;No tests.
@@ -4208,7 +4255,7 @@ GPU-accelerated screen locking utility.")
 (define-public hyprpaper
   (package
    (name "hyprpaper")
-   (version "0.8.4")
+   (version "0.8.5")
    (source (origin
             (method git-fetch)
             (uri (git-reference
@@ -4217,7 +4264,7 @@ GPU-accelerated screen locking utility.")
             (file-name (git-file-name name version))
             (sha256
              (base32
-              "1dki39irswyz0p21l6rpin5br35nrx2m7gbhqgry3d2pvrp9d1zz"))))
+              "0ckgkmkrmylrg61lrzdxm7y75b5z8b6idqw39bw8f6jqfqcdkxwn"))))
    (build-system cmake-build-system)
    (arguments '(#:tests? #f)) ;; no test
    (native-inputs (list gcc-15 pkg-config))
@@ -4236,7 +4283,7 @@ GPU-accelerated screen locking utility.")
           pango
           wayland
           wayland-protocols))
-   (home-page "https://hyprland.org/")
+   (home-page "https://hypr.land")
    (synopsis "Wallpaper utility for Hyprland")
    (description
     "Hyprpaper is a blazing fast wallpaper utility for Hyprland with the ability to
@@ -4426,7 +4473,7 @@ keyboard input, mouse actions, etc.  programmatically or manually.")
 (define-public wvkbd
   (package
     (name "wvkbd")
-    (version "0.18")
+    (version "0.21")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -4435,7 +4482,7 @@ keyboard input, mouse actions, etc.  programmatically or manually.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "03c1rvkg8vb3gvm3acqq97hijr6pidsga6f5n5w41wcz0qy5pxj5"))))
+                "04gzm4qwqw36i8cakg6v4015zpysh8wvk038k8b3q6b41yiklpx3"))))
     (build-system gnu-build-system)
     (arguments
      (list #:tests? #f ;no tests
@@ -4570,77 +4617,73 @@ other than GNOME and KDE.  It does the following tasks:
       (license license:gpl3))))
 
 (define-public darkman
-  ;; Pick the commit after the last version tag which fixes a bug detecting
-  ;; executable scripts.
-  (let ((revision "0")
-        (commit "b7c84de3990977eb4ace8c9719ae708a45739d0d"))
-    (package
-      (name "darkman")
-      (version (git-version "2.3.0" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-                (url "https://gitlab.com/WhyNotHugo/darkman")
-                (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32
-           "1rkwjs3rjrzw6gkcm4q91d0axhdhnrwfp4f503dji2jvs8wqa33m"))
-         (modules '((guix build utils)))
-         (snippet
-          '(begin
-             (substitute* "Makefile"
-               ;; Avoid building the binary again when installing.
-               (("install: build") "install: darkman.1")
-               ;; Don't install the systemd service.
-               (("install.*contrib/darkman.service") "true")
-               ;; Don't install the openrc service.
-               (("install.*openrc") "true")
-               ;; The binary will be installed by `go install'.
-               ((".@install.*bin.*") ""))))))
-      (build-system go-build-system)
-      (arguments
-       (list
-        #:tests? #f ; No tests.
-        #:install-source? #f
-        #:import-path "gitlab.com/WhyNotHugo/darkman/cmd/darkman"
-        #:unpack-path "gitlab.com/WhyNotHugo/darkman"
-        #:build-flags
-        #~(list (string-append "-ldflags= -X main.Version=" #$version))
-        #:phases
-        #~(modify-phases %standard-phases
-            (add-after 'unpack 'patch-paths
-              (lambda* (#:key unpack-path #:allow-other-keys)
-                (substitute*
-                    (find-files (string-append "src/" unpack-path "/contrib/dbus/")
-                                "\\.service$")
-                  (("/usr") #$output))))
-            (replace 'install
-              (lambda* (#:key unpack-path #:allow-other-keys)
-                (with-directory-excursion (string-append "src/" unpack-path)
-                  (let ((darkman (string-append #$output "/bin/darkman")))
-                    (with-output-to-file "_darkman.zsh"
-                      (lambda ()
-                        (invoke darkman "completion" "zsh")))
-                    (with-output-to-file "darkman.bash"
-                      (lambda ()
-                        (invoke darkman "completion" "bash")))
-                    (with-output-to-file "darkman.fish"
-                      (lambda ()
-                        (invoke darkman "completion" "fish"))))
-                  (invoke "make" "install" (string-append "PREFIX=" #$output))))))))
-      (native-inputs
-       (list gnu-make
-             go-github-com-goccy-go-yaml
-             go-github-com-godbus-dbus-v5
-             go-github-com-lmittmann-tint
-             go-github-com-sj14-astral
-             go-github-com-spf13-cobra
-             scdoc))
-      (home-page "https://gitlab.com/WhyNotHugo/darkman")
-      (synopsis "Control dark-mode and light-mode transitions")
-      (description
-       "Darkman is a framework for dark-mode and light-mode transitions on Unix-like
+  (package
+    (name "darkman")
+    (version "2.3.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://gitlab.com/WhyNotHugo/darkman")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32
+         "1rkwjs3rjrzw6gkcm4q91d0axhdhnrwfp4f503dji2jvs8wqa33m"))
+       (modules '((guix build utils)))
+       (snippet
+        '(begin
+           (substitute* "Makefile"
+             ;; Avoid building the binary again when installing.
+             (("install: build") "install: darkman.1")
+             ;; Don't install the systemd service.
+             (("install.*contrib/darkman.service") "true")
+             ;; Don't install the openrc service.
+             (("install.*openrc") "true")
+             ;; The binary will be installed by `go install'.
+             ((".@install.*bin.*") ""))))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:tests? #f ; No tests.
+      #:install-source? #f
+      #:import-path "gitlab.com/WhyNotHugo/darkman/cmd/darkman"
+      #:unpack-path "gitlab.com/WhyNotHugo/darkman"
+      #:build-flags
+      #~(list (string-append "-ldflags= -X main.Version=" #$version))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch-paths
+            (lambda* (#:key unpack-path #:allow-other-keys)
+              (substitute*
+                  (find-files (string-append "src/" unpack-path "/contrib/dbus/")
+                              "\\.service$")
+                (("/usr") #$output))))
+          (replace 'install
+            (lambda* (#:key unpack-path #:allow-other-keys)
+              (with-directory-excursion (string-append "src/" unpack-path)
+                (let ((darkman (string-append #$output "/bin/darkman")))
+                  (with-output-to-file "_darkman.zsh"
+                    (lambda ()
+                      (invoke darkman "completion" "zsh")))
+                  (with-output-to-file "darkman.bash"
+                    (lambda ()
+                      (invoke darkman "completion" "bash")))
+                  (with-output-to-file "darkman.fish"
+                    (lambda ()
+                      (invoke darkman "completion" "fish"))))
+                (invoke "make" "install" (string-append "PREFIX=" #$output))))))))
+    (native-inputs
+     (list gnu-make
+           go-github-com-goccy-go-yaml
+           go-github-com-godbus-dbus-v5
+           go-github-com-lmittmann-tint
+           go-github-com-sj14-astral
+           go-github-com-spf13-cobra
+           scdoc))
+    (home-page "https://gitlab.com/WhyNotHugo/darkman")
+    (synopsis "Control dark-mode and light-mode transitions")
+    (description
+     "Darkman is a framework for dark-mode and light-mode transitions on Unix-like
 desktops.")
-      (license license:bsd-0))))
+    (license license:bsd-0)))

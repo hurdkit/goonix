@@ -24,6 +24,7 @@
 ;;; Copyright © 2024 Zheng Junjie <873216071@qq.com>
 ;;; Copyright © 2024 Andreas Enge <andreas@enge.fr>
 ;;; Copyright © 2026 Sughosha <sughosha@disroot.org>
+;;; Copyright © 2026 Stampede <stampede@tutamail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -96,10 +97,11 @@
   #:use-module ((gnu packages nwg-shell) #:select (nwg-hello))
   #:use-module (gnu packages terminals)
   #:use-module ((gnu packages window-management) #:select (sway))
+  #:use-module ((gnu packages display-managers) #:select (noctalia-greeter))
   #:use-module ((gnu build file-systems)
                 #:select (mount-flags->bit-mask
                           swap-space->flags-bit-mask))
-  #:autoload   (guix channels) (%default-channels channel->code)
+  #:autoload   (guix channels) (%default-guix-channel guix-channel? channel->code)
   #:use-module (guix gexp)
   #:use-module ((guix packages) #:select (package-version))
   #:use-module (guix records)
@@ -327,6 +329,7 @@
             greetd-nwg-hello-sway-session-nwg-hello
             greetd-nwg-hello-sway-session-nwg-hello-config
             greetd-nwg-hello-sway-session-nwg-hello-style
+            greetd-noctalia-greeter-session
 
             %base-services))
 
@@ -2104,8 +2107,10 @@ and data directories to ~a:~a...~%"
                     (default %default-substitute-urls))
   (generate-substitute-key? guix-configuration-generate-substitute-key?
                             (default #t))         ;Boolean
-  (channels         guix-configuration-channels ;file-like
-                    (default #f))
+  (channels         guix-configuration-channels   ;list of channels
+                    (default '())
+                    ;; Support the old default value `#f'.
+                    (sanitize (cut or <> '())))
   (chroot-directories guix-configuration-chroot-directories ;list of file-like/strings
                       (default '()))
   (max-silent-time  guix-configuration-max-silent-time ;integer
@@ -2265,10 +2270,12 @@ guix-daemon have the right ownership."))
                   (define proxy
                     ;; HTTP/HTTPS proxy.  The 'http_proxy' variable is set by
                     ;; the 'set-http-proxy' action.
-                    (or (getenv "http_proxy") #$http-proxy))
+                    (or (getenv "http_proxy")
+                        (service-setting-value 'http-proxy)))
 
                   (define discover?
-                    (or (getenv "discover") #$discover?))
+                    (or (getenv "discover")
+                        (service-setting-value 'discovery)))
 
                   (define daemon-command
                     (cons* #$@(if privileged?
@@ -2290,7 +2297,10 @@ guix-daemon have the right ownership."))
                                   '("--no-substitutes"))
                            (string-append "--discover="
                                           (if discover? "yes" "no"))
-                           "--substitute-urls" #$(string-join substitute-urls)
+                           "--substitute-urls"
+                           (string-join
+                            (service-setting-value 'substitute-urls))
+
                            #$@extra-options
 
                            #$@(if chroot?
@@ -2379,7 +2389,27 @@ guix-daemon have the right ownership."))
            (stop #~(lambda (value)
                      (if (or (process? value) (integer? value))
                          ((make-kill-destructor) value)
-                         ((make-systemd-destructor) value))))))))
+                         ((make-systemd-destructor) value))))
+
+           (settings
+            (list (shepherd-setting
+                   (name 'substitute-urls)
+                   (type #~&string-list)
+                   (default-value #~'#$substitute-urls)
+                   (documentation
+                    "Default list of substitute URLs."))
+                  (shepherd-setting
+                   (name 'discovery)
+                   (type #~&boolean)
+                   (default-value discover?)
+                   (documentation
+                    "Whether to discover neighboring substitute servers."))
+                  (shepherd-setting
+                   (name 'http-proxy)
+                   (type #~&optional-string)
+                   (default-value http-proxy)
+                   (documentation
+                    "URL of an HTTP/HTTPS proxy or #f."))))))))
 
 (define (guix-accounts config)
   "Return the user accounts and user groups for CONFIG."
@@ -2430,7 +2460,9 @@ guix-daemon have the right ownership."))
               #~#f)
 
         ;; ... and /etc/guix/channels.scm...
-        #$(and channels (install-channels-file channels))
+        #$(if (null? channels)
+              #~#f
+              (install-channels-file channels))
 
         ;; ... and /etc/guix/machines.scm.
         #$(if (null? (guix-configuration-build-machines config))
@@ -2462,6 +2494,8 @@ guix-daemon have the right ownership."))
                     (default '()))
   (substitute-urls guix-extension-substitute-urls ;list of strings
                     (default '()))
+  (channels        guix-extension-channels        ;list of channels
+                   (default '()))
   (build-machines  guix-extension-build-machines  ;list of gexps
                    (default '()))
   (chroot-directories guix-extension-chroot-directories ;list of file-like/strings
@@ -2473,6 +2507,8 @@ guix-daemon have the right ownership."))
                             (guix-extension-authorized-keys b)))
    (substitute-urls (append (guix-extension-substitute-urls a)
                             (guix-extension-substitute-urls b)))
+   (channels (append (guix-extension-channels a)
+                     (guix-extension-channels b)))
    (build-machines (append (guix-extension-build-machines a)
                            (guix-extension-build-machines b)))
    (chroot-directories (append (guix-extension-chroot-directories a)
@@ -2498,6 +2534,17 @@ guix-daemon have the right ownership."))
                                        (guix-configuration-authorized-keys config)))
               (substitute-urls (append (guix-extension-substitute-urls extension)
                                        (guix-configuration-substitute-urls config)))
+              (channels
+               (let ((combined
+                      (append (guix-extension-channels extension)
+                              (guix-configuration-channels config))))
+                 (cond
+                  ((null? combined)
+                   '())
+                  ((find guix-channel? combined)
+                   combined)
+                  (else
+                   (cons %default-guix-channel combined)))))
               (build-machines
                (and (or (guix-configuration-build-machines config)
                         (pair? (guix-extension-build-machines extension)))
@@ -2563,37 +2610,37 @@ raise a deprecation warning if the 'compression-level' field was used."
   (match-record config <guix-publish-configuration>
     (guix port host nar-path cache workers ttl negative-ttl
           cache-bypass-threshold advertise?)
-    (let ((command #~(list #$(file-append guix "/bin/guix")
-                           "publish" "-u" "guix-publish"
-                           "-p" #$(number->string port)
-                           #$@(config->compression-options config)
-                           (string-append "--nar-path=" #$nar-path)
-                           (string-append "--listen=" #$host)
-                           #$@(if advertise?
-                                  #~("--advertise")
-                                  #~())
-                           #$@(if workers
-                                  #~((string-append "--workers="
-                                                    #$(number->string
-                                                       workers)))
-                                  #~())
-                           #$@(if ttl
-                                  #~((string-append "--ttl="
-                                                    #$(number->string ttl)
-                                                    "s"))
-                                  #~())
-                           #$@(if negative-ttl
-                                  #~((string-append "--negative-ttl="
-                                                    #$(number->string negative-ttl)
-                                                    "s"))
-                                  #~())
-                           #$@(if cache
-                                  #~((string-append "--cache=" #$cache)
-                                     #$(string-append
-                                        "--cache-bypass-threshold="
-                                        (number->string
-                                         cache-bypass-threshold)))
-                                  #~())))
+    (let ((command
+           #~(latent
+              `(#$(file-append guix "/bin/guix")
+                    "publish" "-u" "guix-publish"
+                    #$(string-append "--listen=" host)
+                    "-p" #$(number->string port)
+                    #$@(config->compression-options config)
+                    #$(string-append "--nar-path=" nar-path)
+                    ,@(if (service-setting-value 'advertise)
+                          '("--advertise")
+                          '())
+                    ,(string-append "--workers="
+                                    (number->string
+                                     (service-setting-value 'workers)))
+                    #$@(if ttl
+                           #~(#$(string-append "--ttl="
+                                               (number->string ttl)
+                                               "s"))
+                           #~())
+                    #$@(if negative-ttl
+                           #~(#$(string-append "--negative-ttl="
+                                               (number->string negative-ttl)
+                                               "s"))
+                           #~())
+                    #$@(if cache
+                           #~(#$(string-append "--cache=" cache)
+                              #$(string-append
+                                 "--cache-bypass-threshold="
+                                 (number->string
+                                  cache-bypass-threshold)))
+                           #~()))))
           (options #~(#:environment-variables
                       ;; Make sure we run in a UTF-8 locale so we can produce
                       ;; nars for packages that contain UTF-8 file names such
@@ -2621,7 +2668,23 @@ raise a deprecation warning if the 'compression-level' field was used."
              (start #~(make-systemd-constructor
                        #$command #$endpoints #$@options
                        #:lazy-start? #$(not advertise?)))
-             (stop #~(make-systemd-destructor)))))))
+             (stop #~(make-systemd-destructor))
+
+             (settings
+              (list (shepherd-setting
+                     (name 'advertise)
+                     (type #~&boolean)
+                     (default-value advertise?)
+                     (documentation
+                      "Whether to advertise the service."))
+                    (shepherd-setting
+                     (name 'workers)
+                     (type #~&integer)
+                     (default-value
+                       (or workers
+                           #~((@ (ice-9 threads) current-processor-count))))
+                     (documentation
+                      "Number of worker threads.")))))))))
 
 (define %guix-publish-accounts
   (list (user-group (name "guix-publish") (system? #t))
@@ -3019,7 +3082,9 @@ NAME-udev-hardware."
                      (and device
                           (begin
                             #$(if (target-hurd?)
-                                  #~(system* "swapon" device)
+                                  #~(system*
+                                     "/run/current-system/profile/sbin/swapon"
+                                     device)
                                   #~(restart-on-EINTR
                                      (swapon device
                                              #$(if (swap-space? swap)
@@ -3031,7 +3096,9 @@ NAME-udev-hardware."
                   (let ((device #$device-lookup))
                     (when device
                       #$(if (target-hurd?)
-                            #~(system* "swapoff" device)
+                            #~(system*
+                               "/run/current-system/profile/sbin/swapoff"
+                               device)
                             #~(restart-on-EINTR (swapoff device))))
                     #f)))
         (respawn? #f))))
@@ -4266,6 +4333,36 @@ greeter.")
      (make-greetd-sway-greeter-command
       sway
       (make-greetd-nwg-hello-sway-session-sway-config session)))))
+
+;; Noctalia Greeter
+(define-configuration/no-serialization greetd-noctalia-greeter-session
+  (package
+    (file-like noctalia-greeter)
+    "The @code{noctalia-greeter} package to use.")
+  (environment-variables
+   (list-of-strings '())
+   "List of environment variables to pass to the greeter.")
+  (extra-args
+   (list-of-strings '())
+   "List of extra arguments to pass to @code{noctalia-greeter-session}
+command.  For example, @code{'(\"--user\" \"alice\" \"--sesssion\" \"niri\")}.
+See @url{https://docs.noctalia.dev/greeter/configuration/} for more
+information."))
+
+(define-gexp-compiler (greetd-noctalia-greeter-session-compiler
+                       (session <greetd-noctalia-greeter-session>)
+                       system target)
+  (let ((command (file-append (greetd-noctalia-greeter-session-package session)
+                              "/bin/noctalia-greeter-session"))
+        (extra-args (greetd-noctalia-greeter-session-extra-args session))
+        (env (greetd-noctalia-greeter-session-environment-variables session)))
+
+    (lower-object
+     (program-file
+      "noctalia-greeter-wrapper"
+      #~(begin
+          (for-each putenv '#$env)
+          (execl #$command #$command "--" #$@extra-args))))))
 
 (define-record-type* <greetd-terminal-configuration>
   greetd-terminal-configuration make-greetd-terminal-configuration

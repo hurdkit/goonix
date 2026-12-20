@@ -17,6 +17,7 @@
 ;;; Copyright © 2023 Foundation Devices, Inc. <hello@foundationdevices.com>
 ;;; Copyright © 2023, 2024 Nguyễn Gia Phong <cnx@loang.net>
 ;;; Copyright © 2025, 2026 Herman Rimm <herman@rimm.ee>
+;;; Copyright © 2025, Luca Kredel <luca.kredel@web.de>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -398,8 +399,8 @@ trouble using them, because you do not have to remember each snippet name.")
     (license license:expat))))
 
 (define-public vim-scheme
-  (let ((commit "e22fc8e199ef52f2efacd08e71c3add90d83b375")
-        (revision "3"))
+  (let ((commit "8a5f608c7c27d35fb8b87bb0c9f15adec3acafc5")
+        (revision "4"))
     (package
       (name "vim-scheme")
       (version (git-version "0.0.0" revision commit))
@@ -412,7 +413,7 @@ trouble using them, because you do not have to remember each snippet name.")
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "04h946vr4f8wxap3wzqs69y2v8n50g2zbk22jsg2kxr4c01z5cbw"))))
+           "10ba3h7mvmj029ipkd50l4aph243fymsl19cpg286i6n540m876a"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "vim-scheme"))
@@ -421,6 +422,32 @@ trouble using them, because you do not have to remember each snippet name.")
        "@code{vim-scheme} provides Scheme support for Vim (R7RS and CHICKEN).")
       (home-page "https://foldling.org/git/vim-scheme.git/")
       (license license:unlicense))))
+
+(define-public vim-sensible
+  (let ((commit "0ce2d843d6f588bb0c8c7eec6449171615dc56d9")
+        (revision "0"))
+    (package
+      (name "vim-sensible")
+      (version (git-version "2.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/tpope/vim-sensible")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "0a1hyrak7klwsdfpajqw6vm0qi9bkh0q51mzc8k20h876dijdsnm"))))
+      (build-system vim-build-system)
+      (arguments
+       (list
+        #:plugin-name "sensible"))
+      (synopsis "Defaults from Vim and Neovim that everyone can agree on")
+      (description
+       "Think of sensible.vim as one step above @code{nocompatible} mode:
+a universal set of defaults that (hopefully) everyone can agree on.")
+      (home-page "https://github.com/tpope/vim-sensible")
+      (license license:vim))))
 
 (define-public vim-luna
   (let ((commit "633619953dcf8577168e255230f96b05f28d6371")
@@ -449,8 +476,8 @@ trouble using them, because you do not have to remember each snippet name.")
 
 ;; There are no tarball releases.
 (define-public vim-context-filetype
-  (let ((commit "5e85f8cae26806f391aefe2661791a6de53bcea2")
-        (revision "1"))
+  (let ((commit "ffb1ec4b2b3b34d77dd1a1b3610f2533eb69506c")
+        (revision "2"))
     (package
       (name "vim-context-filetype")
       (version (string-append "0.0.0-" revision "." (string-take commit 7)))
@@ -463,7 +490,7 @@ trouble using them, because you do not have to remember each snippet name.")
          (file-name (string-append name "-" version "-checkout"))
          (sha256
           (base32
-           "0alvrfhmd91zkd9h83s8wvgyq4iakcf6rybsyjd369qbgpcqky89"))))
+           "02z341iwj3gih3k3qyi014j5y7jddp4zl2np0671gmw43861bxcd"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "context_filetype"))
@@ -474,11 +501,11 @@ trouble using them, because you do not have to remember each snippet name.")
       (license license:expat)))) ; ??? check again
 
 (define-public vim-coqtail
-  (let ((commit "d77080e17787afe9ad0366d86327658da36febbb")
-        (revision "1"))
+  (let ((commit "806008396394664c341fe79ac96ef775942cfbe3")
+        (revision "2"))
     (package
       (name "vim-coqtail")
-      (version (git-version "1.7.1" revision commit))
+      (version (git-version "1.11.0" revision commit))
       (source (origin
                 (method git-fetch)
                 (uri (git-reference
@@ -487,7 +514,7 @@ trouble using them, because you do not have to remember each snippet name.")
                 (file-name (git-file-name name version))
                 (sha256
                  (base32
-                  "03qq50mas5dk3aj1rbv1f0x68rfa9b07cacj12sxp76sda9c0prz"))))
+                  "0wc45r8fjbivswdfhqci9v6vbxpxysqi6v34jzrhbq3zbr11ddr3"))))
       (build-system vim-build-system)
       (arguments
        `(#:plugin-name "coqtail"
@@ -603,8 +630,8 @@ and powerline symbols, etc.")
 
 ;; There are no tarball releases.
 (define-public vim-airline-themes
-  (let ((commit "e6f233231b232b6027cde6aebeeb18d9138e5324")
-        (revision "2"))
+  (let ((commit "77aab8c6cf7179ddb8a05741da7e358a86b2c3ab")
+        (revision "3"))
     (package
       (name "vim-airline-themes")
       (version (git-version "0.0.0" revision commit))
@@ -617,7 +644,7 @@ and powerline symbols, etc.")
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "1sb7nb7j7bz0pv1c9bgdy0smhr0jk2b1vbdv9yzghg5lrknpsbr6"))))
+           "01pyki2mlqw638w6yjsgylly2ssrp0kqqc9prszwjbz4gysj4f65"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "airline-themes"))
@@ -626,6 +653,35 @@ and powerline symbols, etc.")
        "@code{vim-airline-themes} is a collection of themes for @code{vim-airline}.")
       (home-page "https://github.com/vim-airline/vim-airline-themes")
       (license license:expat))))
+
+(define-public vim-selenized
+  (package
+    (name "vim-selenized")
+    (version "1.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/jan-warchol/selenized")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1mlm1pmlgk6iydqbyx7iykd9hr3dj5rjbrlm22wai3f6s5s8nbw1"))))
+    (build-system vim-build-system)
+    (arguments
+     (list
+      #:plugin-name "selenized"
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'chdir
+            (lambda _
+              (chdir "editors/vim/"))))))
+    (synopsis "Selenized colors for vim")
+    (description
+     "Solarized redesigned: fine-tuned color palette for programmers
+with focus on readability.")
+    (home-page "https://github.com/jan-warchol/selenized")
+    (license license:expat)))
 
 (define-public vim-syntastic
   (package
@@ -738,25 +794,25 @@ codes by showing different levels of parentheses in different colors.")
 (define-public editorconfig-vim
   (package
     (name "editorconfig-vim")
-    (version "1.1.1")
+    (version "1.2.1")
     (source
-      (origin
-        (method git-fetch)
-        (uri (git-reference
-               (url "https://github.com/editorconfig/editorconfig-vim")
-               (commit (string-append "v" version))))
-        (file-name (git-file-name name version))
-        (sha256
-         (base32
-          "0mp80bi2m56bb93szw87vy6q5s85yk9g91sl4pr51316rgdv5kkv"))))
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/editorconfig/editorconfig-vim")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "045cflq8pjm41dv9cb7a0in1kxk2mhwyci2w3h01p1zr6cdda1b2"))))
     (build-system vim-build-system)
     (arguments
      (list
-       #:plugin-name "editorconfig"
-       #:vim? #t))
+      #:plugin-name "editorconfig"
+      #:vim? #t))
     (home-page "https://editorconfig.org/")
     (synopsis "EditorConfig plugin for Vim")
-    (description "EditorConfig makes it easy to maintain the correct coding
+    (description
+     "EditorConfig makes it easy to maintain the correct coding
 style when switching between different text editors and between different
 projects.  The EditorConfig project maintains a file format and plugins for
 various text editors which allow this file format to be read and used by those
@@ -824,9 +880,9 @@ is based on Vim's builtin plugin support.")
                    ;; nvim remembers its build options, including the compiler with
                    ;; its complete path.  This adds gcc to the closure of nvim, which
                    ;; doubles its size.  We remove the reference here.
-                   (substitute* "cmake.config/versiondef.h.in"
-                     (("\\$\\{CMAKE_C_COMPILER\\}") "/gnu/store/.../bin/gcc"))
-                   #t))
+                   (substitute* (list "cmake.config/CMakeLists.txt"
+                                      "cmake.config/versiondef.h.in")
+                     (("\\$\\{CMAKE_C_COMPILER\\}") "/gnu/store/.../bin/gcc"))))
                (add-after 'install 'install-guix-nvim.vim
                  (lambda* (#:key outputs #:allow-other-keys)
                    (let ((nvimdir (string-append (assoc-ref outputs "out")
@@ -1061,31 +1117,56 @@ msgpack-rpc API.")
 (define-public vim-asyncrun
   (package
     (name "vim-asyncrun")
-    (version "2.12.4")
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                     (url "https://github.com/skywind3000/asyncrun.vim")
-                     (commit version)))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "0hyz3bgbwmg85534ab71w2sr6fj94mz498ayn9bvhn4g7y6c951n"))))
+    (version "2.13.4")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/skywind3000/asyncrun.vim")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1ky0y5wf5ir0awm6jmnq0d374za4l89jbg4cjzcznv8a798h75bh"))))
     (build-system vim-build-system)
     (arguments
      (list
-       #:plugin-name "asyncrun"))
+      #:plugin-name "asyncrun"))
     (home-page "https://github.com/skywind3000/asyncrun.vim")
     (synopsis "Run Async Shell Commands in Vim")
-    (description "This plugin takes the advantage of new APIs in Vim 8 (and
-NeoVim) to enable you to run shell commands in background and read output in the
-quickfix window in realtime.")
+    (description
+     "This plugin takes the advantage of new APIs in Vim 8 (and
+NeoVim) to enable you to run shell commands in background and read the output in
+the quickfix window in realtime.")
     (license license:expat)))
 
 (define-public neovim-asyncrun
   (package
     (inherit vim-asyncrun)
     (name "neovim-asyncrun")))
+
+(define-public vim-dadbod
+  (let ((commit "6d1d41da4873a445c5605f2005ad2c68c99d8770")
+        (revision "0"))
+    (package
+      (name "vim-dadbod")
+      (version (git-version "1.4" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/tpope/vim-dadbod")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "100pxa9z2wca0lnms236bb48dvfrqrc7529x1b4yn9c6lnspdg5y"))))
+      (build-system vim-build-system)
+      (arguments
+       (list
+        #:plugin-name "dadbod"))
+      (home-page "https://github.com/tpope/vim-dadbod")
+      (synopsis "Modern database interface for Vim")
+      (description "Dadbod is a Vim plugin for interacting with databases.")
+      (license license:vim))))
 
 (define-public vim-dispatch
   ;; Last release was in June 2019.
@@ -1147,11 +1228,11 @@ specification.")
       (license license:gpl3))))
 
 (define-public vim-eunuch
-  (let ((commit "33e875b31c8b811a0a47908884a5e2339106bbe8")
-        (revision "1"))
+  (let ((commit "929490937745cd96130d3e7948f762f0aa403314")
+        (revision "2"))
     (package
       (name "vim-eunuch")
-      (version (git-version "1.2" revision commit))
+      (version (git-version "1.3" revision commit))
       (source
         (origin
           (method git-fetch)
@@ -1161,7 +1242,7 @@ specification.")
           (file-name (git-file-name name version))
           (sha256
            (base32
-            "1xadb22kd40swmww0qxmmkcpcq6viy8l167pjck5q32hfngll5d3"))))
+            "06kmk0j3njghhacb9p3f9ysj00dd92dnajwjybarpp8kn82c1ks6"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "eunuch"))
@@ -1174,8 +1255,8 @@ help working on Vim buffers and the files they reference with one command.")
 
 (define-public vim-slime
   ;; No tagged releases.
-  (let ((commit "a522fed677e50175f52efc5848cc35209af33216")
-        (revision "1"))
+  (let ((commit "305b4d81ff4630af5137fdeffb54aa0fef14761b")
+        (revision "2"))
     (package
       (name "vim-slime")
       (version (git-version "0.0.0" revision commit))
@@ -1187,7 +1268,7 @@ help working on Vim buffers and the files they reference with one command.")
                  (commit commit)))
           (file-name (git-file-name name version))
           (sha256
-           (base32 "0k4b629jn6xlxyjxdl3cgm06v9dmx967rqnslv5m82c9kscwpyh4"))))
+           (base32 "1sq083lfl0zz221j1rdyggsf4v8kjh8k20bkqardlji1zj95w9yg"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "vim-slime"))
@@ -1389,8 +1470,8 @@ result is returned.")
     (license license:expat)))
 
 (define-public vim-gitgutter
-  (let ((commit "256702dd1432894b3607d3de6cd660863b331818")
-        (revision "1"))
+  (let ((commit "90b75207bd9b55d8ac4af15f72b4e935462014d0")
+        (revision "2"))
     (package
       (name "vim-gitgutter")
       (version (git-version "0.0.0" revision commit))
@@ -1402,7 +1483,7 @@ result is returned.")
                 (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0zpa7cs59a8sq0k3frlf9flpf30jcn239yrpmv40r7nqvxzglbpl"))))
+          (base32 "1km7xksia94a0w9394287dlmk5q7xi23h8w0rfsrf8k1m3r5z0nc"))))
       (build-system vim-build-system)
       (arguments
        (list #:plugin-name "gitgutter"))
@@ -1450,7 +1531,7 @@ additions:
 (define-public vim-tagbar
   (package
     (name "vim-tagbar")
-    (version "3.0.0")
+    (version "3.1.1")
     (source
      (origin
        (method git-fetch)
@@ -1459,7 +1540,7 @@ additions:
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1fqfs8msmr6d4kpvxqp14sdjvp5fj52q5w5kz71myzcd4kqzmirp"))))
+        (base32 "1pdclh5j7z00y8sjqw6zk02z7c3nx9pcpiih98qpaifvlya6ygv0"))))
     (build-system vim-build-system)
     (arguments
      '(#:plugin-name "tagbar"
@@ -1487,7 +1568,7 @@ the class they are defined in.")
 (define-public vim-nerdtree
   (package
     (name "vim-nerdtree")
-    (version "6.10.16")
+    (version "7.1.3")
     (source
      (origin
        (method git-fetch)
@@ -1496,7 +1577,7 @@ the class they are defined in.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1si8qla86ng8cffbmfrk9gss0i3912yw0f1ph4bsiq0kk837lccp"))))
+        (base32 "1j9b7f1b1pdb2v7z0b4mnfvcir4z1ycs3l2xh4rvrl7gzhlc56y5"))))
     (build-system vim-build-system)
     (arguments
      (list #:plugin-name "nerdtree"))
@@ -1531,6 +1612,34 @@ files for reading or editing, and perform basic file system operations.")
 operations and styles which are invoked via key mappings and a menu.  These
 operations are available for most filetypes.")
     (license license:cc0)))
+
+(define-public vim-obsession
+  (let ((commit "dad3b5a1f9b661e27cb77fc69308287349d3cf30")
+        (revision "0"))
+    (package
+      (name "vim-obsession")
+      (version (git-version "0.0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/tpope/vim-obsession")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "0j20hfb6q4pss2y8s7h84dzyvw7r4imsv85rnsq6ii96yy8jpjdq"))))
+      (build-system vim-build-system)
+      (arguments
+       (list
+        #:plugin-name "obsession"))
+      (home-page "https://github.com/tpope/vim-obsession")
+      (synopsis "Continuously updated session files")
+      (description
+       "Use @code{:Obsess} (with optional file/directory name) to
+start recording to a session file and @code{:Obsess!} to stop and throw it
+way.  That's it.   Load a session in the usual manner: @code{vim -S}, or
+@code{:source} it.")
+      (license license:vim))))
 
 (define-public vim-vader
   (let ((revision "1")
@@ -1610,7 +1719,7 @@ automate testing and is compatible with Vim and Neovim.")
 (define-public vim-srcery-vim
   (package
     (name "vim-srcery-vim")
-    (version "2.0.0")
+    (version "3.0.0")
     (source
      (origin
        (method git-fetch)
@@ -1619,7 +1728,7 @@ automate testing and is compatible with Vim and Neovim.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0nwk81y9j5ljjm3k19kf1zmscdxiis4mwan026wv7cqp7f9qhxlr"))))
+        (base32 "1d1pfzcnnx1a2kvl8a15s0y4dl15fjc90vgp8jjrgsz4zw2zwjw6"))))
     (build-system vim-build-system)
     (arguments
      (list #:plugin-name "srcery"
@@ -1740,8 +1849,8 @@ programming language")
       (license license:gpl2))))
 
 (define-public vim-zig
-  (let ((commit "54c216e5306a5c3878a60596aacb94dca8652ab9")
-        (revision "1"))
+  (let ((commit "73c2ffe85081993017efcee4d22d623eb0a6bc32")
+        (revision "2"))
     (package
       (name "vim-zig")
       (version (git-version "0.0.0" revision commit))
@@ -1749,11 +1858,11 @@ programming language")
        (origin
          (method git-fetch)
          (uri (git-reference
-               (url "https://github.com/ziglang/zig.vim")
+               (url "https://codeberg.org/ziglang/zig.vim")
                (commit commit)))
          (file-name (string-append name "-" version "-checkout"))
          (sha256
-          (base32 "1nxwjyn3ps3c2abffai5cql3czl4kah4cin0g30damy1k99ypncb"))))
+          (base32 "04ragq4n3zxjbh6wz944lc7iyrmhqbxp4q8anrrs245r7mnbj1qb"))))
       (build-system vim-build-system)
       (arguments
        (list
@@ -1762,12 +1871,12 @@ programming language")
       (description
        "File detection and syntax highlighting for the zig programming
 language.")
-      (home-page "https://github.com/ziglang/zig.vim")
+      (home-page "https://codeberg.org/ziglang/zig.vim")
       (license license:expat))))
 
 (define-public vim-plantuml-syntax
-  (let ((commit "845abb56dcd3f12afa6eb47684ef5ba3055802b8")
-        (revision "1"))
+  (let ((commit "c14231d4f86645d9e8b291eae18bee5a7bc4a0fa")
+        (revision "2"))
     (package
       (name "vim-plantuml-syntax")
       (version (git-version "0.0.0" revision commit))
@@ -1779,7 +1888,7 @@ language.")
                (commit commit)))
          (file-name (string-append name "-" version "-checkout"))
          (sha256
-          (base32 "0d2frv6knkj4bjavq2c2kx8qdnmcq0d8l04a5z7bpqwkmrrhd31f"))))
+          (base32 "13jgikmkacnjw5p4m0img47i759ygh40v813gxprdd728w7nlq64"))))
       (build-system vim-build-system)
       (arguments
        (list

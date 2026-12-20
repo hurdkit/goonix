@@ -144,8 +144,8 @@ supported content to the Kodi media center.")
   ;; Arbitrary commit of branch master,
   ;; Update when updating uBlockOrigin.
   (let* ((name "ublock-main-assets")
-         (commit "8269bd3d9b3dde54fa5dd1822ceb58a70011f132")
-         (revision "11")
+         (commit "1eab7482360b05ec891f8f968375c3675cd1cdf1")
+         (revision "13")
          (version (git-version "0" revision commit)))
     (origin
       (method git-fetch)
@@ -154,14 +154,14 @@ supported content to the Kodi media center.")
             (commit commit)))
       (file-name (git-file-name name version))
       (sha256
-       (base32 "0c4sqgfd8ir6j8b864xwv2nyjnca0jysqlxxag4mnfqm2cqa3y5i")))))
+       (base32 "12s7ql3sswqc1f2jd8wp8rmk1igl6wg9g9a7g9nbd2v327c73nmz")))))
 
 (define ublock-prod-assets
   ;; Arbitrary commit of branch gh-pages,
   ;; Update when updating uBlockOrigin.
   (let* ((name "ublock-prod-assets")
-         (commit "5c4e6191b9737f8656957ff08a48ebfd8ce5f570")
-         (revision "11")
+         (commit "5284ac241f931f0af1efdb4b383d86887cb95caf")
+         (revision "13")
          (version (git-version "0" revision commit)))
     (origin
       (method git-fetch)
@@ -170,12 +170,12 @@ supported content to the Kodi media center.")
             (commit commit)))
       (file-name (git-file-name name version))
       (sha256
-       (base32 "1qbrcicbfbhd9pmr2fs1inzsl86jq0clr9pqpq8sanl6wilcfbvz")))))
+       (base32 "1mqph08alff1ipymh264bj44637fi82zb2a5wlcc3f09qkl94q4p")))))
 
 (define ublock-origin
   (package
     (name "ublock-origin")
-    (version "1.75.0")
+    (version "1.76.4")
     (home-page "https://github.com/gorhill/uBlock")
     (source (origin
               (method git-fetch)
@@ -185,7 +185,7 @@ supported content to the Kodi media center.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0sivg5d493cmpmqjzmy5b5zl34q0rpx7jcrprsalkyh1jvv041sw"))))
+                "06234xxh4vrpj17q1kslvszjq4p05vchfcbz64186pvlmfq7zrvn"))))
     (build-system gnu-build-system)
     (outputs '("xpi" "firefox" "chromium"))
     (properties '((addon-id . "uBlock0@raymondhill.net")))
@@ -377,7 +377,7 @@ with the @uref{https://keepassxc.org, KeePassXC} password manager.")
 (define noscript
   (package
     (name "noscript")
-    (version "13.6.37.1984")
+    (version "13.6.38.1984")
     (source (origin
               (method url-fetch/zipbomb)
               (uri (string-append
@@ -385,7 +385,7 @@ with the @uref{https://keepassxc.org, KeePassXC} password manager.")
                     version ".xpi"))
               (sha256
                (base32
-                "1lxk46ii1iklfd6ss0n5x1720kp28dv0z00xqd0kib8rh4srd0bb"))))
+                "1djaaqddgkqzw3lphwyz76dbg5vc3jcbjpm6ivqqvn0pa3b69mxv"))))
     (build-system copy-build-system)
     (properties '((addon-id . "{73a6fe31-595d-460b-a920-fcc0f8843232}")))
     (arguments

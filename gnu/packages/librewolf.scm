@@ -25,6 +25,7 @@
 ;;; Copyright © 2024 Remco van 't Veer <remco@remworks.net>
 ;;; Copyright © 2024 Ashvith Shetty <ashvith@disroot.org>
 ;;; Copyright © 2025, 2026 Untrusem <mysticmoksh@riseup.net>
+;;; Copyright © 2026 Johannes Bartunek <contact@jbartunek.de>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -52,7 +53,6 @@
   #:use-module (guix gexp)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:use-module ((guix build utils) #:select (alist-replace))
 
   #:use-module (gnu packages)
   #:use-module (gnu packages assembly)
@@ -125,14 +125,14 @@
   ;; tar xf /gnu/store/...-firefox-123.4.source.tar.xz --wildcards -O \
   ;;     firefox-*/browser/locales/l10n-changesets.json \
   ;;     | grep revision | sort | uniq
-  (let ((commit "4e2e25a0b94740a84c357e93346ec4f4c94521e3"))
+  (let ((commit "516c7d88b23603c627933ff817d02b716846ff0c"))
    (origin
       (method git-fetch)
       (uri (git-reference
             (url "https://github.com/mozilla-l10n/firefox-l10n.git")
             (commit commit)))
       (file-name (git-file-name "firefox-l10n" commit))
-      (sha256 (base32 "0n3c3r9piyyvygh7f1f1w899minc1rlsgrqg5g3cd08aikwdfr25")))))
+      (sha256 (base32 "04gln5xgnr1jqvdgn8znz0jvfbkd3ma0m8l6pj3rr2blpijpv8y7")))))
 
 (define* (make-librewolf-source #:key version firefox-hash librewolf-hash l10n)
   (let* ((ff-src (firefox-source-origin
@@ -153,8 +153,7 @@
                (use-modules (guix build utils))
                (set-path-environment-variable
                 "PATH" '("bin")
-                (list #+python
-                      #+(canonical-package bash)
+                (list #+(canonical-package bash)
                       #+(canonical-package gnu-make)
                       #+(canonical-package coreutils)
                       #+(canonical-package findutils)
@@ -164,15 +163,6 @@
                       #+(canonical-package grep)
                       #+(canonical-package pigz)
                       #+(canonical-package tar)))
-               (set-path-environment-variable
-                "PYTHONPATH"
-                (list #+(format #f "lib/python~a/site-packages"
-                                (version-major+minor
-                                 (package-version python))))
-                '#+(cons python-jsonschema
-                         (map second
-                              (package-transitive-propagated-inputs
-                               python-jsonschema))))
 
                ;; Copy LibreWolf source into the build directory and make
                ;; everything writable.
@@ -182,24 +172,22 @@
                ;; Patch Makefile to use the upstream source instead of
                ;; downloading.
                (substitute* '("Makefile")
-                 (("^(ff_source_tarball *:= *).*" _ var)
+                 (("^(ff_source_tarball *= *).*" _ var)
                   (string-append var #+ff-src)))
 
-               ;; Neuter GPG signing of the tarball.
-               (substitute* '("Makefile")
-                 (("if [ -f pk.asc ].*") ""))
-
                ;; Stage locales.
-               (setenv "SKIP_FETCHING_LOCALES" "true")
-               (substitute* '("scripts/librewolf-patches.py")
-                 (("^    exec\\('mkdir -p lw'\\)")
-                  (string-append
-                   "    exec('mkdir -p lw')\n    exec(\"cp -r "
-                   #+l10n
-                   " ./lw/l10n && chmod -R +w ./lw/l10n\")")))
+               (substitute* '("scripts/patch.sh")
+                 (("^.*git clone.*$" all)
+                  (string-append "    cp -r "
+                                 #+l10n
+                                 " $tmpdir/l10n\n    chmod +w $tmpdir/l10n -R\n")))
+
+               ;; Fix shebang.
+               (substitute* '("scripts/patch.sh")
+                 (("#!/bin/sh") (string-append "#!" (which "bash"))))
 
                ;; Run the build script
-               (invoke "make" "all")
+               (invoke "make" "tarball")
                (copy-file (string-append "librewolf-" #$version
                                          ".source.tar.gz")
                           #$output)))))
@@ -214,8 +202,7 @@
       (modules '((guix build utils)))
       (snippet
        #~(for-each delete-file-recursively
-                   '("testing/web-platform"
-                     "js/src/ctypes/libffi"
+                   '("js/src/ctypes/libffi"
                      "ipc/chromium/src/third_party/libevent"
                      "media/libvpx"
                      "docs/nspr"
@@ -245,17 +232,17 @@
 ;; It's used for cache validation and therefore can lead to strange bugs.
 ;; ex: date '+%Y%m%d%H%M%S'
 ;; or: (format-time-string "%Y%m%d%H%M%S")
-(define %librewolf-build-id "20261103072247")
+(define %librewolf-build-id "20261216072247")
 
 (define-public librewolf
   (package
     (name "librewolf")
-    (version "159.0.1-1")
+    (version "162.0.1-1")
     (source
      (make-librewolf-source
       #:version version
-      #:firefox-hash "0qz0ns2nyiak1x1wj1ykygk2jm40igmizj5jygfqnpv8k5ql1zmm"
-      #:librewolf-hash "15km393klr4cjb7f41fp19gylxa1wgzkxaklbky59vzsd4w288g5"
+      #:firefox-hash "0vy712hqicyxsmawwcahnrcskz9rjxvxa8xkn8dxspmhmm1xvl3z"
+      #:librewolf-hash "0l0kwsmgnsxw4i1h3c8lkbd1wfyawzaznn6kic27hqd59304rvh0"
       #:l10n firefox-l10n))
     (build-system gnu-build-system)
     (arguments
@@ -634,7 +621,7 @@
                   libjpeg-turbo
                   libnotify
                   libpciaccess
-                  libpng-apng-next
+                  libpng-apng
                   libva
                   libvpx
                   libwebp
@@ -646,7 +633,7 @@
                   mesa
                   mit-krb5
                   nspr
-                  nss-rapid
+                  nss-next
                   pango
                   pciutils
                   pipewire

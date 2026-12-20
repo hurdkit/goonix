@@ -3,7 +3,7 @@
 ;;; Copyright © 2013, 2014 Andreas Enge <andreas@enge.fr>
 ;;; Copyright © 2014, 2015, 2016 Mark H Weaver <mhw@netris.org>
 ;;; Copyright © 2015, 2016, 2018-2022, 2024, 2025 Efraim Flashner <efraim@flashner.co.il>
-;;; Copyright © 2016, 2019 Leo Famulari <leo@famulari.name>
+;;; Copyright © 2015-2016, 2019 Leo Famulari <leo@famulari.name>
 ;;; Copyright © 2016, 2021, 2023 Nicolas Goaziou <mail@nicolasgoaziou.fr>
 ;;; Copyright © 2016 Christine Lemmer-Webber <cwebber@dustycloud.org>
 ;;; Copyright © 2017–2021 Tobias Geerinckx-Rice <me@tobias.gr>
@@ -20,11 +20,12 @@
 ;;; Copyright © 2023 Simon Streit <simon@netpanic.org>
 ;;; Copyright © 2024 Zheng Junjie <873216071@qq.com>
 ;;; Copyright © 2024-2026 Ashish SHUKLA <ashish.is@lostca.se>
-;;; Copyright © 2024, 2025 Sharlatan Hellseher <sharlatanus@gmail.com>
+;;; Copyright © 2024-2026 Sharlatan Hellseher <sharlatanus@gmail.com>
 ;;; Copyright © 2025 Ghislain Vaillant <ghislain.vaillant@inria.fr>
 ;;; Copyright © 2025 Cayetano Santos <csantosb@disroot.org>
 ;;; Copyright © 2026 Patrick Norton <patrick.147.norton@gmail.com>
 ;;; Copyright © 2026 Artyom V. Poptsov <poptsov.artyom@gmail.com>
+;;; Copyright © 2026 Justin Veilleux <terramorpha@cock.li>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -53,8 +54,10 @@
   #:use-module (gnu packages compression)
   #:use-module (gnu packages crypto)
   #:use-module (gnu packages elf)
+  #:use-module (gnu packages glib)
   #:use-module (gnu packages gnupg)
   #:use-module (gnu packages golang-build)
+  #:use-module (gnu packages golang-crypto)
   #:use-module (gnu packages golang-xyz)
   #:use-module (gnu packages gperf)
   #:use-module (gnu packages groff)
@@ -77,6 +80,7 @@
   #:use-module (gnu packages python-web)
   #:use-module (gnu packages python-xyz)
   #:use-module (gnu packages readline)
+  #:use-module (gnu packages ruby-xyz)
   #:use-module (gnu packages security-token)
   #:use-module (gnu packages texinfo)
   #:use-module (gnu packages tls)
@@ -84,6 +88,7 @@
   #:use-module (guix build-system cmake)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system go)
+  #:use-module (guix build-system meson)
   #:use-module (guix build-system pyproject)
   #:use-module (guix download)
   #:use-module (guix git-download)
@@ -236,7 +241,7 @@ a server that supports the SSH-2 protocol.")
 (define-public openssh
   (package
    (name "openssh")
-   (version "10.5p1")
+   (version "10.6p2")
    (source
     (origin
       (method url-fetch)
@@ -244,7 +249,7 @@ a server that supports the SSH-2 protocol.")
                           "openssh-" version ".tar.gz"))
       (patches (search-patches "openssh-trust-guix-store-directory.patch"))
       (sha256
-       (base32 "04fv329d3jyn7cddink1jfrv444rwpym14f6kjbaz7ga76l2hkfl"))))
+       (base32 "0nwxwa53jj4jz793wxj02dkhkwqngxz19zzr7imz1whc15r4ir4s"))))
    (build-system gnu-build-system)
    (arguments
     (list
@@ -701,6 +706,37 @@ mechanisms for almost all external communication, liboop can be used as the
 basis for almost any application.")
     (license license:lgpl2.1+)))
 
+(define-public sshfs
+  (package
+    (name "sshfs")
+    (version "3.7.7")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/libfuse/sshfs")
+             (commit (string-append "sshfs-" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1k1n47mm2v60lv7bp8qgjzndf2z81msf40d27qdqyrsaa01ysl5v"))))
+    (build-system meson-build-system)
+    (arguments
+     ;; XXX: tests are skipped: FUSE kernel module does not seem to be loaded
+     '(#:tests? #f))
+    (inputs
+     (list fuse glib))
+    (native-inputs
+     (list pkg-config
+           ;; man page
+           python-docutils))
+    (home-page "https://github.com/libfuse/sshfs")
+    (synopsis "Mount remote file systems over SSH")
+    (description
+     "This is a file system client based on the SSH File Transfer Protocol.
+Since most SSH servers already support this protocol it is very easy to set
+up: on the server side there's nothing to do; on the client side mounting the
+file system is as easy as logging into the server with an SSH client.")
+    (license license:gpl2+)))
 (define-public sshpass
   (package
     (name "sshpass")
@@ -1022,7 +1058,7 @@ clients at a time.")
 (define-public ssh-tools
   (package
     (name "ssh-tools")
-    (version "1.9")
+    (version "1.10")
     (source
      (origin
        (method git-fetch)
@@ -1031,7 +1067,7 @@ clients at a time.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1bh6pp5ic4b8pbgzwqr516z8466x62kzwyaka38agz294qwck5sh"))))
+        (base32 "1aj9vvdb5mk5x9z5mqdrbw67z1qwxx5vaw2xsiw0ygp30qn8fj8v"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -1098,6 +1134,69 @@ connecting to.
 
 @end itemize")
     (license license:gpl3)))
+
+(define-public ssh-tpm-agent
+  (package
+    (name "ssh-tpm-agent")
+    (version "0.9.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/Foxboron/ssh-tpm-agent")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1xadz9v4grzhri46dk1k2im59k1kxiz3hs2g82gr4aissg4a4f3i"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:import-path "github.com/foxboron/ssh-tpm-agent/..."
+      #:unpack-path "github.com/foxboron/ssh-tpm-agent"
+      #:test-flags
+      ;; See: <https://github.com/NixOS/nixpkgs/pull/394097>.
+      #~(list "-skip" (string-join
+                       (list "TestAgent/agent_confirm"
+                             "TestAgent/agent"
+                             "TestNoKey"
+                             "TestRemoveKey"
+                             "TestNoKeyThreaded"
+                             "TestRemoveKeyThreaded")
+                       "|"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'install-man-pages
+            (lambda* (#:key unpack-path #:allow-other-keys)
+              (with-directory-excursion (string-append "src/" unpack-path)
+                (let* ((man  (string-append #$output "/share/man/man1")))
+                  (invoke "make" "man")
+                  (for-each (lambda (file) (install-file file man))
+                            (find-files "man" ".*\\.1$")))))))))
+    (inputs (list openssl))
+    (native-inputs
+     (list go-github-com-awnumar-memcall
+           go-github-com-foxboron-go-tpm-keyfiles
+           go-github-com-google-go-tpm
+           go-github-com-google-go-tpm-tools
+           go-github-com-landlock-lsm-go-landlock
+           go-github-com-rogpeppe-go-internal
+           go-golang-org-x-crypto
+           go-golang-org-x-sys
+           go-golang-org-x-term
+           go-golang-org-x-text
+           openssh
+           ruby-asciidoctor))
+    (home-page "https://github.com/Foxboron/ssh-tpm-agent")
+    (synopsis "SSH agent backed by TPM 2.0 keys")
+    (description
+     "@code{ssh-tpm-agent} is an @command{ssh-agent} whose private keys are
+created and used inside a @acronym{Trusted Platform Module, TPM} 2.0.  Keys
+never leave the chip; the agent signs authentication challenges on behalf of
+@command{ssh}.  It supports PINs backed by the TPM's dictionary-attack
+lockout, proxying to another agent for non-TPM keys, and TPM-backed host keys
+for @command{sshd}.")
+    (license license:expat)))
 
 (define-public webssh
   (package

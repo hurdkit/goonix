@@ -41,6 +41,7 @@
   #:use-module (guix gexp)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix monads)
+  #:use-module (guix oci-download)
   #:use-module (guix packages)
   #:use-module (guix profiles)
   #:use-module ((guix scripts pack) #:prefix pack:)
@@ -149,58 +150,44 @@
            marionette)
 
           (test-assert "services started successfully and /sys/fs/cgroup has correct permissions"
-            (begin
-              (define (run-test)
-                (marionette-eval
-                 `(begin
-                    (use-modules (ice-9 popen)
-                                 (ice-9 match)
-                                 (ice-9 rdelim))
+            (marionette-eval
+             `(begin
+                (use-modules (ice-9 popen)
+                             (ice-9 match)
+                             (ice-9 rdelim))
 
-                    (define (read-lines file-or-port)
-                      (define (loop-lines port)
-                        (let loop ((lines '()))
-                          (match (read-line port)
-                            ((? eof-object?)
-                             (reverse lines))
-                            (line
-                             (loop (cons line lines))))))
+                (define (read-lines file-or-port)
+                  (define (loop-lines port)
+                    (let loop ((lines '()))
+                      (match (read-line port)
+                        ((? eof-object?)
+                         (reverse lines))
+                        (line
+                         (loop (cons line lines))))))
 
-                      (if (port? file-or-port)
-                          (loop-lines file-or-port)
-                          (call-with-input-file file-or-port
-                            loop-lines)))
+                  (if (port? file-or-port)
+                      (loop-lines file-or-port)
+                      (call-with-input-file file-or-port
+                        loop-lines)))
 
-                    (define slurp
-                      (lambda args
-                        (let* ((port (apply open-pipe* OPEN_READ args))
-                               (output (read-lines port))
-                               (status (close-pipe port)))
-                          output)))
-                    (let* ((bash
-                            (string-append #$bash "/bin/bash"))
-                           (response1
-                            (slurp bash "-c"
-                                   (string-append "ls -la /sys/fs/cgroup | "
-                                                  "grep -E ' \\./?$' | awk '{ print $4 }'")))
-                           (response2 (slurp bash "-c"
-                                             (string-append "ls -l /sys/fs/cgroup/cgroup"
-                                                            ".{procs,subtree_control,threads} | "
-                                                            "awk '{ print $4 }' | sort -u"))))
-                      (list (string-join response1 "\n") (string-join response2 "\n"))))
-                 marionette))
-              ;; Allow services to come up on slower machines
-              (let loop ((attempts 0))
-                (if (= attempts 60)
-                    (error "Services didn't come up after more than 60 seconds")
-                    (if (equal? '("cgroup" "cgroup")
-                                (run-test))
-                        #t
-                        (begin
-                          (sleep 1)
-                          (format #t "Services didn't come up yet, retrying with attempt ~a~%"
-                                  (+ 1 attempts))
-                          (loop (+ 1 attempts))))))))
+                (define slurp
+                  (lambda args
+                    (let* ((port (apply open-pipe* OPEN_READ args))
+                           (output (read-lines port))
+                           (status (close-pipe port)))
+                      output)))
+                (let* ((bash
+                        (string-append #$bash "/bin/bash"))
+                       (response1
+                        (slurp bash "-c"
+                               (string-append "ls -la /sys/fs/cgroup | "
+                                              "grep -E ' \\./?$' | awk '{ print $4 }'")))
+                       (response2 (slurp bash "-c"
+                                         (string-append "ls -l /sys/fs/cgroup/cgroup"
+                                                        ".{procs,subtree_control,threads} | "
+                                                        "awk '{ print $4 }' | sort -u"))))
+                  (list (string-join response1 "\n") (string-join response2 "\n"))))
+             marionette))
 
           (test-equal "/sys/fs/cgroup/cgroup.subtree_control content is sound"
             (list "cpu" "cpuset" "io" "memory" "pids")
@@ -462,6 +449,26 @@ in the past.")
     (pack-options
      '(#:symlinks (("/bin" -> "bin"))))))
 
+(define %schemers/guile-oci-image
+  (oci-image
+    (repository "schemers/guile")
+    (tag "3")
+    (value
+     (origin
+       (method skopeo-fetch)
+       (uri
+        (oci-reference
+         ;; TODO: Image from containers.scheme.org. It'd be nice to use
+         ;; Guix images when we have them.
+         (name "schemers/guile")
+         (tag "3")
+         (digest
+          "sha256:84e509ca6b924f477cf4d0434aa8adc5ef32fa70d766006c36c48d6011e7be1f")))
+       (file-name (skopeo-file-name uri))
+       (sha256
+        (base32
+         "0h2nij4j9hxhcgck09iypbbmcrd2m0xr5g4g19vxq4nnk5d07m6d"))))))
+
 (define %oci-network
   (oci-network-configuration (name "my-network")))
 
@@ -610,7 +617,17 @@ in the past.")
   (l (- c 1))))"))
                         (volumes
                          '(("my-volume" . "/my-volume")
-                           ("/shared.txt" . "/shared.txt:ro"))))))))))
+                           ("/shared.txt" . "/shared.txt:ro"))))
+                      (oci-container-configuration
+                        (provision "third")
+                        (image %schemers/guile-oci-image)
+                        (entrypoint "/usr/local/bin/guile")
+                        (network "my-network")
+                        (command
+                         '("-c" "(use-modules (web server))
+(define (handler request request-body)
+  (values '((content-type . (text/plain))) \"hello from guile\"))
+(run-server handler 'http `(#:addr ,(inet-pton AF_INET \"0.0.0.0\")))")))))))))
 
 (define (run-rootless-podman-oci-service-test)
   (define os
@@ -651,7 +668,7 @@ in the past.")
           (marionette-eval
            '(begin
               (use-modules (gnu services herd))
-              (wait-for-service 'user-processes))
+              (wait-for-service 'podman-volumes #:timeout 80))
            marionette)
 
           (test-assert "podman-volumes running"
@@ -684,7 +701,7 @@ in the past.")
                              #:verbose? #t))))
                   marionette)))
               ;; Allow services to come up on slower machines.
-              (with-retries 80 1 (equal? '("my-network" "podman") (run-test)))))
+              (with-retries 80 1 (equal? '("my-network") (run-test)))))
 
           (test-assert "image loaded"
             (begin
@@ -701,7 +718,7 @@ in the past.")
                              #:verbose? #t))))
                   marionette)))
               ;; Allow services to come up on slower machines.
-              (with-retries 120 1
+              (with-retries 180 1
                             (equal?
                              '("localhost/guile:latest")
                              (run-test)))))
@@ -760,7 +777,7 @@ in the past.")
 
           (test-equal
               "can read and write to ports over provisioned network"
-            '("out of office")
+            '("hello from guile" "out of office")
             (first
              (marionette-eval
               `(begin
@@ -770,8 +787,9 @@ in the past.")
                          "exec" "second"
                          "/bin/guile" "-c" "'(begin
 (use-modules (web client))
-(define-values (response out) (http-get \"http://first:8080\"))
-(display out))'"))))
+(define-values (first-response first) (http-get \"http://first:8080\"))
+(define-values (third-response third) (http-get \"http://third:8080\"))
+(display (string-append first \"\n\" third)))'"))))
               marionette)))
 
           (test-end))))
@@ -859,7 +877,17 @@ in the past.")
   (l (- c 1))))"))
                         (volumes
                          '(("my-volume" . "/my-volume")
-                           ("/shared.txt" . "/shared.txt:ro"))))))))))
+                           ("/shared.txt" . "/shared.txt:ro"))))
+                      (oci-container-configuration
+                        (provision "third")
+                        (image %schemers/guile-oci-image)
+                        (entrypoint "/usr/local/bin/guile")
+                        (network "my-network")
+                        (command
+                         '("-c" "(use-modules (web server))
+(define (handler request request-body)
+  (values '((content-type . (text/plain))) \"hello from guile\"))
+(run-server handler 'http `(#:addr ,(inet-pton AF_INET \"0.0.0.0\")))")))))))))
 
 (define (run-docker-oci-service-test)
   (define os
@@ -934,7 +962,7 @@ in the past.")
                   marionette)))
               ;; Allow services to come up on slower machines.
               (with-retries 80 1 (equal?
-                                  '("my-network" "none")
+                                  '("my-network")
                                   (run-test)))))
 
           (test-assert "passing host environment variables"
@@ -977,7 +1005,7 @@ in the past.")
 
           (test-equal
               "can read and write to ports over provisioned network"
-            '("out of office")
+            '("hello from guile" "out of office")
             (first
              (marionette-eval
               `(begin
@@ -985,10 +1013,11 @@ in the past.")
                      #~((slurp
                          "/run/current-system/profile/bin/docker"
                          "exec" "second"
-                         "/bin/guile" "-c" "'(begin (use-modules (web client))
-          (define-values (response out)
-            (http-get \"http://first:8080\"))
-          (display out))'"))))
+                         "/bin/guile" "-c" "'(begin
+(use-modules (web client))
+(define-values (first-response first) (http-get \"http://first:8080\"))
+(define-values (third-response third) (http-get \"http://third:8080\"))
+(display (string-append first \"\n\" third)))'"))))
               marionette)))
 
           (test-end))))

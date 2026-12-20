@@ -25,16 +25,16 @@ msgid ""
 msgstr ""
 "Project-Id-Version: guix-manual 1.2.0-pre2\n"
 "Report-Msgid-Bugs-To: bug-guix@gnu.org\n"
-"POT-Creation-Date: 2026-06-21 03:18+0000\n"
-"PO-Revision-Date: 2026-06-24 07:18+0000\n"
-"Last-Translator: excata <excata@disroot.org>\n"
+"POT-Creation-Date: 2026-11-21 05:00+0000\n"
+"PO-Revision-Date: 2026-12-12 15:52+0000\n"
+"Last-Translator: pelzflorian <pelzflorian@noreply.codeberg.org>\n"
 "Language-Team: Russian <https://translate.codeberg.org/projects/guix/documentation-manual/ru/>\n"
 "Language: ru\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
-"X-Generator: Weblate 2026.6.1\n"
+"X-Generator: Weblate 2026.11.2\n"
 "X-Bugs: Report translation errors to the Language-Team address.\n"
 
 msgid "Contributing"
@@ -193,9 +193,6 @@ msgstr "@uref{https://codeberg.org/guile-compression/guile-lzlib, Guile-lzlib};"
 msgid "@uref{https://www.nongnu.org/guile-avahi/, Guile-Avahi};"
 msgstr "@uref{https://www.nongnu.org/guile-avahi/, Guile-Avahi};"
 
-msgid "@uref{https://gitlab.com/guile-git/guile-git, Guile-Git}, version 0.10.0 or later;"
-msgstr "@uref{https://gitlab.com/guile-git/guile-git, Guile-Git}, версии 0.10.0 или более поздней;"
-
 msgid "@uref{https://git-scm.com, Git} (yes, both!);"
 msgstr "@uref{https://git-scm.com, Git} (да, оба!);"
 
@@ -263,14 +260,8 @@ msgstr "Как видите, здесь возникает проблема ку
 msgid "The easiest way to set up a development environment for Guix is, of course, by using Guix! The following command starts a new shell where all the dependencies and appropriate environment variables are set up to hack on Guix:"
 msgstr "Самый простой способ установить среду разработки для Guix — это, конечно, использовать Guix! Следующая команда запустит новую оболочку со всеми зависимостями и необходимыми переменными окружения:"
 
-msgid "guix shell -D guix -CPW\n"
-msgstr "guix shell -D guix -CPW\n"
-
 msgid "or even, from within a Git worktree for Guix:"
 msgstr "или даже из-под рабочей ветки Git для Guix:"
-
-msgid "If @option{-C} (short for @option{--container}) is not supported on your system, try @command{--pure} instead of @option{-CPW}.  @xref{Invoking guix shell}, for more information on that command."
-msgstr "Если @option{-C} (сокр. от @option{--container}) не поддерживается на вашей системе, попробуйте @command{--pure} вместо @option{-CPW}. см. @xref{Invoking guix shell}, чтобы получить информацию по данной команде."
 
 msgid "If you are unable to use Guix when building Guix from a checkout, the following are the required packages in addition to those mentioned in the installation instructions (@pxref{Requirements})."
 msgstr "Если вам Guix не удаётся использовать при сборке из рабочего каталога, установите следующие пакеты в дополнение к тем, что были указаны в инструкции по установке (@pxref{Требования})."
@@ -335,18 +326,12 @@ msgstr "./configure\n"
 msgid "Optionally, @code{--localstatedir} and @code{--sysconfdir} can also be provided as arguments.  By default, @code{localstatedir} is @file{/var} (@pxref{The Store}, for information about this) and @code{sysconfdir} is @file{/etc}.  Note that you will probably not run @command{make install} at the end (you don't have to) but it's still important to pass the right @code{localstatedir} and @code{sysconfdir} values, which get recorded in the @code{(guix config)} Guile module."
 msgstr "По желанию, @code{--localstatedir} и @code{--sysconfigdir} могут быть переданы как аргументы.  По умолчанию, @code{localstatedir} является @file{/var} (@pxref{The Store}, для получения информации об этом), а @code{sysconfdir} является @file{/etc}. Обратите внимание, что вы, скорее всего, не будете выполнять @command{make install} в конце (это не обязательно), но все равно важно передать правильные значения @code{localstatedir} и @code{sysconfdir}, которые записываются в модуль @code{(guix config)} Guile."
 
-msgid "Finally, you can build Guix and, if you feel so inclined, run the tests (@pxref{Running the Test Suite}):"
-msgstr "Наконец, вы можете собрать Guix и, если сочтёте нужным, запустите тесты (@pxref{Running the Test Suite}):"
-
 msgid ""
 "make\n"
 "make check\n"
 msgstr ""
 "make\n"
 "make check\n"
-
-msgid "If anything fails, take a look at installation instructions (@pxref{Installation}) or send a message to the @email{guix-devel@@gnu.org, mailing list}."
-msgstr "Если что-то не получится, изучите инструкции установки (@pxref{Installation}) или отправьте сообщение в рассылку @email{guix-devel@@gnu.org}."
 
 msgid "From there on, you can authenticate all the commits included in your checkout by running:"
 msgstr "После этого вы можете аутентифицировать все проверенные коммиты, запустив:"
@@ -398,6 +383,9 @@ msgstr "После успешного завершения @command{configure} �
 
 msgid "make check\n"
 msgstr "make check\n"
+
+msgid "--pure"
+msgstr "--pure"
 
 msgid "Test cases can run in parallel: you can use the @code{-j} option of GNU@tie{}make to speed things up.  The first run may take a few minutes on a recent machine; subsequent runs will be faster because the store that is created for test purposes will already have various things in cache."
 msgstr "Тесты можно выполнять параллельно при включении опции @code{-j} в GNU@tie{}make, так быстрее. Первый запуск может длиться несколько минут на топовой машине, последующие запуски будут быстрее, так как склад, который создаётся для тестов, уже закеширует различные вещи."
@@ -1172,9 +1160,6 @@ msgstr "Разметка Texinfo, в описаниях пакетов"
 msgid "Descriptions can include Texinfo markup, which is useful to introduce ornaments such as @code{@@code} or @code{@@dfn}, bullet lists, or hyperlinks (@pxref{Overview,,, texinfo, GNU Texinfo}).  However you should be careful when using some characters for example @samp{@@} and curly braces which are the basic special characters in Texinfo (@pxref{Special Characters,,, texinfo, GNU Texinfo}).  User interfaces such as @command{guix show} take care of rendering it appropriately."
 msgstr "Описания могут содержать разметку Texinfo, что полезно для использования подсветки, такой, как @code{@@code} или @code{@@dfn}, списков или гиперссылок (@pxref{Overview,,, texinfo, GNU Texinfo}). Будьте, однако, внимательны при пользовании некоторых символов, например @samp{@@} и фигурных скобок, которые являются основными спецсимволами в Texinfo (@pxref{Special Characters,,, texinfo, GNU Texinfo}). Пользовательские интерфейсы, вроде @command{guix show}, правильно учитывают разметку при построении вывода."
 
-msgid "Synopses and descriptions are translated by volunteers @uref{https://translate.codeberg.org/projects/guix/packages, at Weblate} so that as many users as possible can read them in their native language.  User interfaces search them and display them in the language specified by the current locale."
-msgstr "Краткие и полные описания переводятся добровольцами @uref{https://translate.codeberg.org/projects/guix/packages, в Weblate}, чтобы как можно больше пользователей могли читать их на своем родном языке.  Пользовательские интерфейсы производят поиск по ним и отображают их на языке, заданном текущей локалью."
-
 msgid "To allow @command{xgettext} to extract them as translatable strings, synopses and descriptions @emph{must be literal strings}.  This means that you cannot use @code{string-append} or @code{format} to construct these strings:"
 msgstr "Чтобы позволить команде @command{xgettext} извлекать их как текст для перевода, краткие и полные описания @emph{должны быть буквенными строками}.  Это означает, что нельзя пользоваться @code{string-append} или @code{format} при составлении этих строк:"
 
@@ -1212,9 +1197,6 @@ msgstr "Emacs, пакетирование"
 
 msgid "elisp, packaging"
 msgstr "elisp, пакетирование"
-
-msgid "Emacs packages should preferably use the Emacs build system (@pxref{emacs-build-system}), for uniformity and the benefits provided by its build phases, such as the auto-generation of the autoloads file and the byte compilation of the sources.  Because there is no standardized way to run a test suite for Emacs packages, tests are disabled by default.  When a test suite is available, it should be enabled by setting the @code{#:tests?} argument to @code{#true}.  By default, the command to run the test is @command{make check}, but any command can be specified via the @code{#:test-command} argument.  The @code{#:test-command} argument expects a list containing a command and its arguments, to be invoked during the @code{check} phase."
-msgstr "Для пакетов emacs желательно использовать систему сборки emacs (@pxref{emacs-build-system}), ради однородности и полезностей от её фаз сборки, таких, как автоматическое создание файла автозагрузки и байтовая компиляция исходного кода.  Поскольку не существует стандартизированного способа запуска набора тестов для пакетов Emacs, тесты по умолчанию отключены.  Если у пакета есть набор тестов, его следует включить, дав аргументу @code{#:tests?} значение @code{#true}.  По умолчанию команда для запуска теста---@command{make check}, но может быть использована любая команда , указанная в аргументе @code{#:test-command}.  Аргумент @code{#:test-command} ожидает получить список, содержащий команду и ее аргументы, для ее вызова во время фазы @code{check}."
 
 msgid "The Elisp dependencies of Emacs packages are typically provided as @code{propagated-inputs} when required at run time.  As for other packages, build or test dependencies should be specified as @code{native-inputs}."
 msgstr "Elisp-зависимости пакетов emacs обычно указываются как @code{propagated-inputs}, если они необходимы во время работы программы.  Что касается других пакетов, зависимости сборки или тестирования должны быть указаны как @code{native-inputs}."
@@ -1272,6 +1254,9 @@ msgstr "Для пакетов Java, содержащих отдельный кл
 
 msgid "rust"
 msgstr "rust"
+
+msgid "Warning"
+msgstr "Предупреждение"
 
 msgid "Here are some examples for different situations:"
 msgstr "Здесь представлены некоторые примеры для различных ситуаций:"
@@ -1680,9 +1665,6 @@ msgstr "Некоторое программное обеспечение, упа
 msgid "Many GNU and non-GNU packages can be translated on the @uref{https://translationproject.org,Translation Project}.  Some projects with multiple components have their own platform.  For instance, GNOME has its own platform, @uref{https://l10n.gnome.org/,Damned Lies}."
 msgstr "Многие пакеты GNU и не-GNU можно перевести на @uref{https: //translationproject.org,Translation Project}.  Некоторые проекты с несколькими компонентами имеют собственную платформу.  Например, GNOME имеет собственную платформу @uref{https://l10n.gnome.org/,Damned Lies}."
 
-msgid "Guix has five components hosted on Weblate."
-msgstr "Guix состоит из пяти компонентов, размещенных на Weblate."
-
 msgid "@code{guix} contains all the strings from the Guix software (the"
 msgstr "@code{guix} содержит все строки из программного обеспечения Guix ("
 
@@ -1712,9 +1694,6 @@ msgstr "поколения"
 
 msgid "Like lots of other free software packages, Guix uses @uref{https://www.gnu.org/software/gettext,GNU Gettext} for its translations, with which translatable strings are extracted from the source code to so-called PO files."
 msgstr "Как и многие другие бесплатные программные пакеты, Guix использует @uref{https://www.gnu.org/software/gettext,GNU Gettext} для своих переводов, с помощью которых переводимые строки извлекаются из исходного кода в так называемые PO-файлы."
-
-msgid "Even though PO files are text files, changes should not be made with a text editor but with PO editing software.  Weblate integrates PO editing functionality.  Alternatively, translators can use any of various free-software tools for filling in translations, of which @uref{https://poedit.net/,Poedit} is one example, and (after logging in)  @uref{https://docs.weblate.org/en/latest/user/files.html,upload} the changed file.  There is also a special @uref{https://www.emacswiki.org/emacs/PoMode,PO editing mode} for users of GNU Emacs.  Over time translators find out what software they are happy with and what features they need."
-msgstr "Несмотря на то, что файлы PO являются текстовыми файлами, изменения следует вносить не с помощью текстового редактора, а с помощью программного обеспечения для редактирования PO.  Weblate интегрирует функции редактирования PO.  В качестве альтернативы переводчики могут использовать любой из различных бесплатных программных инструментов для заполнения переводов, одним из примеров которых является @uref{https://poedit.net/,Poedit} и (после входа в систему) @uref{https://docs.weblate.org/en/latest/user/files.html, загрузить} измененный файл.  Существует также специальный @uref {https://www.emacswiki.org/emacs/PoMode,PO режим редактирования} для пользователей GNU Emacs.  Со временем переводчики узнают, какое программное обеспечение им нравится и какие функции им нужны."
 
 msgid "On Weblate, you will find various links to the editor, that will show various subsets (or all) of the strings.  Have a look around and at the @uref{https://docs.weblate.org/en/latest/,documentation} to familiarize yourself with the platform."
 msgstr "На Weblate вы найдете различные ссылки на редактор, который покажет различные подмножества (или все) строк (-и).  Посмотрите вокруг и на @uref{https://docs.weblate.org/en/latest/,documentation}, чтобы ознакомиться с платформой."
@@ -1817,7 +1796,9 @@ msgid "@url{https://codeberg.org/guix/maintenance.git/src/branch/master/hydra/}"
 msgstr "@url{https://codeberg.org/guix/maintenance.git/src/branch/master/hydra/}"
 
 msgid "@documentencoding UTF-8"
-msgstr "@documentencoding UTF-8"
+msgstr ""
+"@documentencoding UTF-8\n"
+"@documentlanguage ru"
 
 msgid "GNU Guix Reference Manual"
 msgstr "Руководство по GNU Guix"
@@ -1904,7 +1885,7 @@ msgid "This document describes GNU Guix version @value{VERSION}, a functional pa
 msgstr "В этом документе описывается GNU Guix версии @value{VERSION} — менеджер пакетов, написанный для системы GNU."
 
 msgid "This manual is also available in Simplified Chinese (@pxref{Top,,, guix.zh_CN, GNU Guix参考手册}), French (@pxref{Top,,, guix.fr, Manuel de référence de GNU Guix}), German (@pxref{Top,,, guix.de, Referenzhandbuch zu GNU Guix}), Spanish (@pxref{Top,,, guix.es, Manual de referencia de GNU Guix}), Italian (@pxref{Top,,, guix.it, Manuale di riferimento di GNU Guix}), Brazilian Portuguese (@pxref{Top,,, guix.pt_BR, Manual de referência do GNU Guix}), and Russian (@pxref{Top,,, guix.ru, Руководство GNU Guix}).  If you would like to translate it in your native language, consider joining @uref{https://translate.codeberg.org/projects/guix/documentation-manual, Weblate} (@pxref{Translating Guix})."
-msgstr "Это руководство доступно также на английском (@pxref{Top,,, guix, GNU Guix Reference Manual}), (упрощённом) китайском языке (@pxref{Top,,, guix.zh_CN, GNU Guix参考手册}), на французском (@pxref{Top,,, guix.fr, Manuel de référence de GNU Guix}), немецком (@pxref{Top,,, guix.de, Referenzhandbuch zu GNU Guix}), испанском (@pxref{Top,,, guix.es, Manual de referencia de GNU Guix}), итальянском (@pxref{Top,,, guix.it, Manuale di riferimento di GNU Guix}) и бразильский португальский (@pxref{Top,,, guix.pt_BR, Manual de referência do GNU Guix}) языках. Если вы хотите перевести его на свой язык, присоединяйтесь к @uref{https://translate.codeberg.org/projects/guix/documentation-manual, Weblate} (@pxref{Translating Guix})."
+msgstr "Это руководство также доступно на английском (@pxref{Top,,, guix, GNU Guix Reference Manual}), упрощённом китайском (@pxref{Top,,, guix.zh_CN, GNU Guix参考手册}), французском (@pxref{Top,,, guix.fr, Manuel de référence de GNU Guix}), немецком (@pxref{Top,,, guix.de, Referenzhandbuch zu GNU Guix}), испанском (@pxref{Top,,, guix.es, Manual de referencia de GNU Guix}), итальянском (@pxref{Top,,, guix.it, Manuale di riferimento di GNU Guix}) и бразильском португальском языках (@pxref{Top,,, guix.pt_BR, Manual de referência do GNU Guix}). Если вы хотите перевести его на свой родной язык, подумайте о том, чтобы присоединиться к @uref{https://translate.codeberg.org/projects/guix/documentation-manual, Weblate} (@pxref{Перевод Guix})."
 
 msgid "Introduction"
 msgstr "Введение"
@@ -2746,9 +2727,6 @@ msgstr "Сервисы управления питанием"
 msgid "Audio Services"
 msgstr "Сервисы аудио"
 
-msgid "The MPD."
-msgstr "MPD."
-
 msgid "Virtualization Services"
 msgstr "Сервисы виртуализации"
 
@@ -2845,9 +2823,6 @@ msgstr "Сборка самого главного."
 msgid "purpose"
 msgstr "цель"
 
-msgid "GNU Guix@footnote{``Guix'' is pronounced like ``geeks'', or ``ɡiːks'' using the international phonetic alphabet (IPA).} is a package management tool for and distribution of the GNU system.  Guix makes it easy for unprivileged users to install, upgrade, or remove software packages, to roll back to a previous package set, to build packages from source, and generally assists with the creation and maintenance of software environments."
-msgstr "GNU Guix@footnote{\"Guix\" произносится \"гикс\".} --- это утилита для управления пакетами и дистрибутив системы GNU. Guix позволяет непривилегированным пользователям устанавливать, обновлять и удалять программные пакеты, откатываться до предыдущих наборов пакетов, собирать пакеты из исходников и обеспечивает создание и поддержку программного окружения в целом."
-
 msgid "Guix System"
 msgstr "Система Guix"
 
@@ -2857,29 +2832,17 @@ msgstr "GuixSD, теперь система Guix"
 msgid "Guix System Distribution, now Guix System"
 msgstr "Guix System Distribution, теперь система Guix"
 
-msgid "You can install GNU@tie{}Guix on top of an existing GNU/Linux system where it complements the available tools without interference (@pxref{Installation}), or you can use it as a standalone operating system distribution, @dfn{Guix@tie{}System}@footnote{We used to refer to Guix System as ``Guix System Distribution'' or ``GuixSD''.  We now consider it makes more sense to group everything under the ``Guix'' banner since, after all, Guix System is readily available through the @command{guix system} command, even if you're using a different distro underneath!}.  @xref{GNU Distribution}."
-msgstr "Вы можете установить GNU@tie{}Guix поверх существующей системы GNU/Linux, где он дополнит имеющиеся инструменты, не внося помехи (@pxref{Installation}), или вы можете использовать его как отдельный дистрибутив операционной системы, @dfn{Guix@tie{}System}@footnote{Мы раньше называли Guix System как ``Guix System Distribution'' или ``GuixSD''.  Теперь мы считаем, что логичнее объединить все под баннером ``Guix'', поскольку, в конце концов, Guix System легко доступна через команду @command{guix system}, даже если вы используете под ней другой дистрибутив!}  @xref{GNU Distribution}."
-
 msgid "user interfaces"
 msgstr "пользовательские интерфейсы"
 
-msgid "Guix provides a command-line package management interface (@pxref{Package Management}), tools to help with software development (@pxref{Development}), command-line utilities for more advanced usage (@pxref{Utilities}), as well as Scheme programming interfaces (@pxref{Programming Interface})."
-msgstr "Guix предоставляет интерфейс командной строки для управления пакетами (@pxref{Package Management}), инструменты, которые помогают в разработке программного обеспечения (@pxref{Development}), более сложные утилиты командной строки (@pxref{Utilities}), а также программный интерфейс Scheme (@pxref{Programming Interface})."
-
-msgid "build daemon"
-msgstr "демон сборки"
-
-msgid "Its @dfn{build daemon} is responsible for building packages on behalf of users (@pxref{Setting Up the Daemon}) and for downloading pre-built binaries from authorized sources (@pxref{Substitutes})."
-msgstr "Его @dfn{демон сборки} отвечает за сборку пакетов по запросам пользователей (@pxref{Setting Up the Daemon}) и за скачивание компилированных бинарников из авторизованных ресурсов (@pxref{Субституты})."
+msgid "reproducibility"
+msgstr "воспроизводимость"
 
 msgid "extensibility of the distribution"
 msgstr "расширяемость дистрибутива"
 
 msgid "customization, of packages"
 msgstr "настройка, пакетов"
-
-msgid "Guix includes package definitions for many GNU and non-GNU packages, all of which @uref{https://www.gnu.org/philosophy/free-sw.html, respect the user's computing freedom}.  It is @emph{extensible}: users can write their own package definitions (@pxref{Defining Packages}) and make them available as independent package modules (@pxref{Package Modules}).  It is also @emph{customizable}: users can @emph{derive} specialized package definitions from existing ones, including from the command line (@pxref{Package Transformation Options})."
-msgstr "Guix включает определения пакетов для множества проектов GNU и не-GNU, каждый из которых @uref{https://www.gnu.org/philosophy/free-sw.html, уважает свободу пользователя в работе за компьютером}. Он @emph{расширяемый}: пользователи могут писать свои собственные определения пакетов (@pxref{Defining Packages}) и делать их доступными как независимые пакетные модули (@pxref{Package Modules}). Он также @emph{настраиваемый}: пользователи могут @emph{получать} специальные определения пакетов из существующих, в том числе через командную строку (@pxref{Package Transformation Options})."
 
 msgid "functional package management"
 msgstr "функциональное управление пакетами"
@@ -2893,8 +2856,8 @@ msgstr "Под капотом Guix работает как @dfn{функцион
 msgid "store"
 msgstr "store"
 
-msgid "The result of package build functions is @dfn{cached} in the file system, in a special directory called @dfn{the store} (@pxref{The Store}).  Each package is installed in a directory of its own in the store---by default under @file{/gnu/store}.  The directory name contains a hash of all the inputs used to build that package; thus, changing an input yields a different directory name."
-msgstr "Результат работы функций сборки пакетов кешируется в файловой системе в специальной директории, называемой @dfn{склад} (@pxref{The Store}).Каждый пакет устанавливается в собственную директорию склада, по умолчанию --- под @file{/gnu/store}. Имя директории содержит хеш всех входных данных, используемых для сборки этого пакета, так что изменение входных данных порождает различные имена директорий."
+msgid "The result of package build functions is @dfn{cached} in the file system, in a special directory called @dfn{the store} (@pxref{The Store}).  Each package is installed in a directory of its own in the store---by default under @file{/gnu/store}.  The directory name contains a hash of all the inputs used to build that package; thus, changing an input yields a different directory name.  The @dfn{build daemon} is responsible for building packages on behalf of users (@pxref{Setting Up the Daemon}) and for downloading pre-built binaries from authorized sources (@pxref{Substitutes})."
+msgstr "Результат работы функций сборки пакетов кешируется в файловой системе в специальной директории, называемой @dfn{склад} (@pxref{The Store}).Каждый пакет устанавливается в собственную директорию склада, по умолчанию --- под @file{/gnu/store}. Имя директории содержит хеш всех входных данных, используемых для сборки этого пакета, так что изменение входных данных порождает различные имена директорий. Его @dfn{демон сборки} отвечает за сборку пакетов по запросам пользователей (@pxref{Setting Up the Daemon}) и за скачивание компилированных бинарников из авторизованных ресурсов (@pxref{Субституты})."
 
 msgid "This approach is the foundation for the salient features of Guix: support for transactional package upgrade and rollback, per-user installation, and garbage collection of packages (@pxref{Features})."
 msgstr "Этот подход является принципиальным, на нём основаны ключевые особенностей Guix: поддержка транзакционного обновления пакета и откаты, установка для отдельного пользователя, сборка мусора от пакетов (@pxref{Features})."
@@ -2993,7 +2956,7 @@ msgid "installing Guix"
 msgstr "Установка Guix"
 
 msgid "foreign distro"
-msgstr "дистрибутив GNU/Linux, отличный от Guix System"
+msgstr "сторонний дистрибутив"
 
 msgid "You can install the package management tool Guix on top of an existing GNU/Linux or GNU/Hurd system@footnote{Hurd support is currently limited.}, referred to as a @dfn{foreign distro}.  If, instead, you want to install the complete, standalone GNU system distribution, @dfn{Guix@tie{}System}, @pxref{System Installation}.  This section is concerned only with the installation of Guix on a foreign distro."
 msgstr "Менеджер пакетов Guix можно установить поверх обычной системы GNU/Linux или GNU/Hurd@footnote{Поддержка Hurd на данный момент ограничена.} --- в этом случае её называют @dfn{сторонним дистрибутивом}.  Если же вам нужен самостоятельный дистрибутив системы GNU --- Guix@tie{}System, перейдите к разделу @pxref{System Installation}.  Этот раздел посвящён только установке Guix в стороннем дистрибутиве."
@@ -3085,6 +3048,9 @@ msgstr "Мы рекомендуем системным администрато�
 
 msgid "daemon"
 msgstr "демон"
+
+msgid "build daemon"
+msgstr "демон сборки"
 
 msgid "During installation, the @dfn{build daemon} that must be running to use Guix has already been set up and you can run @command{guix} commands in your terminal program, @pxref{Getting Started}:"
 msgstr "В процессе установки @dfn{демон сборки}, который должен быть запущен для использования Guix, уже был настроен, и вы можете запускать команды @command{guix} в терминале, @pxref{Getting Started}:"
@@ -3183,9 +3149,6 @@ msgstr ""
 "          -d /var/empty -s $(which nologin)          \\\n"
 "          -c \"Guix daemon privilege separation user\" \\\n"
 "          --system guix-daemon\n"
-
-msgid "Warning"
-msgstr "Предупреждение"
 
 msgid "If the @command{nologin} binary is not found by @command{which nologin}, you may need to specify its path manually.  This will usually be @file{/sbin/nologin} or @file{/usr/sbin/nologin}."
 msgstr "Если команда @command{which nologin} не находит исполняемый файл @command{nologin}, вам может потребоваться указать путь к нему вручную.  Обычно это @file{/sbin/nologin} или @file{/usr/sbin/nologin}."
@@ -3886,15 +3849,6 @@ msgstr "nsswitch.conf"
 msgid "The GNU C library implements a @dfn{name service switch} (NSS), which is an extensible mechanism for ``name lookups'' in general: host name resolution, user accounts, and more (@pxref{Name Service Switch,,, libc, The GNU C Library Reference Manual})."
 msgstr "Библиотека GNU C реализует @dfn{выбор имён сервисов} (NSS), который представляет собой расширяемый механизм для резолвинга имён в целом: резолвинг имён хостов, аккаунтов пользователей и другое (@pxref{Name Service Switch,,, libc, The GNU C Library Reference Manual})."
 
-msgid "Network information service (NIS)"
-msgstr "Сервис сетевой информации (NIS)"
-
-msgid "NIS (Network information service)"
-msgstr "NIS (сервис сетевой информации)"
-
-msgid "Being extensible, the NSS supports @dfn{plugins}, which provide new name lookup implementations: for example, the @code{nss-mdns} plugin allow resolution of @code{.local} host names, the @code{nis} plugin allows user account lookup using the Network information service (NIS), and so on.  These extra ``lookup services'' are configured system-wide in @file{/etc/nsswitch.conf}, and all the programs running on the system honor those settings (@pxref{NSS Configuration File,,, libc, The GNU C Reference Manual})."
-msgstr "Будучи расширяемым, NSS поддерживает @dfn{плагины}, которые предоставляют реализации разрешения новых имён: плагин @code{nss-mdns} резолвит имена хостов @code{.local}, плагин @code{nis} адресует пользовательские аккаунты, используя сервис сетевой информации (NIS) и т.д. Эти дополнительные сервисы адресации настраиваются для всей системы в @file{/etc/nsswitch.conf}, и все запущенные в системе программы учитывают эти настройки (@pxref{NSS Configuration File,,, libc, The GNU C Reference Manual})."
-
 msgid "When they perform a name lookup---for instance by calling the @code{getaddrinfo} function in C---applications first try to connect to the nscd; on success, nscd performs name lookups on their behalf.  If the nscd is not running, then they perform the name lookup by themselves, by loading the name lookup services into their own address space and running it.  These name lookup services---the @file{libnss_*.so} files---are @code{dlopen}'d, but they may come from the host system's C library, rather than from the C library the application is linked against (the C library coming from Guix)."
 msgstr "Когда выполняется разрешение имён, например, вызовом функции C @code{getaddrinfo}, приложения вначале делают попытку соединиться с nscd; в случае успеха nscd выполняет разрешение имён по их запросу. Если nscd не запущен, тогда они выполняют разрешение имён самостоятельно, загружая сервисы разрешения имён в их собственные адресные пространства и запуская их. Эти сервисы разрешения имён --- файлы @file{libnss_*.so} --- запускаются @code{dlopen}, но они могут поставляться системной библиотекой C, а не библиотекой C, с которой залинковано приложение (библиотека C из Guix)."
 
@@ -4253,9 +4207,6 @@ msgstr "DHCP"
 
 msgid "At this point, you need to acquire an IP address.  On a network where IP addresses are automatically assigned @i{via} DHCP, you can run:"
 msgstr "Теперь нужно получить IP-адрес. В случае сети, где IP-адреса автоматически распределяются с помощью DHCP, можно запустить:"
-
-msgid "dhclient -v @var{interface}\n"
-msgstr "dhclient -v @var{interface}\n"
 
 msgid "Try to ping a server to see if networking is up and running:"
 msgstr "Попробуйте пинговать сервер, чтобы узнать, работает ли сеть:"
@@ -4631,7 +4582,7 @@ msgid "The rest of this manual provides a reference for all things Guix.  Here a
 msgstr "Остальная часть этого руководства представляет собой справочник по всему, что связано с Guix.  Вот несколько дополнительных ресурсов, которые могут вам пригодиться:"
 
 msgid "@xref{Top,,, guix-cookbook, The GNU Guix Cookbook}, for a list of ``how-to'' style of recipes for a variety of applications."
-msgstr "@xref{Top,,, guix-cookbook.ru, GNU Guix Рецепты}, статьи с готовыми решениями для различных ситуаций в стиле ``how-to''."
+msgstr "@xref{Top,,, guix-cookbook.ru, Книга рецептов GNU Guix}, в ней собраны рецепты вида ``как сделать'' на самые разные случаи."
 
 msgid "The @uref{https://guix.gnu.org/guix-refcard.pdf, GNU Guix Reference Card} lists in two pages most of the commands and options you'll ever need."
 msgstr "@uref{https://guix.gnu.org/guix-refcard.pdf, GNU Guix Reference Card} шпаргалка с большинством команд и опций, которые вам когда-либо понадобятся."
@@ -4677,9 +4628,6 @@ msgstr "Команда предоставляет обязательные оп�
 
 msgid "All packages in the package store may be @emph{garbage-collected}.  Guix can determine which packages are still referenced by user profiles, and remove those that are provably no longer referenced (@pxref{Invoking guix gc}).  Users may also explicitly remove old generations of their profile so that the packages they refer to can be collected."
 msgstr "Все пакеты на складе могут быть @emph{собраны как мусор}. Guix может определить, какие пакеты всё ещё используются профилями пользователей, и удалить те, которые однозначно больше не используются  (@pxref{Invoking guix gc}). Также пользователи могут явно удалить старые поколения (generations) их профилей, поэтому пакеты, на которые ссылались старые профили, могут быть удалены."
-
-msgid "reproducibility"
-msgstr "воспроизводимость"
 
 msgid "Guix takes a @dfn{purely functional} approach to package management, as described in the introduction (@pxref{Introduction}).  Each @file{/gnu/store} package directory name contains a hash of all the inputs that were used to build that package---compiler, libraries, build scripts, etc.  This direct correspondence allows users to make sure a given package installation matches the current state of their distribution.  It also helps maximize @dfn{build reproducibility}: thanks to the isolated build environments that are used, a given build is likely to yield bit-identical files when performed on different machines (@pxref{Invoking guix-daemon, container})."
 msgstr "Guix реализует @dfn{чисто функциональный} подход к управлению пакетами, как описано во введении (@pxref{Introduction}). В @file{/gnu/store} имя директории каждого пакета содержит хеш всех входных данных, которые использовались при сборке пакета: компилятор, библиотеки, скрипты сборки и т.д. Это прямое соответствие позволяет пользователям убедиться, что данная установка пакета соответствует текущему состоянию дистрибутива. Также это помогает улучшить @dfn{воспроизводимость сборки}: благодаря изолированному окружению сборки, которая используется при установке пакета, результат сборки содержит точно такие же файлы на разных машинах (@pxref{Invoking guix-daemon, container})."
@@ -5323,7 +5271,7 @@ msgid "Substitutes can be anything resulting from a derivation build (@pxref{Der
 msgstr "В качестве субститутов может выступать какой угодно результат сборки деривации (@pxref{Derivations}). Конечно, обычно это собранные пакеты, но также архивы исходников, например, представляя собой результаты сборок дериваций, могут быть доступны в качестве субститутов."
 
 msgid "build farm"
-msgstr "ферма сборки"
+msgstr "сборочная ферма"
 
 msgid "@code{@value{SUBSTITUTE-SERVER-1}} and @code{@value{SUBSTITUTE-SERVER-2}} are both front-ends to official build farms that build packages from Guix continuously for some architectures, and make them available as substitutes.  These are the default source of substitutes; which can be overridden by passing the @option{--substitute-urls} option either to @command{guix-daemon} (@pxref{daemon-substitute-urls,, @code{guix-daemon --substitute-urls}})  or to client tools such as @command{guix package} (@pxref{client-substitute-urls,, client @option{--substitute-urls} option})."
 msgstr "@code{@value{SUBSTITUTE-SERVER-1}} и @code{@value{SUBSTITUTE-SERVER-2}} - это интерфейсы для официальных сборочных ферм, которые постоянно собирают пакеты из Guix для некоторых архитектур и делают их доступными в качестве субститутов. Это источники субститутов по умолчанию; их можно переопределить, передав опцию @option{--substitute-urls} либо в @command{guix-daemon} (@pxref{daemon-substitute-urls,, @code{guix-daemon --substitute-urls}}), либо в клиентские инструменты, такие как @command{guix package} (@pxref{client-substitute-urls,, client @option{--substitute-urls} option})."
@@ -6236,9 +6184,6 @@ msgstr "Формат nar по духу сравним с tar, но с отлич
 msgid "That nar bundle format is essentially the concatenation of zero or more nars along with metadata for each store item it contains: its file name, references, corresponding derivation, and a digital signature."
 msgstr "Формат пакета nar - это, по сути, конкатенация нуля или более nars вместе с метаданными для каждого элемента store, который содержит: имя файла, ссылки, соответствующую derivation и цифровую подпись."
 
-msgid "When exporting, the daemon digitally signs the contents of the archive, and that digital signature is appended.  When importing, the daemon verifies the signature and rejects the import in case of an invalid signature or if the signing key is not authorized."
-msgstr "При экспортировании демон подписывает цифровой подписью содержимое архива, и эта цифровая подпись прикрепляется. При импорте демон проверяет подпись и отменяет импорт в случае недействительной подписи, или если ключ подписи не авторизован."
-
 msgid "The main options are:"
 msgstr "Основные опции:"
 
@@ -6461,9 +6406,6 @@ msgstr ""
 "(list (channel-with-substitutes-available\n"
 "       %default-guix-channel\n"
 "       \"https://ci.guix.gnu.org\"))\n"
-
-msgid "Note that this does not mean that all the packages that you will install after running @command{guix pull} will have available substitutes.  It only ensures that @command{guix pull} will not try to compile package definitions.  This is particularly useful when using machines with limited resources."
-msgstr "Учтите, что это не означает, что все пакеты, которые вы установите после запуска @command{guix pull}, будут иметь доступные заменители.  Это только гарантирует, что @command{guix pull} не будет пытаться скомпилировать определения пакетов.  Это особенно полезно при использовании машин с ограниченными ресурсами."
 
 msgid "personal packages (channels)"
 msgstr "собственные пакеты (каналы)"
@@ -6882,9 +6824,6 @@ msgstr ""
 msgid "Create an environment containing the packages installed in @var{profile}.  Use @command{guix package} (@pxref{Invoking guix package}) to create and manage profiles."
 msgstr "Создает окружение, содержащее пакеты, установленные в @var{profile}.  Используйте @command{guix package} (@pxref{Invoking guix package}) для создания и управления профилями."
 
-msgid "--pure"
-msgstr "--pure"
-
 msgid "Unset existing environment variables when building the new environment, except those specified with @option{--preserve} (see below).  This has the effect of creating an environment in which search paths only contain package inputs."
 msgstr "Сброс существующих переменных окружения при сборке нового окружения, кроме обозначенных в опции @option{--preserve} (смотрите ниже). Эффект этой опции --- создание окружения, в котором пути поиска содержат только входные данные пакета."
 
@@ -7172,7 +7111,7 @@ msgid "If you are looking for ways to exchange binaries among machines that alre
 msgstr "Если вы ищете способ обмена бинарниками между машинами, работающими с Guix, @pxref{Invoking guix copy}, @ref{Invoking guix publish} и @ref{Invoking guix archive}."
 
 msgid "pack"
-msgstr "упаковка"
+msgstr "комплект"
 
 msgid "bundle"
 msgstr "набор"
@@ -7766,6 +7705,9 @@ msgstr "@code{replacement} (по умолчанию: @code{#f})"
 msgid "This must be either @code{#f} or a package object that will be used as a @dfn{replacement} for this package.  @xref{Security Updates, grafts}, for details."
 msgstr "Это должен быть либо @code{#f}, либо объект пакета, который будет использоваться как @dfn{замена} для этого пакета.  @xref{Security Updates, grafts}, чтобы узнать подробности."
 
+msgid "synopsis"
+msgstr "краткий обзор"
+
 msgid "A one-line description of the package."
 msgstr "Описание пакета в одну строку."
 
@@ -8056,7 +7998,7 @@ msgid "Return a fixed-output derivation that fetches @var{ref}, a @code{<svn-ref
 msgstr "Вернуть derivation с фиксированным выводом, которая выбирает объект @var{ref}, @code{<svn-reference>}.  Ожидается, что на выходе будет рекурсивный хеш @var{hash} типа @var{hash-algo} (символ).  Использовать @var{name} в качестве имени файла или общее имя, если @code{#f}."
 
 msgid "revision"
-msgstr "revision"
+msgstr "ревизия"
 
 msgid "Return a fixed-output derivation that fetches @var{ref}, a @code{<bzr-reference>} object.  The output is expected to have recursive hash @var{hash} of type @var{hash-algo} (a symbol).  Use @var{name} as the file name, or a generic name if @code{#f}."
 msgstr "Вернуть derivation с фиксированным выводом, которая выбирает объект @var{ref}, @code{<bzr-reference>}.  Ожидается, что на выходе будет рекурсивный хеш @var{hash} типа @var{hash-algo} (символ).  Использовать @var{name} в качестве имени файла или общее имя, если @code{#f}."
@@ -8413,15 +8355,6 @@ msgstr "Эта переменная экспортируется @code{(guix bui
 msgid "It adds both @code{ant} and the @dfn{Java Development Kit} (JDK) as provided by the @code{icedtea} package to the set of inputs.  Different packages can be specified with the @code{#:ant} and @code{#:jdk} parameters, respectively."
 msgstr "Она добавляет к набору входных данных как @code{ant}, так и @dfn{Java Development Kit} (JDK), предоставленные пакетом @code{icedtea}.  Различные пакеты можно указать с помощью параметров @code{#:ant} и @code{#:jdk} соответственно."
 
-msgid "When the original package does not provide a suitable Ant build file, the parameter @code{#:jar-name} can be used to generate a minimal Ant build file @file{build.xml} with tasks to build the specified jar archive.  In this case the parameter @code{#:source-dir} can be used to specify the source sub-directory, defaulting to ``src''."
-msgstr "Когда исходный пакет не предоставляет подходящий файл сборки Ant, параметр @code{#:jar-name} можно использовать для создания минимального файла сборки Ant @file{build.xml} с задачами для создания указанного архива jar.  В этом случае параметр @code{#:source-dir} можно использовать для указания подкаталога источника, по умолчанию - src."
-
-msgid "The @code{#:main-class} parameter can be used with the minimal ant buildfile to specify the main class of the resulting jar.  This makes the jar file executable.  The @code{#:test-include} parameter can be used to specify the list of junit tests to run.  It defaults to @code{(list \"**/*Test.java\")}.  The @code{#:test-exclude} can be used to disable some tests.  It defaults to @code{(list \"**/Abstract*.java\")}, because abstract classes cannot be run as tests."
-msgstr "Параметр @code{#:main-class} можно использовать с минимальным файлом сборки ant для указания основного класса результирующего jar-файла.  Это делает файл jar исполняемым.  Параметр @code{#:test-include} можно использовать для указания списка запускаемых тестов junit.  По умолчанию это @code{(list \"**/*Test.java\")}.  @code{#:test-exclude} можно использовать для отключения некоторых тестов.  По умолчанию это @code{(list \"**/Abstract*.java\")}, потому что абстрактные классы не могут быть запущены как тесты."
-
-msgid "The parameter @code{#:build-target} can be used to specify the Ant task that should be run during the @code{build} phase.  By default the ``jar'' task will be run."
-msgstr "Параметр @code{#:build-target} можно использовать для указания задачи Ant, которая должна выполняться на этапе @code{build}.  По умолчанию будет запущена задача jar."
-
 msgid "Android NDK build system"
 msgstr "система сборки Android NDK"
 
@@ -8451,12 +8384,6 @@ msgstr "Кроме того, соответствующий исходный п�
 
 msgid "In order to create executable programs and images, the build-side procedures @code{build-program} and @code{build-image} can be used.  They should be called in a build phase after the @code{create-asdf-configuration} phase, so that the system which was just built can be used within the resulting image.  @code{build-program} requires a list of Common Lisp expressions to be passed as the @code{#:entry-program} argument."
 msgstr "Для создания исполняемых программ и образов можно использовать процедуры сборки @code{build-program} и @code{build-image}.  Их следует вызывать в фазе сборки после фазы @code{create-symlinks}, чтобы только что созданную систему можно было использовать в полученном образе.  @code{build-program} требует, чтобы список выражений Common Lisp был передан в качестве аргумента @code{#:entry-program}."
-
-msgid "By default, all the @file{.asd} files present in the sources are read to find system definitions.  The @code{#:asd-files} parameter can be used to specify the list of @file{.asd} files to read.  Furthermore, if the package defines a system for its tests in a separate file, it will be loaded before the tests are run if it is specified by the @code{#:test-asd-file} parameter.  If it is not set, the files @code{<system>-tests.asd}, @code{<system>-test.asd}, @code{tests.asd}, and @code{test.asd} will be tried if they exist."
-msgstr "Если система не определена в собственном файле @file{.asd} с тем же именем, тогда следует использовать параметр @code{#:asd-file}, чтобы указать, в каком файле определена система.  Кроме того, если пакет определяет систему для своих тестов в отдельном файле, он будет загружен перед запуском тестов, если он указан параметром @code{#:test-asd-file}.  Если он не установлен, будут попробованы файлы @code{<system>-tests.asd}, @code{<system>-test.asd}, @code{tests.asd} и @code{test.asd}, если они есть."
-
-msgid "If for some reason the package must be named in a different way than the naming conventions suggest, or if several systems must be compiled, the @code{#:asd-systems} parameter can be used to specify the list of system names."
-msgstr "Если по какой-то причине пакет должен быть назван иначе, чем это предлагается в соглашениях об именах, можно использовать параметр @code{#:asd-system-name} для указания имени системы."
 
 msgid "Rust programming language"
 msgstr "Язык программирования Rust"
@@ -8668,14 +8595,8 @@ msgstr "Эта переменная экспортируется в @code{(guix 
 msgid "The maven build system ensures that maven will not try to download any dependency by running in offline mode.  Maven will fail if a dependency is missing.  Before running Maven, the @file{pom.xml} (and subprojects) are modified to specify the version of dependencies and plugins that match the versions available in the guix build environment.  Dependencies and plugins must be installed in the fake maven repository at @file{lib/m2}, and are symlinked into a proper repository before maven is run.  Maven is instructed to use that repository for the build and installs built artifacts there.  Changed files are copied to the @file{lib/m2} directory of the package output."
 msgstr "Система сборки maven гарантирует, что maven не будет пытаться загрузить какие-либо зависимости, работая в offline режиме.  Maven завершится ошибкой, если зависимость отсутствует.  Перед запуском Maven @file{pom.xml} (и подпроекты) модифицируются, чтобы указать версию зависимостей и плагинов, которые соответствуют версиям, доступным в среде сборки guix.  Зависимости и плагины должны быть установлены в поддельном репозитории maven по адресу @file{lib/m2} и перед запуском maven привязаны к соответствующему репозиторию.  Maven получает указание использовать этот репозиторий для сборки и устанавливает туда созданные артефакты.  Измененные файлы копируются в каталог @file{lib/m2} выходных данных пакета."
 
-msgid "You can specify a @file{pom.xml} file with the @code{#:pom-file} argument, or let the build system use the default @file{pom.xml} file in the sources."
-msgstr "Вы можете указать файл @file{pom.xml} с аргументом @code{#:pom-file} или позволить системе сборки использовать файл @file{pom.xml} по умолчанию в источниках."
-
 msgid "In case you need to specify a dependency's version manually, you can use the @code{#:local-packages} argument.  It takes an association list where the key is the groupId of the package and its value is an association list where the key is the artifactId of the package and its value is the version you want to override in the @file{pom.xml}."
 msgstr "Если вам нужно указать версию зависимости вручную, вы можете использовать аргумент @code{#:local-packages}.  Он принимает список ассоциаций, где ключ - это groupId пакета, а его значение - это список ассоциаций, где ключ - это artifactId пакета, а его значение - это версия, которую вы хотите переопределить в @file{pom.xml}."
-
-msgid "Some packages use dependencies or plugins that are not useful at runtime nor at build time in Guix.  You can alter the @file{pom.xml} file to remove them using the @code{#:exclude} argument.  Its value is an association list where the key is the groupId of the plugin or dependency you want to remove, and the value is a list of artifactId you want to remove."
-msgstr "Некоторые пакеты используют зависимости или плагины, которые не используются ни во время выполнения, ни во время сборки в Guix.  Вы можете изменить файл @file{pom.xml}, чтобы удалить их, используя аргумент @code{#:exclude}.  Его значение - это список ассоциаций, где ключ - это groupId плагина или зависимости, которые вы хотите удалить, а значение - это список artifactId, которые вы хотите удалить."
 
 msgid "You can override the default @code{jdk} and @code{maven} packages with the corresponding argument, @code{#:jdk} and @code{#:maven}."
 msgstr "Вы можете переопределить пакеты по умолчанию @code{jdk} и @code{maven} с помощью соответствующего аргумента, @code{#:jdk} и @code{#:maven}."
@@ -8768,7 +8689,7 @@ msgid "Which rakudo package is used can be specified with @code{rakudo}.  Which 
 msgstr "Какой пакет rakudo используется, можно указать с помощью @code{rakudo}.  Какой пакет perl6-tap-harness, используемый для тестов, можно указать с помощью @code{#:verify6} или удалить, передав @code{#f} в параметр @code{with-verify6?}.  Какой пакет perl6-zef, используемый для тестирования и установки, можно указать с помощью @code{#:zef} или удалить, передав @code{#f} в параметр @code{with-zef?}."
 
 msgid "bootstrap"
-msgstr "bootstrap"
+msgstr "раскрутка"
 
 msgid "This variable is exported by @code{(guix build-system texlive)}.  It is used to build TeX packages in batch mode with a specified engine.  The build system sets the @env{TEXINPUTS} variable to find all TeX source files in the inputs."
 msgstr "Эта переменная экспортируется в @code{(guix build-system texlive)}.  Она используется для сборки пакетов TeX в batch режиме с указанным движком.  Система сборки устанавливает переменную @env{TEXINPUTS} для поиска всех исходных файлов TeX во входных данных."
@@ -8869,14 +8790,8 @@ msgstr "Эта переменная экспортируется в @code{(guix 
 msgid "Which Node.js package is used to interpret the @code{npm} commands can be specified with the @code{#:node} parameter which defaults to @code{node}."
 msgstr "Какой пакет Node.js используется для интерпретации команд @code{npm}, можно указать с помощью параметра @code{#:node}, который по умолчанию равен @code{node}."
 
-msgid "Lastly, for packages that do not need anything as sophisticated, a ``trivial'' build system is provided.  It is trivial in the sense that it provides basically no support: it does not pull any implicit inputs, and does not have a notion of build phases."
-msgstr "Наконец, для пакетов, которым не нужно ничего столь же сложного, предоставляется ``trivial'' система сборки.  Она тривиальна в том смысле, что она практически не оказывает поддержки при сборке: она не извлекает никаких неявных входных данных и не имеет понятия о этапах сборки."
-
 msgid "This variable is exported by @code{(guix build-system trivial)}."
 msgstr "Эта переменная экспортируется @code{(guix build-system trivial)}."
-
-msgid "This build system requires a @code{#:builder} argument.  This argument must be a Scheme expression that builds the package output(s)---as with @code{build-expression->derivation} (@pxref{Derivations, @code{build-expression->derivation}})."
-msgstr "Эта система сборки требует аргумента @code{#:builder}.  Этот аргумент должен быть Scheme выражением, которое строит выходные данные пакета---как с @code{build-expression->derivation} (@pxref{Derivations, @code{build-expression->derivation}})."
 
 msgid "build phases, for packages"
 msgstr "входные данные, для пакетов Python"
@@ -10626,7 +10541,7 @@ msgid "directory"
 msgstr "directory"
 
 msgid "input"
-msgstr "input"
+msgstr "входные данные"
 
 msgid "output"
 msgstr "output"
@@ -10639,6 +10554,9 @@ msgstr "Доступные поля этого типа данных следу�
 
 msgid "addresses"
 msgstr "addresses"
+
+msgid "@code{requirement} (default: @code{'()})"
+msgstr "@code{features} (default: @code{'()})"
 
 msgid "destination"
 msgstr "destination"
@@ -10712,9 +10630,6 @@ msgstr "@code{features} (default: @code{'()})"
 msgid "@code{user} (default: @code{\"root\"})"
 msgstr "@code{port} (default: @code{22})"
 
-msgid "@code{modules} (default: @code{%default-modules})"
-msgstr "@code{modules} (default: @code{%default-modules})"
-
 msgid "The @code{(gnu services syncthing)} module provides the following services:"
 msgstr "Модуль @code{(guix inferior)} предоставляет следующие процедуры для работы с ранними версиями:"
 
@@ -10766,33 +10681,6 @@ msgstr "{Тип данных} build-machine"
 
 msgid "This data type represents the configuration of an AutoSSH service."
 msgstr "Управление конфигурацией операционной системы."
-
-msgid "@code{user} (default @code{\"autossh\"})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{poll} (default @code{600})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{first-poll} (default @code{#f})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{gate-time} (default @code{30})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{log-level} (default @code{1})"
-msgstr "@code{speed} (default: @code{1.0})"
-
-msgid "@code{max-start} (default @code{#f})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{message} (default @code{\"\"})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{port} (default @code{\"0\"})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{ssh-options} (default @code{'()})"
-msgstr "@code{features} (default: @code{'()})"
 
 msgid "{Data Type} webssh-configuration"
 msgstr "Конфигурирование системы"
@@ -10943,17 +10831,8 @@ msgstr "@code{port} (default: @code{22})"
 msgid "@code{log-file} (default: @code{\"/var/log/unattended-upgrade.log\"})"
 msgstr "@code{daemon-socket} (default: @code{\"/var/guix/daemon-socket/socket\"})"
 
-msgid "@code{display} (default @code{\":0\"})"
-msgstr "@code{speed} (default: @code{1.0})"
-
-msgid "@code{vt} (default @code{\"vt7\"})"
-msgstr "@code{port} (default: @code{22})"
-
 msgid "This data type represents the configuration of the SDDM login manager.  The available fields are:"
 msgstr "Этот тип данных представляет машины для сборки, на которые демон может разгружать сборки. Важные поля:"
-
-msgid "@code{sddm} (default: @code{sddm})"
-msgstr "@code{speed} (default: @code{1.0})"
 
 msgid "The SDDM package to use."
 msgstr "Используемый пакет SDDM."
@@ -10978,7 +10857,7 @@ msgstr ""
 "             (list cups-filters epson-inkjet-printer-escpr hplip-minimal))))\n"
 
 msgid "log"
-msgstr "log"
+msgstr "журнал"
 
 msgid "@code{xfce} (default: @code{xfce})"
 msgstr "@code{speed} (default: @code{1.0})"
@@ -11274,9 +11153,6 @@ msgstr "@code{speed} (default: @code{1.0})"
 
 msgid "@code{socket-group} (default: @code{nginx})"
 msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{php-ini-file} (default @code{#f})"
-msgstr "@code{speed} (default: @code{1.0})"
 
 msgid ""
 "(service gmnisrv-service-type\n"
@@ -12067,15 +11943,6 @@ msgstr "{Data Type} pagekite-configuration"
 msgid "This is the data type representing the configuration for the zram-device service."
 msgstr "Управление конфигурацией операционной системы."
 
-msgid "@code{size} (default @code{\"1G\"})"
-msgstr "@code{port} (default: @code{22})"
-
-msgid "@code{compression-algorithm} (default @code{'lzo})"
-msgstr "@code{compression-level} (default: @code{3})"
-
-msgid "@code{memory-limit} (default @code{0})"
-msgstr "@code{port} (default: @code{22})"
-
 msgid "{Data Type} hurd-console-configuration"
 msgstr "Конфигурирование системы"
 
@@ -12123,9 +11990,6 @@ msgstr "Создание служб"
 msgid "The @code{(gnu services docker)} module provides the following services."
 msgstr "Модуль @code{(gnu services docker)} предоставляет следующие сервисы."
 
-msgid "@code{debug?} (default @code{#f})"
-msgstr "@code{features} (default: @code{'()})"
-
 msgid "Enable or disable debug output."
 msgstr "Включить или выключить подробный вывод."
 
@@ -12140,12 +12004,6 @@ msgstr "@code{port} (default: @code{22})"
 
 msgid "The Docker user-land networking proxy package to use."
 msgstr "Используемый пользователей сетевой прокси-пакет Docker."
-
-msgid "@code{enable-proxy?} (default @code{#t})"
-msgstr "@code{speed} (default: @code{1.0})"
-
-msgid "@code{enable-iptables?} (default @code{#t})"
-msgstr "@code{speed} (default: @code{1.0})"
 
 msgid "Singularity, container service"
 msgstr "целостность, склада"
@@ -12209,9 +12067,6 @@ msgstr "Конфигурирование системы"
 
 msgid "This data type represents the configuration of the Nix daemon."
 msgstr "Управление конфигурацией операционной системы."
-
-msgid "@code{nix} (default: @code{nix})"
-msgstr "@code{speed} (default: @code{1.0})"
 
 msgid "The Nix package to use."
 msgstr "Используемый пакет Nix."
@@ -12525,11 +12380,11 @@ msgstr "сервисы shepherd"
 msgid "PID 1"
 msgstr "PID 1"
 
-msgid "@code{requirement} (default: @code{'()})"
-msgstr "@code{features} (default: @code{'()})"
-
 msgid "herd doc @var{service-name}\n"
 msgstr "herd doc @var{service-name}\n"
+
+msgid "@code{modules} (default: @code{%default-modules})"
+msgstr "@code{modules} (default: @code{%default-modules})"
 
 msgid "{Data Type} shepherd-action"
 msgstr "{Data Type} shepherd-action"
@@ -12546,14 +12401,8 @@ msgstr "Конфигурирование системы"
 msgid "This data type represents the Shepherd's configuration."
 msgstr "Управление конфигурацией операционной системы."
 
-msgid "shepherd (default: @code{shepherd})"
-msgstr "@code{port} (default: @code{22})"
-
 msgid "The Shepherd package to use."
 msgstr "Используемый пакет Hurd."
-
-msgid "services (default: @code{'()})"
-msgstr "@code{features} (default: @code{'()})"
 
 msgid "The following example specifies the Shepherd package for the operating system:"
 msgstr "Следующий пример порождает новую оболочку, установленную для разработки GNU@tie{}Guile:"
@@ -12563,6 +12412,12 @@ msgstr "guix system troubleshooting"
 
 msgid "Available @code{home-mcron-configuration} fields are:"
 msgstr "Доступными полями @code{home-mcron-configuration} являются:"
+
+msgid "shepherd (default: @code{shepherd})"
+msgstr "@code{port} (default: @code{22})"
+
+msgid "services (default: @code{'()})"
+msgstr "@code{features} (default: @code{'()})"
 
 msgid "Available @code{proxy-jump} fields are:"
 msgstr "Доступными полями @code{proxy-jump} являются:"

@@ -67,6 +67,7 @@
 ;;; Copyright © 2025 Tomas Volf <~@wolfsden.cz>
 ;;; Copyright © 2025 Matthew Elwin <elwin@northwestern.edu>
 ;;; Copyright © 2025 Roman Scherer <roman@burningswell.com>
+;;; Copyright © 2026 Anderson Torres <anderson.torres.8519@gmail.com>
 ;;; Copyright © 2026 Ingar <ingar@onionmail.info>
 ;;; Copyright © 2026 Nguyễn Gia Phong <cnx@loang.net>
 ;;; Copyright © 2026 Luca Kredel <luca.kredel@web.de>
@@ -102,6 +103,7 @@
   #:use-module (guix build-system emacs)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system go)
+  #:use-module (guix build-system meson)
   #:use-module (guix build-system perl)
   #:use-module (guix build-system pyproject)
   #:use-module (guix build-system qt)
@@ -384,6 +386,34 @@ Python 3.3 and later, rather than on Python 2.")
     (description
      "This package provides a Python library providing graph algorithms
 optimized for version control systems.")
+    (license license:gpl2+)))
+
+(define-public gagit
+  (package
+    (name "gagit")
+    (version "5")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://anongit.gentoo.org/git/proj/gagit.git")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1hyz655wnh7kxs1b4hm0hwyn90vdpzc73b9hcrxsg703xybsp1as"))))
+    (build-system meson-build-system)
+    (native-inputs (list git-minimal/pinned))
+    (home-page "https://codeberg.org/gentoo/gagit")
+    (synopsis "AGit workflow tool")
+    (description
+     "GAGit is yet another AGit workflow tool, with the following goals.
+@itemize
+@item Automatically figure out the correct remote and target branch,
+accounting for different setups.
+@item Use the editor to provide the initial pull request description,
+respecting the pull request template.
+@item Set upstream for the branch to make PR updates easy.
+@end itemize")
     (license license:gpl2+)))
 
 (define git-cross-configure-flags
@@ -896,17 +926,21 @@ everything from small to very large projects with speed and efficiency.")
 (define-public mergiraf
   (package
     (name "mergiraf")
-    (version "0.16.3")
+    (version "0.20.0")
     (source
      (origin
        (method url-fetch)
        (uri (crate-uri "mergiraf" version))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "0b5rsdz1s68kc37rqvjwpgwj2651arigbzgcf7chdspzjc9fkllk"))))
+        (base32 "03nbm9pf78kqzvz83i5vz8ri8dc05x8vp467frj66zdvic8f2ysa"))))
     (build-system cargo-build-system)
     (arguments
-     (list #:install-source? #f))
+     (list
+      #:install-source? #f
+      #:cargo-test-flags '(list "--"
+                                ;; Requires jujutsu.
+                                "--skip=jj")))
     ;; for tests
     (native-inputs (list git-minimal/pinned))
     (inputs (cargo-inputs 'mergiraf))
@@ -1087,7 +1121,7 @@ desired format.")
 (define-public git-pages
   (package
     (name "git-pages")
-    (version "0.10.1")
+    (version "0.10.2")
     (source
      (origin
        (method git-fetch)
@@ -1096,7 +1130,7 @@ desired format.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1wh52jbjxck53ijrrw7vbs4d6x53imnbc7p5nz8ixjy2qpnrnmgh"))))
+        (base32 "0qc3ym9lfywd689gzl79gddqrblsp1fz49xjiikyw6gvrq6zfmfk"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -1143,7 +1177,7 @@ single-user deployments.")
 (define-public git-pages-cli
   (package
     (name "git-pages-cli")
-    (version "1.13.1")
+    (version "1.13.2")
     (source
      (origin
        (method git-fetch)
@@ -1152,7 +1186,7 @@ single-user deployments.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "13mxvflrrq7dbzgs2bskz0salr0sbr93s92l5r6lrdbq7ch0cfk7"))))
+        (base32 "025d8wcjgz6yc7dmdbxd6vy7xv69mzijxz8dc9h082hmddll22j0"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -1327,7 +1361,7 @@ provides an integration with GitHub and GitLab.")
 (define-public got
   (package
     (name "got")
-    (version "0.130.1")
+    (version "0.131")
     (source (origin
               (method url-fetch)
               (uri
@@ -1336,7 +1370,7 @@ provides an integration with GitHub and GitLab.")
                 version ".tar.gz"))
               (sha256
                (base32
-                "1d5y8fjcc1ifb289zy519cycaagx36lbl0r843pkq7kryfigpia3"))))
+                "1waikfqz285fkxyk2nm0zcnrpcvvd6xsiy4v3s6kkapy051dw33w"))))
     (inputs
      (list libevent
            `(,util-linux "lib")
@@ -1438,7 +1472,8 @@ other git-like projects such as @code{libgit2}.")
                (base32 "0jhm723bc9v18yanlqvmwn9kpmnvbcavnlhd4jcw0n082d7jl54h"))
               (patches
                (search-patches "libgit2-proxy-reconnection.patch"
-                               "libgit2-path-max.patch"))
+                               "libgit2-path-max.patch"
+                               "libgit2-fix-remote-fd-leak.patch"))
               (modules '((guix build utils)))
               (snippet
                #~(begin
@@ -1878,6 +1913,8 @@ collaboration using typical untrusted file hosts or services.")
           (add-before 'check 'make-HOME-writable
             (lambda _
               (setenv "HOME" "/tmp")))
+          ;; See: <https://codeberg.org/guix/guix/issues/12557>.
+          #;
           (add-after 'install 'functional-check
             (lambda* (#:key tests? #:allow-other-keys)
               (when tests?
@@ -2455,6 +2492,41 @@ scripts difficult.  shFlags instead provides an API that doesn't change across
 shell and OS versions so the script writer can be confident that the script
 will work.")
     (license license:lgpl2.1)))
+
+(define-public swh-git
+  ;; No public release.
+  (let ((commit "488ca40a885505ecb9fa73497270f64ff6cd61ea")
+        (revision "0"))
+    (package
+      (name "swh-git")
+      (version (git-version "0.0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://github.com/andrew/swh-git")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1kkg6x9jq5vcpai5q8zl5pcx0z4g601pil0xnxs9x5b267949382"))))
+      (build-system go-build-system)
+      (arguments
+       (list
+        #:go go-1.27
+        #:import-path "github.com/andrew/swh-git/..."
+        #:unpack-path "github.com/andrew/swh-git"
+        #:install-source? #f))
+      (home-page "https://github.com/andrew/swh-git")
+      (synopsis "Clone archived repositories from Software Heritage via git")
+      (description
+       "This package provides two executables:
+@itemize
+@item @command{git-remote-swh}: Git subcommand that clones archived
+repositories from @url{https://www.softwareheritage.org/, Software Heritage},
+recognizing @emph{swh::} addresses;
+@item @command{swh-git}: HTTP proxy with the same functionality as above.
+@end itemize")
+      (license license:expat))))
 
 (define-public trac
   (package
@@ -4274,7 +4346,7 @@ a built-in wiki, built-in file browsing, built-in tickets system, etc.")
                  (list this-package)
                  '())
              (list pkg-config)))
-    (inputs (cons* libgit2-1.9 libsodium openssl (cargo-inputs 'pijul)))
+    (inputs (cons* libgit2-1.9 libsodium openssl (cargo-inputs/adjusted 'pijul)))
     (home-page "https://nest.pijul.com/pijul/pijul")
     (synopsis "Distributed version control system")
     (description "This package provides pijul, a sound and fast distributed
@@ -5063,6 +5135,60 @@ Git project instead of @command{git filter-branch}.")
     (license (list license:expat ;; Main license.
                    license:gpl2)))) ;; For test harness.
 
+(define-public gitleaks
+  (package
+    (name "gitleaks")
+    (version "8.30.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/gitleaks/gitleaks")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "04qx06wxrdp8g27r80ghqcm8klcskrpcsn9671z5aw0rdfgg9r4p"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:import-path "github.com/zricethezav/gitleaks/v8"
+      #:build-flags
+      #~(list (string-append "-ldflags=-X github.com/zricethezav/gitleaks/"
+                             "v8/version.Version=v"
+                             #$version))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'rename-binary
+            (lambda _
+              (with-directory-excursion #$output
+                (rename-file "bin/v8" "bin/gitleaks")))))))
+    (native-inputs
+     (list git-minimal
+           go-github-com-bobusumisu-aho-corasick
+           go-github-com-charmbracelet-lipgloss
+           go-github-com-fatih-semgroup
+           go-github-com-gitleaks-go-gitdiff
+           go-github-com-google-go-cmp
+           go-github-com-h2non-filetype
+           go-github-com-hashicorp-go-version
+           go-github-com-lucasjones-reggen
+           go-github-com-masterminds-sprig-v3
+           go-github-com-mholt-archives
+           go-github-com-rs-zerolog
+           go-github-com-spf13-cobra
+           go-github-com-spf13-viper
+           go-github-com-stretchr-testify
+           go-github-com-wasilibs-go-re2
+           go-golang-org-x-exp))
+    (home-page "https://github.com/gitleaks/gitleaks")
+    (synopsis "Secret scanner for files and git repositories")
+    (description
+     "Gitleaks is a tool for detecting secrets like passwords, API keys,
+and tokens in git repos, files, and whatever else you wanna throw at it
+via stdin.")
+    (license license:expat)))
+
 (define-public gitlint
   (package
     (name "gitlint")
@@ -5258,7 +5384,7 @@ developer workflow, and project and release management.")
     (inputs
      (cons* bash-minimal git-minimal libgit2-1.9 libsecp256k1 libssh2
             openssl zlib
-            (cargo-inputs 'ngit-cli)))
+            (cargo-inputs/adjusted 'ngit-cli)))
     (native-inputs
      (list pkg-config))
     (synopsis "Put Git and collaboration metadata on Nostr")
@@ -5317,16 +5443,16 @@ This package provides a cleaner interface to access this information.")
 (define-public hut
   (package
     (name "hut")
-    (version "0.8.0")
+    (version "0.9.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://git.sr.ht/~xenrox/hut")
-             (commit (string-append "v" version))))
+              (url "https://git.sr.ht/~xenrox/hut")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0q8g43szgj16jhhzj1y362a85cxmrf6kmy0czrgjhlp5xirnmcbm"))))
+        (base32 "093db11ndjfdyjdw67p74w1zvqflcx7sv47zvphjswbcjgq87fw6"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -5343,18 +5469,17 @@ This package provides a cleaner interface to access this information.")
             (lambda* (#:key import-path #:allow-other-keys)
               (with-directory-excursion (string-append "src/" import-path)
                 (invoke "make" "install"
-                        (string-append "PREFIX=" #$output))))))
-      #:test-flags #~(list "-vet=off")))
+                        (string-append "PREFIX=" #$output))))))))
     (native-inputs
-     (list scdoc))
-    (inputs
-     (list go-codeberg-org-emersion-go-scfg
-           go-git-sr-ht-emersion-gqlclient
+     (list go-charm-land-huh-v2
+           go-charm-land-lipgloss-v2
+           go-codeberg-org-emersion-go-scfg
+           go-git-xenrox-net-xenrox-gqlclient
            go-github-com-dustin-go-humanize
            go-github-com-google-shlex
-           go-github-com-juju-ansiterm
            go-github-com-spf13-cobra
-           go-golang-org-x-term))
+           go-golang-org-x-term
+           scdoc))
     (home-page "https://git.sr.ht/~xenrox/hut")
     (synopsis "CLI tool for sr.ht")
     (description "@command{hut} is a CLI tool for

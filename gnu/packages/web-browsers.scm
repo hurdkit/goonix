@@ -892,7 +892,7 @@ saved to a file for further viewing in another window.")
 (define-public chawan
   (package
     (name "chawan")
-    (version "0.5.1")
+    (version "0.5.4")
     (source
      (origin
        (method git-fetch)
@@ -900,7 +900,7 @@ saved to a file for further viewing in another window.")
              (url "https://git.sr.ht/~bptato/chawan")
              (commit (string-append "v" version))))
        (sha256
-        (base32 "0yha58x3phvjxvlrp791did2sd2iaqbg1yk4pmhqfwrarz0p4wwa"))
+        (base32 "0j5nz0lmrap7kcqdadizrahjdp5qwwy7nkmx4hmd16gxfgfclqy4"))
        (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (arguments
@@ -968,7 +968,7 @@ the memory-safe Nim programming language.")
 (define-public edbrowse
   (package
     (name "edbrowse")
-    (version "3.8.18")
+    (version "3.8.19")
     (source
      (origin
        (method git-fetch)
@@ -977,7 +977,7 @@ the memory-safe Nim programming language.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "04fly77d20h1g6i36rv3pca44vpi0adin8k3hfan57bxy9nx8iww"))))
+        (base32 "1a220zap2j7z8rsmxh2ysc3pd70i5yivi49v09k5m1p0j5wpj0yj"))))
     (build-system gnu-build-system)
     (inputs (list curl-ssh pcre2 quickjs-ng openssl readline unixodbc))
     (native-inputs (list perl pkg-config))

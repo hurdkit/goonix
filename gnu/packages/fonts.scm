@@ -35,7 +35,7 @@
 ;;; Copyright © 2020 Raghav Gururajan <raghavgururajan@disroot.org>
 ;;; Copyright © 2020, 2021 Julien Lepiller <julien@lepiller.eu>
 ;;; Copyright © 2020, 2024, 2025 Zhu Zihao <all_but_last@163.com>
-;;; Copyright © 2020-2022, 2025 Simen Endsjø <contact@simendsjo.me>
+;;; Copyright © 2020-2022, 2025-2026 Simen Endsjø <contact@simendsjo.me>
 ;;; Copyright © 2020 Tim Van den Langenbergh <tmt_vdl@gmx.com>
 ;;; Copyright © 2020 Nicolò Balzarotti <nicolo@nixo.xyz>
 ;;; Copyright © 2021 Antoine Côté <antoine.cote@posteo.net>
@@ -77,6 +77,7 @@
 ;;; Copyright © 2026 bdunahu <bdunahu@operationnull.com>
 ;;; Copyright © 2026 willow xyz <willow@phantoma.online>
 ;;; Copyright © 2026 Jani Juhani Sinervo <jani@sinervo.fi>
+;;; Copyright © 2026 Nico Rikken <nico@nicorikken.eu>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -405,6 +406,26 @@ lower-case text.  Inter is a variable font with several OpenType features,
 like contextual alternates that adjusts punctuation depending on the shape of
 surrounding glyphs, slashed zero for when you need to disambiguate \"0\" from
 \"o\", tabular numbers, etc.")
+    (license license:silofl1.1)))
+
+(define-public font-librebarcode
+  (package
+    (name "font-librebarcode")
+    (version "1.008")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append
+             "https://github.com/graphicore/librebarcode/releases/download/"
+             "v" version "/LibreBarcode_v" version ".zip"))
+       (sha256
+        (base32 "018da53ii6121pig80pjzd60bpp6010dk55ir7wqhiqrqy6fvfg3"))))
+    (build-system font-build-system)
+    (home-page "https://graphicore.github.io/librebarcode/")
+    (synopsis "Barcode fonts")
+    (description
+     "Libre Barcode fonts enable you to write barcodes in the Code 39, Code
+128, and EAN/UPC formats, with or without text below the code.")
     (license license:silofl1.1)))
 
 (define-public font-lilex
@@ -1393,6 +1414,29 @@ ko (Korean) locales for @code{fontconfig}.")
     ;; GPLv2 with font embedding exception.
     (license license:gpl2)))
 
+(define-public font-yuji
+  (package
+    (name "font-yuji")
+    (version "3.000")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append
+             "https://github.com/Kinutafontfactory/Yuji/releases/download/"
+             version "/Kinutafontfactory-Yuji-"
+             (string-replace-substring version "." "_") ".zip"))
+       (sha256
+        (base32 "1nzf6xzfbz3c4nwpqjv11ba43rlaalmgcd1sx18q22g5frckkqdz"))))
+    (build-system font-build-system)
+    (home-page "https://github.com/Kinutafontfactory/Yuji")
+    (synopsis "Fonts of characters handwritten by calligrapher Yuji Kataoka")
+    (description
+     "Yuji is a family of five fonts based on characters handwritten by the
+calligrapher Yuji Kataoka: three kana-and-kanji fonts (Yuji Mai, Yuji Boku and
+Yuji Syuku) and two hentaigana fonts (Yuji Hentaigana Akari and Yuji
+Hentaigana Akebono), for Japanese typography.")
+    (license license:silofl1.1)))
+
 (define-public font-raleway
   (package
     (name "font-raleway")
@@ -1651,6 +1695,30 @@ glyphs from @code{font-nerd-symbols}."))
    #:synopsis "Fira Code patched with nerd icons"
    #:description
    "This package provides the Fira Code font with the extra
+glyphs from @code{font-nerd-symbols}."))
+
+(define-public font-nerd-iosevka
+  (make-nerd-fonts-package
+   "font-nerd-iosevka" "Iosevka"
+   #:synopsis "Iosevka patched with nerd icons"
+   #:description
+   "This package provides the Iosevka font with the extra
+glyphs from @code{font-nerd-symbols}."))
+
+(define-public font-nerd-iosevka-term
+  (make-nerd-fonts-package
+   "font-nerd-iosevka-term" "IosevkaTerm"
+   #:synopsis "Iosevka Term patched with nerd icons"
+   #:description
+   "This package provides the Iosevka Term font with the extra
+glyphs from @code{font-nerd-symbols}."))
+
+(define-public font-nerd-iosevka-term-slab
+  (make-nerd-fonts-package
+   "font-nerd-iosevka-term-slab" "IosevkaTermSlab"
+   #:synopsis "Iosevka Term Slab patched with nerd icons"
+   #:description
+   "This package provides the Iosevka Term Slab font with the extra
 glyphs from @code{font-nerd-symbols}."))
 
 (define-public font-nerd-jetbrains-mono

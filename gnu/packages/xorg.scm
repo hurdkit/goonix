@@ -5663,15 +5663,15 @@ programs that cannot use the window system directly.")
 (define-public perl-x11-xcb
   (package
     (name "perl-x11-xcb")
-    (version "0.19")
+    (version "0.25")
     (source (origin
               (method url-fetch)
               (uri (string-append
-                    "mirror://cpan/authors/id/M/MS/MSTPLBG/"
+                    "mirror://cpan/authors/id/Z/ZH/ZHMYLOVE/"
                     "X11-XCB-" version ".tar.gz"))
               (sha256
                (base32
-                "1rn8g0yy82v5zp12rhxic332dvqs63l7mykg028ngvccs7rllipp"))))
+                "0ys4pqiyr609sfkk1sjgj4lqlj4fp0pb56qc6a7rah00gh7dck89"))))
     (build-system perl-build-system)
     (arguments
      '(;; Disable parallel build to prevent a race condition.
@@ -5802,7 +5802,7 @@ basic eye-candy effects.")
 (define-public xpra
   (package
     (name "xpra")
-    (version "6.5.5")
+    (version "6.5.6")
     (source
      (origin
        (method git-fetch)
@@ -5811,7 +5811,7 @@ basic eye-candy effects.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0nlrjw6iklddskcsb0whkmqy3n0g2yb4glzkf0rjag0m6yjnn2zx"))
+        (base32 "0wfmkc1yjwngpqb3pn1pfykldvyjv2hdl8gvcyvky3wadf9zr7fa"))
        (patches (search-patches "xpra-6.5-systemd-run.patch"
                                 "xpra-6.5-install_libs.patch"))))
     (build-system pyproject-build-system)
@@ -5935,7 +5935,7 @@ X11 servers, Windows, or macOS.")
   (package
     (inherit xpra)
     (name "xpra")
-    (version "5.1.6")
+    (version "5.1.7")
     (source
      (origin
        (method git-fetch)
@@ -5944,7 +5944,7 @@ X11 servers, Windows, or macOS.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "144ihyjmnyk0gznly3hwcxrrjs14pixjcbh8l0rjvq1pnqcvkvrh"))
+        (base32 "0irchnap1yc2ycxx5647ss0gm693ilxfgqqx6282by8x6zh15x5i"))
        (patches (search-patches "xpra-5.0-systemd-run.patch"
                                 "xpra-5.0-install_libs.patch"))))))
 

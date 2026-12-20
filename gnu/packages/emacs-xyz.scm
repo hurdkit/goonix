@@ -31,7 +31,7 @@
 ;;; Copyright © 2017 Peter Mikkelsen <petermikkelsen10@gmail.com>
 ;;; Copyright © 2017–2021 Tobias Geerinckx-Rice <me@tobias.gr>
 ;;; Copyright © 2017 Mike Gerwitz <mtg@gnu.org>
-;;; Copyright © 2017-2025 Maxim Cournoyer <maxim@guixotic.coop>
+;;; Copyright © 2017-2026 Maxim Cournoyer <maxim.cournoyer@gmail.com>>
 ;;; Copyright © 2018 Sohom Bhattacharjee <soham.bhattacharjee15@gmail.com>
 ;;; Copyright © 2018, 2019, 2026 Mathieu Lirzin <mthl@gnu.org>
 ;;; Copyright © 2018, 2019, 2020, 2021 Pierre Neidhardt <mail@ambrevar.xyz>
@@ -772,6 +772,32 @@ supported algorithm is chosen to ensure interoperability with
 @code{openssl}.")
     (license license:gpl3+)))
 
+(define-public emacs-kdl-mode
+  ;; No public release. Version taken from `kdl-mode.el'.
+  (let ((commit "e966ed4b53f8a72b88a016e61bcadec42f317e39")
+        (revision "1"))
+    (package
+      (name "emacs-kdl-mode")
+      (version (git-version "0.0.1" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://github.com/taquangtrung/emacs-kdl-mode")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "070ngannx77m39hwvsdr4pk17ki1l4nzsi746w21q5mfbp8gl9w1"))))
+      (build-system emacs-build-system)
+      (arguments
+       (list #:tests? #f))              ; No tests.
+      (home-page "https://github.com/taquangtrung/emacs-kdl-mode")
+      (synopsis "KDL mode for Emacs")
+      (description
+       "This package provides an Emacs major mode for editing files in the KDL
+document language.")
+      (license license:gpl3+))))
+
 (define-public emacs-elchacha
   (package
     (name "emacs-elchacha")
@@ -1086,28 +1112,28 @@ reading the extensive documentation about BookmarkPlus on the Emacs Wiki.")
   (package
     (name "emacs-bqn-mode")
     ;; Upstream releases are tagged by date.
-    (version "2026-02-08")
+    (version "2026-11-16")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/museoa/bqn-mode/")
+             (url "https://codeberg.org/museoa/bqn-mode/")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1m9l4if3a9i6r76v370gh6azgj2lwqcnpavfv2bkvm9ad56f3pa8"))))
+        (base32 "1pp8rkzxf710xij4xz0awl9b3nw9nsvss78gvyr7q4mxkqrlkpv1"))))
     (build-system emacs-build-system)
     (arguments
-     (list #:tests? #f)) ;No tests found in source.
+     (list #:tests? #f))                ; No tests.
     (propagated-inputs (list emacs-compat emacs-eros))
+    (home-page "https://codeberg.org/museoa/bqn-mode/")
     (synopsis "Emacs major mode for the BQN programming language")
     (description
      "This package provides a major mode for editing and executing BQN code.
 It can be used to interactively evaluate BQN code in buffer or can be used to
 launch BQN REPL sessions.  For evaluating BQN code or spawning interpreters an
 executable implementation is required such as @code{cbqn} or @code{dbqn}.")
-    (home-page "https://github.com/museoa/bqn-mode/")
-    (license license:gpl3)))
+    (license license:gpl3+)))
 
 (define-public emacs-cfrs
   (package
@@ -2034,6 +2060,69 @@ and finding patterns in randomness.  The descriptions of hexagrams and their
 classification have been drawn from public domain sources, tradition and
 antiquity.")
     (license license:gpl3+)))
+
+(define-public emacs-idris-mode
+  (let ((commit "22cc1bf237428b24de5f4f228db747e93a4ae619")
+        (revision "0"))
+    (package
+      (name "emacs-idris-mode")
+      (version (git-version "1.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/idris-hackers/idris-mode")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1rjk1xmx75r32giazj88jq392lakwvpa03a8xdwmifrw5kryrl5h"))))
+      (build-system emacs-build-system)
+      (arguments
+       (list
+        #:test-command
+        #~(list "emacs" "-Q" "--batch"
+                "-L" "."
+                "-l" "test/idris-tests.el"
+                "-f" "ert-run-tests-batch-and-exit")
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-before 'check 'skip-failing-tests
+              ;; These tests need the 'idris' executable,
+              ;; which is not packaged.
+              (lambda _
+                (define tests
+                  '("idris-list-holes"
+                    "idris-load-file-idris-hole-show-on-load-disabled"
+                    "idris-load-file-idris-hole-show-on-load-enabled"
+                    "idris-repl-buffer"
+                    "idris-repl-event-hook-function"
+                    "idris-semantic-highlighthing"
+                    "idris-test-error-buffer"
+                    "idris-test-idris-add-clause"
+                    "idris-test-idris-quit"
+                    "idris-test-idris-quit-logging-enabled"
+                    "idris-test-idris-refine"
+                    "idris-test-idris-run"
+                    "idris-test-idris-start-project"
+                    "idris-test-idris-type-at-point"
+                    "idris-test-idris-type-search"
+                    "idris-test-proof-search"))
+                (substitute* (find-files "test" "\\.el$")
+                  (((string-append "\\(ert-deftest ("
+                                   (string-join tests "|") ") \\(\\).*")
+                    all)
+                   (string-append all " (skip-unless nil)"))
+                  ;; Tests generated by 'idris-ert-command-action'.
+                  (("`\\(ert-deftest ,\\(intern .*" all)
+                   (string-append all " (skip-unless nil)"))))))))
+      (native-inputs (list emacs-flycheck))
+      (propagated-inputs (list emacs-prop-menu))
+      (home-page "https://github.com/idris-hackers/idris-mode")
+      (synopsis "Idris mode for Emacs")
+      (description
+       "This is an Emacs mode for idris syntax highlighting,
+compiler-supported editing, interactive REPL and more things.")
+      (license license:gpl3+))))
 
 (define-public emacs-inspector
   (let ((commit "52a64993ac36ed3ed0be51b6a0d54d190edc9c74"))
@@ -3534,52 +3623,57 @@ diffs.")
 (define-public emacs-majutsu
   (package
     (name "emacs-majutsu")
-    (version "0.6.0")
-    (source (origin
-              (method git-fetch)
-              (uri (git-reference
-                     (url "https://github.com/0WD0/majutsu")
-                     (commit (string-append "v" version))))
-              (file-name (git-file-name name version))
-              (sha256
-               (base32
-                "1b840z3p10jyh8d6kmj7syad7308qr9p09gsci4gmha0iw3adnx5"))))
+    (version "0.7.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/0WD0/majutsu")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "12v6w9wdpc45717191w18l6982wbnrap9xynnavw7iqrylrcdjwp"))))
     (build-system emacs-build-system)
     (arguments
      (list
-      ;; XXX: Test fails with `void-function transient--set-layout' when using
-      ;; wrapped ert-runner.
       #:test-command
-      #~'(".ert-runner-real")
+      #~'("ert-runner" "-L" "test")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'patch-references
             (lambda* (#:key inputs #:allow-other-keys)
               (emacs-substitute-variables "majutsu-jj.el"
                 ("majutsu-jj-executable"
-                 (search-input-file inputs "bin/jj")))))
+                 (search-input-file inputs "bin/jj")))
+              (substitute* "majutsu-interactive.el"
+                (("/bin/sh")
+                 (search-input-file inputs "bin/sh")))
+              (substitute* "test/majutsu-squash-test.el"
+                (("/bin/sh")
+                 (which "sh")))))
           (add-after 'install 'install-docs
             (lambda _
               (with-directory-excursion "docs"
                 (invoke "make" "majutsu.info")
                 (install-file "majutsu.info"
-                              (in-vicinity #$output "share/info"))))))))
-    (native-inputs
-     ;; Use unwrapped ert-runner in test, adding its inputs here.
-     (modify-inputs (package-inputs emacs-ert-runner)
-       (delete "bash-minimal")
-       (prepend emacs-ert-runner texinfo)))
-    (inputs (list jujutsu))
-    (propagated-inputs (list emacs-magit))
+                              (in-vicinity #$output "share/info")))))
+          (add-before 'check 'set-home
+            (lambda _
+              (setenv "HOME" "/tmp")))
+          (add-before 'check 'init-jujutsu-repository
+            (lambda _
+              (invoke "jj" "git" "init"))))))
+    (native-inputs (list emacs-embark emacs-ert-runner
+                         git-minimal jujutsu texinfo))
+    (inputs (list bash-minimal jujutsu))
+    (propagated-inputs (list emacs-consult emacs-magit emacs-plz))
     (home-page "https://github.com/0WD0/majutsu")
     (synopsis "Emacs interface for Jujutsu version control system")
     (description
      "Majutsu provides a @code{emacs-magit}-style interface for
 @code{jujutsu}, offering an efficient way to interact with Jujutsu repositories
 from within Emacs.")
-    (license
-     (list license:gpl3+
-           license:expat))))
+    (license (list license:gpl3+ license:expat))))
 
 (define-public emacs-conflict-buttons
   ;; No releases
@@ -3917,6 +4011,33 @@ menu like this, enable Minions mode.
 Alternatively the menu can be bound globally, for example:
 @code{(global-set-key [S-down-mouse-3] 'minions-minor-modes-menu)}.")
     (license license:gpl3+)))
+
+(define-public emacs-nael
+  (package
+    (name "emacs-nael")
+    (version "0.8.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://codeberg.org/mekeor/nael")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "08j5fl6rydr9nvffqgzwjm9zzbwfwzy11p6k9psxwl30j39b0z2z"))))
+    (build-system emacs-build-system)
+    (arguments
+     (list
+      #:tests? #f ;no tests
+      #:lisp-directory "nael"))
+    (home-page "https://codeberg.org/mekeor/nael")
+    (synopsis "Lean 4 major mode for Emacs")
+    (description
+     "Nael is a major mode for the Lean 4 language.  It provides
+Abbrev- and Skeleton-based input of Unicode symbols, and teaches
+Eglot and ElDoc about Lean-specific LSP extensions, such as
+displaying the tactic state at point.")
+    (license (list license:asl2.0 license:gpl3))))
 
 (define-public emacs-nano-modeline
   (let ((commit "04676d57a1e602123a593836745a744d1b2028fb")) ;version bump
@@ -5492,8 +5613,8 @@ and ease-of-key score.  Most frequently used commands have most easy keys.")
 (define-public emacs-xdg-launcher
   ;; XXX: Upstream did not tag any commit so far.  Base version is extracted
   ;; from Version keyword.
-  (let ((commit "ca774d066c2049ef1bcf73ebd690664ca3fc0642")
-        (revision "0"))
+  (let ((commit "b4910f4666e979a1cf26a7fc5b2d28b574cfbc96")
+        (revision "1"))
     (package
       (name "emacs-xdg-launcher")
       (version (git-version "0.1" revision commit))
@@ -5505,7 +5626,7 @@ and ease-of-key score.  Most frequently used commands have most easy keys.")
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "1k4q96zs7k6bfgkcg05zqjvkfyhaxv3q3br56y0dwi70vyn1nwjq"))))
+          (base32 "1mddyc1zimxcpbw43q7vaj1q2mci35y07w9pq56ng0r3j31yp5gl"))))
       (build-system emacs-build-system)
       (arguments
        (list #:tests? #f))              ; No tests upstream
@@ -5853,6 +5974,30 @@ highlighting.")
 or unexpected behavior inside an elisp configuration file (typically
 @file{init.el} or @file{.emacs}).")
       (license license:gpl3+))))
+
+(define-public emacs-lazy-guard
+  ; no release, we take version from source
+  (let ((commit "b374aadb9a8c2f6c28346ccd17d66fa89816acc6")
+        (revision "0"))
+  (package
+    (name "emacs-lazy-guard")
+    (version "1.2.2")
+    (source (origin
+              (method git-fetch)
+              (uri (git-reference
+                     (url "https://codeberg.org/vifon/lazy-guard")
+                     (commit commit)))
+              (file-name (git-file-name name version))
+              (sha256
+               (base32 "0l13wkkyj027sg878ch9i5ih7y3ib86cv8six244mnyk286s9jvn"))))
+    (build-system emacs-build-system)
+    (home-page "https://codeberg.org/vifon/lazy-guard")
+    (synopsis "Helper for validating Emacs configurations")
+    (description "Lazy Guard helps validating Emacs configurations.  As its
+first step it loads Emacs as usual but in batch mode, reporting any errors
+encountered.  As its second step, it forcefully evaluates the lazy parts of the
+config that would not be immediately checked otherwise.")
+    (license license:gpl3+))))
 
 (define-public emacs-w3m
   ;; Emacs-w3m follows a "rolling release" model.
@@ -11656,7 +11801,7 @@ code.  It was created based on the usage of @code{ob-C}.")
       (home-page "https://github.com/jwiegley/ob-gptel/")
       (synopsis "Org Babel support for evaluating @code{gptel} prompts.")
       (description "@code{ob-gptel} is a backend for Org Babel.  It provides
-an alternative interface to evaluate @{gptel} prompts as Org mode blocks.")
+an alternative interface to evaluate @code{gptel} prompts as Org mode blocks.")
       (license license:gpl3+))))
 
 (define-public emacs-ob-restclient
@@ -11928,7 +12073,7 @@ snippets for yasnippet.")
 (define-public emacs-vhdl-ext
   (package
     (name "emacs-vhdl-ext")
-    (version "0.8.0")
+    (version "0.9.0")
     (source
      (origin
        (method git-fetch)
@@ -11937,7 +12082,7 @@ snippets for yasnippet.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1c9cfwadi18ib4psnf5xlgdjg75038fq1zhz2fxcjdp2kjwv5nwb"))))
+        (base32 "1910zadgxfh6388qkny1625y4c2aqawi08fjgqkih9k767skmbmg"))))
     (build-system emacs-build-system)
     (arguments
      (list
@@ -12016,11 +12161,11 @@ with Emacs.")
 
 (define-public emacs-verilog-mode
   ;; No releases, nor tags.
-  (let ((commit "54a0c9b5025aa73f585fc18560d724a60ca2e86c")
+  (let ((commit "0743d33546eabc8309afc006a9bf19acfefb6d46")
         (revision "0"))
     (package
       (name "emacs-verilog-mode")
-      (version (git-version "2026.02.18" revision commit))
+      (version (git-version "2026.11.28" revision commit))
       (source
        (origin
          (method git-fetch)
@@ -12029,7 +12174,7 @@ with Emacs.")
                 (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "1zaf8b41nc3kfh6021lfpsfdpi3yki8sxgz1fpi5yafhb39y7bh6"))))
+          (base32 "1kwr6rk3hbr3znbqcii35ibnhmk1gp6272rpzc71gvrdsafw9xqn"))))
       (build-system emacs-build-system)
       (arguments
        (list
@@ -12054,7 +12199,7 @@ package included with Emacs.")
 (define-public emacs-vhdl-ts-mode
   (package
     (name "emacs-vhdl-ts-mode")
-    (version "0.3.3")
+    (version "0.4.0")
     (source
      (origin
        (method git-fetch)
@@ -12063,14 +12208,14 @@ package included with Emacs.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0y41cva3qknisxnskmn1s15r3ja2hcf4bbzc5nx1z9xk2ndh8rzf"))))
+        (base32 "1yhcamcn6fw18lncb9rhi2rm9an2c7lswjwz721jmjbmhkilzv7f"))))
     (build-system emacs-build-system)
     (arguments
      (list
       #:tests? #f         ;the testing framework, test-hdl, requires network
       #:test-command #~(list "make")))
     ;; TODO: Switch to tree-sitter-vhdl once supported.
-    (propagated-inputs (list tree-sitter-vhdl-0))
+    (propagated-inputs (list tree-sitter-vhdl))
     (home-page "https://github.com/gmlarumbe/vhdl-ts-mode/")
     (synopsis "VHDL Tree-sitter mode")
     (description
@@ -21798,8 +21943,8 @@ e.g., the expression you've just evaluated would briefly flash and so on.")
 
 (define-public emacs-sly
   ;; Update together with sbcl-slynk.
-  (let ((commit "9c43bf65b967e12cef1996f1af5f0671d8aecbf4")
-        (revision "9"))
+  (let ((commit "70350623eecd1f41837c9e57cbb6d5c06678a60d")
+        (revision "10"))
     ;; Versions are not always tagged.  Besides, latest master contains
     ;; important fixes.
     (package
@@ -21814,7 +21959,7 @@ e.g., the expression you've just evaluated would briefly flash and so on.")
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "15nyr02ykkws4q79jcmxcawddg8sgq9v5l8k7jv7gg3hnpzxjlb2"))))
+           "145w8n0vg0szqfa0rdl3a8w837ip58hdbckss89lixcag33lp591"))))
       (build-system emacs-build-system)
       (native-inputs
        (list sbcl texinfo))
@@ -24908,7 +25053,7 @@ information inside the Dired buffer.")
     (home-page "https://gitlab.com/xuhdev/dired-quick-sort/")
     (synopsis "Automatic sorting of Dired buffers")
     (description
-     "@{dired-quick-sort} provides persistent quick sorting of Dired buffers
+     "@code{dired-quick-sort} provides persistent quick sorting of Dired buffers
 in various ways with @code{hydra}.")
     (license license:gpl3+)))
 
@@ -26257,6 +26402,29 @@ conditional evaluation can be achieved using section tags processing lists
 and lambdas.")
     (license license:gpl3+)))
 
+(define-public emacs-mustache-mode
+  (package
+    (name "emacs-mustache-mode")
+    (version "1.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/mustache/emacs")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "15gw4d0hp15rglsj8hzd290li4p0kadj2dsz0dgfcxld7hnimihk"))))
+    (build-system emacs-build-system)
+    (home-page "https://github.com/mustache/emacs")
+    (synopsis "Major mode for editing Mustache files")
+    (description
+     "This Emacs major mode adds support for Mustache's more lenient tag
+values and includes a few commands to ease editing.  While the Mustache
+language can be used for any types of text, this mode is intended for using
+Mustache to write HTML.")
+    (license license:gpl2+)))
+
 (define-public emacs-org2web
   (package
     (name "emacs-org2web")
@@ -27430,11 +27598,11 @@ as a modern file manager.")
     (license license:gpl3+)))
 
 (define-public emacs-whisper-el
-  (let ((commit "fd9bf5787a99dd31a4bdf54d2bd9821aacf84e93")
-        (revision "0"))
+  ;; No tag upstream.
+  (let ((commit "dfec03903fe57a99e9e1df3bb0d67395e7a53b8d")) ;version bump
     (package
       (name "emacs-whisper-el")
-      (version "0.4.7")
+      (version "0.4.9")
       (source
        (origin
          (method git-fetch)
@@ -27444,7 +27612,7 @@ as a modern file manager.")
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "0za55s117v7sc7cj4xlxxhkaamjlggs1g319n7fz54saa2wzmdj5"))))
+           "1d4ikdswl2qg7qi71fw5d9i3p6sidpcmghhy5pswkk7jqv8g0rqh"))))
       (build-system emacs-build-system)
       (arguments
        (list
@@ -27459,10 +27627,11 @@ as a modern file manager.")
                   (("\"ffmpeg\"")
                    (string-append "\"" #$(this-package-input "ffmpeg")
                                   "/bin/ffmpeg\""))
-                  ((",\\(whisper--find-whispercpp-main\\)")
-                   (string-append "\"" #$(this-package-input "whisper-cpp")
-                                  "/bin/whisper-cli\"")))
+                  (("setq whisper--install-path")
+                   "setq whisper--install-path_")
+                  (("build\\/bin") "bin"))
                 (emacs-substitute-variables "whisper.el"
+                  ("whisper--install-path" #$(this-package-input "whisper-cpp"))
                   ("whisper-install-whispercpp" 'nil)))))))
       (inputs
        (list ffmpeg whisper-cpp))
@@ -29610,9 +29779,6 @@ the format.")
     (description
      "@code{nov.el} provides a major mode for reading EPUB documents.")
     (license license:gpl3+)))
-
-(define-deprecated-package emacs-nov-el
-  emacs-nov)
 
 (define-public epipe
   (package
@@ -34228,12 +34394,12 @@ interactive loop.")
     (license license:gpl3+)))
 
 (define-public emacs-eros
-  (let ((commit "a9a92bdc6be0521a6a06eb464be55ed61946639c")
+  ;; No public release. Version string taken from `eros.el'.
+  (let ((commit "66ee90baa3162fea028f5101ddcc370f7d1d4fcf")
         (revision "0"))
     (package
       (name "emacs-eros")
-      ;; No tag or release, version taken from `eros.el'.
-      (version (git-version "0.1.0" revision commit))
+      (version (git-version "0.2.0" revision commit))
       (source
        (origin
          (method git-fetch)
@@ -34242,12 +34408,10 @@ interactive loop.")
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "04nkqsvh8c988hc3ajigs206ad64204qdhhqzdvm3k7m7qiiwga8"))))
+          (base32 "0mxknd96p2hblzsvgw10jidx4kg6djgazm2yq3a2hdb1kz8yb8v3"))))
       (build-system emacs-build-system)
       (arguments
-       ;; No tests found in source
-       (list
-        #:tests? #f))
+       (list #:tests? #f))              ; No tests.
       (home-page "https://github.com/xiongtx/eros")
       (synopsis "Evaluation result overlays")
       (description "@code{eros} provides result overlays for evaluating Emacs
@@ -34925,7 +35089,7 @@ calendar.")
       (synopsis "Zotra frontend for Emacs")
       (description
        "@code{Emacs-zotra} provides functions to fetch bibliographic
-information in different formats (e.g. @{bibtex}) using website urls or search
+information in different formats (e.g. @code{bibtex}) using website urls or search
 identifiers.
 
 This library connects to different @code{zotero} translators:
@@ -35369,9 +35533,6 @@ the GIF result.")
 and extensibility.  It can easily be extended to various Text-to-Text
 conversion scenarios.")
     (license license:gpl3+)))
-
-(define-deprecated-package emacs-go-translate
-  emacs-gt)
 
 (define-public emacs-google-translate
   (let ((commit "e84599df7c70870b33dd6c902b527d7f78310815")
@@ -36993,6 +37154,43 @@ stories.  The default feed is top stories, which corresponds to the Hacker
 News homepage.")
     (license license:gpl3)))
 
+(define-public emacs-hackernews-modern
+  ;; No tag upstream.
+  (let ((commit "97b64f3ba1d3cce961c44b9fcc2c90ef2e7cb9ed")) ;version bump
+    (package
+      (name "emacs-hackernews-modern")
+      (version "1.4.1")
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://git.andros.dev/andros/hackernews-modern-el")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32
+           "15r8d3a3ch8759cy9wbrahh38h9g64nbbb5nmjh3f9gz241gcxn3"))))
+      (build-system emacs-build-system)
+      (arguments (list #:tests? #f))      ; no tests
+      (propagated-inputs
+       (list emacs-async-http-queue emacs-visual-fill-column))
+      (home-page "https://git.andros.dev/andros/hackernews-modern-el")
+      (synopsis "Hacker News modern Emacs client")
+      (description "The @command{hackernews-modern} package is able to fetch
+stories from `@url{https://news.ycombinator.com/, Hacker News}.  It provides:
+@itemize
+@item Six story feeds: top, new, best, ask, show and job
+@item Threaded comments with indentation, collapsible threads and keyboard
+navigation
+@item Facilities to comment on stories, reply to comments, and edit or delete
+comments and stories
+@item Upvoting stories and comments, removal of votes
+@item Submission of links and questions from Emacs
+@item Asynchronous, non-blocking requests
+@item Content centered at a configurable width
+@end itemize")
+      (license license:gpl3+))))
+
 (define-public emacs-lobsters
   (package
     (name "emacs-lobsters")
@@ -37001,7 +37199,7 @@ News homepage.")
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url "https://github.com/tanrax/lobsters.el")
+              (url "https://git.andros.dev/andros/lobsters.el")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
@@ -37011,7 +37209,7 @@ News homepage.")
      (list
       #:tests? #f))                   ; no tests
     (propagated-inputs (list emacs-request emacs-visual-fill-column))
-    (home-page "https://github.com/tanrax/lobsters.el/")
+    (home-page "https://git.andros.dev/andros/lobsters.el")
     (synopsis "Lobsters client for Emacs")
     (description
      "This package provides a lobsters client for Emacs to browse stories
@@ -39053,10 +39251,40 @@ behavior;
       (home-page "https://codeberg.org/ideasman42/emacs-bray/")
       (license license:gpl3+))))
 
+(define-public emacs-with-command-redo
+  ;; MELPA source does not contain tests.
+  (let ((commit "b3e3c86e2cbeb097552a1bff000905ad28de7907")
+        (revision "0"))
+    (package
+      (name "emacs-with-command-redo")
+      (version (git-version "0.2" revision commit))
+      (source
+         (origin
+           (method git-fetch)
+           (uri (git-reference
+                  (url "https://codeberg.org/ideasman42/emacs-with-command-redo")
+                  (commit commit)))
+           (file-name (git-file-name name version))
+           (sha256
+            (base32
+             "0kn6mlim6an53kwh09fiyvjgavm42l7sdmb3nsrmw47dky2za827"))))
+      (build-system emacs-build-system)
+      (arguments
+        (list #:test-command #~(list "make" "test")))
+      (native-inputs
+        (list python-wrapper))
+      (home-page "https://codeberg.org/ideasman42/emacs-with-command-redo")
+      (synopsis "Repeat commands with automatic undo")
+      (description
+       "This package provides a generic mechanism for running a command repeatedly where
+  each successive call undoes the previous result before applying the next.
+  Consumers build cycling, completion, or other repeat-with-redo behaviors on top.")
+      (license license:gpl3+))))
+
 (define-public emacs-meep
   ;; No tagged releases. Version taken from meep.el.
-  (let ((commit "de7f3c51bcfcb54417f3c59ae9db2ce24d9ec7bd")
-        (revision "0"))
+  (let ((commit "c83335eb7484eaf8549b2fbf51f8dd2e0223dad8")
+        (revision "1"))
     (package
       (name "emacs-meep")
       (version (git-version "0.0.1" revision commit))
@@ -39069,10 +39297,14 @@ behavior;
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "0hbi4jd6h35a12l1y0gs52898lvw3cs9mcxbqwdvazmzz8wzwia7"))))
+           "1411srv70jfn6nlrfhl1qq8jj3j3f9yb96r8g8a31ambq11q3jg8"))))
       (build-system emacs-build-system)
       (arguments
-       (list #:tests? #f))              ; No tests.
+       (list #:test-command #~(list "make" "test")))
+      (native-inputs
+       (list emacs-repeat-fu
+             emacs-with-command-redo
+             python-wrapper))
       (propagated-inputs
        (list emacs-bray))
       (synopsis "Lightweight modal editing functionalities")
@@ -43450,16 +43682,16 @@ federated microblogging social network.")
 (define-public emacs-org-social
   (package
     (name "emacs-org-social")
-    (version "2.13")
+    (version "2.18.1")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/tanrax/org-social.el")
-             (commit (string-append "v" version))))
+             (url "https://git.andros.dev/org-social/org-social.el")
+             (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "165c50rfzqjij3cm6cxw82gzh71zk5w6zswvzb3qp37rdwjynynf"))))
+        (base32 "00v7ynnnb2n7mjw1nbhfz1a89nds9f6445wja8qs9j86kghf9rq5"))))
     (build-system emacs-build-system)
     (arguments
      (list
@@ -43475,9 +43707,8 @@ federated microblogging social network.")
     (propagated-inputs
      (list emacs-emojify
            emacs-async-http-queue
-           emacs-org                    ;requires org 9.0
            emacs-request))
-    (home-page "https://github.com/tanrax/org-social.el")
+    (home-page "https://org-social.org")
     (synopsis "Emacs client for Org-social")
     (description
      "This package provides an Emacs client for Org-social which is
@@ -43595,8 +43826,8 @@ add popup descriptions to existing keymaps
     (license license:gpl3+)))
 
 (define-public emacs-forgejo
-  (let ((commit "5340cb83468c5d261bb8d0f866c45ed4427faeb3")
-        (revision "1"))
+  (let ((commit "da3236b1a58cb06b625abf5e355e13afb7256ff4")
+        (revision "2"))
     (package
       (name "emacs-forgejo")
       (version (git-version "0.2.3" revision commit))
@@ -43609,13 +43840,23 @@ add popup descriptions to existing keymaps
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "0gjjx6v9g6crd70hzf8pg0x10js0nl195iaqp8gkjps8yi5aw4r2"))))
+           "0dwra75wxayk61f8a4p9zpj7gvsnffa5gw4kr400ykl80jgqzwqq"))))
       (build-system emacs-build-system)
       (arguments
        (list #:lisp-directory "lisp"
              #:emacs emacs                ;tests requires sqlite
-             #:test-command #~(list "make" "-C" ".." "test")))
+             #:test-command #~(list "make" "-C" ".." "test")
+             #:phases
+             #~(modify-phases %standard-phases
+                 (add-after 'unpack 'disable-http-tests
+                   (lambda _
+                     (substitute* "../tests/forgejo-test-vc.el"
+                       (((string-append
+                          "\\(ert-deftest "
+                          "forgejo-test-vc-configured-http.*") all)
+                        (string-append all "(skip-unless nil)\n"))))))))
       (propagated-inputs (list emacs-keymap-popup emacs-markdown-mode))
+      (native-inputs (list python-minimal))
       (home-page "https://git.thanosapollo.org/emacs-forgejo")
       (synopsis "Emacs front-end for Forgejo instances")
       (description "This package provides an Emacs front-end for Forgejo
@@ -44345,8 +44586,8 @@ automatically be applied to the buffer in the format of a git merge.")
       (license license:gpl3+))))
 
 (define-public emacs-dimmer
-  (let ((commit "bbab62f01d45086b9098f6a0ab765282d9c7bc45")
-        (revision "1"))
+  (let ((commit "5525d29bac335a67040bcfc6a5c7083ebe5ac2f8")
+        (revision "2"))
     (package
       (name "emacs-dimmer")
       (version (git-version "0.4.3" revision commit))
@@ -44359,7 +44600,7 @@ automatically be applied to the buffer in the format of a git merge.")
          (file-name (git-file-name name version))
          (sha256
           (base32
-           "1azpm377q2qvwfgfpc01fgma66s52xy829r2kjadqsw0px0gjkq4"))))
+           "1ch3cq0zk3ikgmh16r9psvs0sca4l43izabxk1bj4z4dq49lvgac"))))
       (build-system emacs-build-system)
       (arguments (list #:tests? #f))    ; no tests
       (home-page "https://github.com/gonewest818/dimmer.el")
@@ -44792,10 +45033,10 @@ service, and connect it with Emacs via inter-process communication.")
       (license license:gpl3+))))
 
 (define-public emacs-telega
-  (let ((commit "20a2f0762743a1dc6effd767b9caaec7e4dff69c"))
+  (let ((commit "5c958f8361edfcd72c19a12ebef298dd8209374c"))
     (package
       (name "emacs-telega")
-      (version "0.8.680")               ; see telega-version in telega.el
+      (version "0.8.700")               ; see telega-version in telega.el
       (source
        (origin
          (method git-fetch)
@@ -44803,7 +45044,7 @@ service, and connect it with Emacs via inter-process communication.")
                (url "https://github.com/zevlg/telega.el")
                (commit commit)))
          (sha256
-          (base32 "1jnkwv25rzl445ssrk289vi0qnb3wf76gwwsgrkb3zix98q01l8v"))
+          (base32 "13gm7p53ds23qrkl9zdljk4hfhlzz4r5ask4d0fk9d4kl11vwqcz"))
          (file-name (git-file-name "emacs-telega" version))
          (patches
           (search-patches "emacs-telega-test-env.patch"))))
@@ -47173,8 +47414,6 @@ using org mode; faster than org-roam.  This version of org-node has
 different configuration options to org-node 2 so you DO have to set
 it up again.")
     (license license:gpl3+)))
-
-(define-deprecated-package emacs-org-node-3 emacs-org-node)
 
 (define-public emacs-org-super-links
   (package
@@ -50623,8 +50862,8 @@ Emacs.")
 
 (define-public emacs-fpga
   ;; Includes support for cadence genus.
-  (let ((commit "48ec1572ab3c96cbc20d0c542cfe56124e05d48b")
-        (revision "0"))
+  (let ((commit "08fcb62f585aec2b286ffa19540a152e953d2cde")
+        (revision "1"))
     (package
       (name "emacs-fpga")
       (version (git-version "0.3.0" revision commit))
@@ -50636,7 +50875,7 @@ Emacs.")
                 (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0j1573m59iadip4qpg457jdl22gdgx1w41irdd0s300yqsrjxyms"))))
+          (base32 "1l32wjv3k9cckmkkqf11z42a9pj8xa6x8zl7sw299w8myazyhavd"))))
       (build-system emacs-build-system)
       ;;there are no tests
       (arguments

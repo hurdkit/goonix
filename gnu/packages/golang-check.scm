@@ -29,6 +29,7 @@
 ;;; Copyright © 2025 Patrick Norton <patrick.147.norton@gmail.com>
 ;;; Copyright © 2026 Carlos Durán Domínguez <wurt@wurt.eu>
 ;;; Copyright © 2026 Arun Isaac <arunisaac@systemreboot.net>
+;;; Copyright © 2026 Nikita Alkhovik <forgoty13@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -827,7 +828,7 @@ for Golang projects via modular Makefiles and GitHub Actions.")
 (define-public go-github-com-bool64-shared
   (package
     (name "go-github-com-bool64-shared")
-    (version "0.1.5")
+    (version "0.1.7")
     (source
      (origin
        (method git-fetch)
@@ -836,7 +837,7 @@ for Golang projects via modular Makefiles and GitHub Actions.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "157k7vw9cq84i5yy8bab8n1dk2lc9cmz8kjjy710ic9lwridmnf8"))))
+        (base32 "01d6wpf06bwpb228ndgd02m7rn4ngprczvbq2c0wyajr9rhqxswx"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -4354,6 +4355,39 @@ Go 1.7+ @url{https://blog.golang.org/subtests, subtests}.")
 @code{go test -coverprofile} runs and merges them into one profile.")
     (license license:bsd-2)))
 
+(define-public go-github-com-shoenig-test
+  (package
+    (name "go-github-com-shoenig-test")
+    (version "1.13.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/shoenig/test")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "15fyk54c4ydk93yacmaxdkb82siqjq3kvyyji5vzbqcpy0alkazv"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/shoenig/test"
+      #:test-flags
+      #~(list "-vet=off" "-skip" "TestSkip_CgroupsVersion")
+      #:phases
+      #~(modify-phases %standard-phases
+                (add-before 'build 'go-generate
+                  (lambda* (#:key import-path #:allow-other-keys)
+                    (with-directory-excursion (string-append "src/" import-path)
+                      (invoke "go" "generate" "-v" "-n" "./...")))))))
+    (propagated-inputs (list go-github-com-google-go-cmp))
+    (home-page "https://github.com/shoenig/test")
+    (synopsis "Generics-oriented testing assertions library for Go")
+    (description
+     "A modern Go library providing generics-oriented assertions
+and testing utilities.")
+    (license license:mpl2.0)))
+
 (define-public go-github-com-sivchari-containedctx
   (package
     (name "go-github-com-sivchari-containedctx")
@@ -4706,16 +4740,16 @@ strings must or must not be sent to a given local UDP listener.")
 (define-public go-github-com-swaggest-assertjson
   (package
     (name "go-github-com-swaggest-assertjson")
-    (version "1.9.0")
+    (version "1.10.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/swaggest/assertjson")
-             (commit (string-append "v" version))))
+              (url "https://github.com/swaggest/assertjson")
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0smxcs548dnchqqk4bys167xaawzz125qsvlvpa267fkhqrxk7f9"))))
+        (base32 "0nqnk33x4s5mcqjbkpzcj2is7yz4sdqb10ghx1vxwnc0kq8zm9rr"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -4734,8 +4768,9 @@ strings must or must not be sent to a given local UDP listener.")
     (propagated-inputs
      (list go-github-com-bool64-shared
            go-github-com-iancoleman-orderedmap
+           go-github-com-sergi-go-diff
            go-github-com-yosuke-furukawa-json5
-           go-github-com-yudai-gojsondiff))
+           go-github-com-yudai-golcs))
     (home-page "https://github.com/swaggest/assertjson")
     (synopsis "JSON equality assertions for Golang")
     (description
@@ -5868,28 +5903,6 @@ the source code, it only prints out style mistakes.")
     (synopsis "Test framework for the Go language")
     (description "This package provides a test library for the Go language.")
     (license license:bsd-2)))
-
-(define-public go-gopkg-in-dnaeon-go-vcr-v3
-  (package
-    (inherit go-github-com-dnaeon-go-vcr)
-    (name "go-gopkg-in-dnaeon-go-vcr-v3")
-    (version "3.2.2")
-    (source
-     (origin
-       (inherit (package-source go-github-com-dnaeon-go-vcr))
-       (method git-fetch)
-       (uri (git-reference
-              (url "https://github.com/dnaeon/go-vcr")
-              (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0p8lnkksjajnil1cwsfmpdajvnx1i3z6sfpgqk4hyvlz3apki8vg"))))
-    (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-github-com-dnaeon-go-vcr)
-       ((#:import-path _) "gopkg.in/dnaeon/go-vcr.v3")))
-    (propagated-inputs
-     (list go-gopkg-in-yaml-v3))))
 
 (define-public go-gopkg-in-dnaeon-go-vcr-v4
   (package

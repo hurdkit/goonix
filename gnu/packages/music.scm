@@ -1559,7 +1559,7 @@ Guile.")
   (package
     (inherit lilypond)
     (name "lilypond-next")
-    (version "2.27.1")
+    (version "2.27.5")
     (source
      (origin
        (method url-fetch)
@@ -1567,7 +1567,7 @@ Guile.")
                            "v" (version-major+minor version) "/"
                            "lilypond-" version ".tar.gz"))
        (sha256
-        (base32 "14ykhp9bzw9hhzcy215dj3ylfil3hxnyy2wqy0xdniz23r2sr0db"))))))
+        (base32 "0mfinzaiz65qlbydm4pdgafkmlkkvnwaldxqadb728yv32fql1rx"))))))
 
 (define-public emacs-lilypond-mode
   (package
@@ -3145,8 +3145,6 @@ LilyPond music notation package, you can use Abjad to control the typographic
 detail of symbols on the page.")
     (license license:expat)))
 
-(define-deprecated-package abjad python-abjad)
-
 (define-public python-abjad-ext-nauert
   (package
     (name "python-abjad-ext-nauert")
@@ -3181,8 +3179,6 @@ detail of symbols on the page.")
 music theorist Paul Nauert's quantization grids or Q-Grids, for short.")
     (license license:expat)))
 
-(define-deprecated-package abjad-ext-nauert python-abjad-ext-nauert)
-
 (define-public python-abjad-ext-rmakers
   (package
     (name "python-abjad-ext-rmakers")
@@ -3211,8 +3207,6 @@ music theorist Paul Nauert's quantization grids or Q-Grids, for short.")
      "@code{abjad-ext-rmakers} includes a collection of classes for creating and
 and manipulating rhythms such as accelerandi, taleas, and more.")
     (license license:expat)))
-
-(define-deprecated-package abjad-ext-rmakers python-abjad-ext-rmakers)
 
 (define-public python-pysmf
   (let ((commit "8a98a557470301f5a471d07d37f334a5b8892602")
@@ -3769,7 +3763,6 @@ from the command line.")
            qtbase
            qtsvg
            rubberband
-           suil
            zlib))
     (native-inputs
      (list pkg-config qttools))
@@ -4263,9 +4256,6 @@ MusicBrainz database.")
 Standard Recording Code} (ISRCs) from audio CDs and submit them to
 @url{https://musicbrainz.org/, MusicBrainz}.")
     (license license:gpl3+)))
-
- ;; May be removed after 2026-01-31
-(define-deprecated-package python-isrcsubmit isrcsubmit)
 
 (define-public python-pylast
   (package

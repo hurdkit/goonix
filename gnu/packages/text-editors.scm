@@ -45,6 +45,7 @@
 ;;; Copyright © 2025 benjamin wil <hey@benjaminwil.info>
 ;;; Copyright © 2025 Janneke Nieuwenhuizen <janneke@gnu.org>
 ;;; Copyright © 2026 Ignatius Menzies <ignatius.menzies@gmail.com>
+;;; Copyright © 2026 Untrusem <mysticmoksh@riseup.net>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -130,13 +131,13 @@
   #:use-module (gnu packages python-xyz)
   #:use-module (gnu packages qt)
   #:use-module (gnu packages regex)
-  #:use-module (gnu packages rust-apps)
   #:use-module (gnu packages sdl)
   #:use-module (gnu packages slang)
   #:use-module (gnu packages sqlite)
   #:use-module (gnu packages terminals)
   #:use-module (gnu packages texinfo)
   #:use-module (gnu packages tls)
+  #:use-module (gnu packages typst)
   #:use-module (gnu packages version-control)
   #:use-module (gnu packages vulkan)
   #:use-module (gnu packages xdisorg)
@@ -524,6 +525,39 @@ Rust.")
      "Kak-tree-sitter provides a server between Kakoune and Tree-sitter.  It
 provides semantic syntax highlighting and selections in the Kakoune text editor.")
     (license license:bsd-3)))
+
+(define-public kak-rainbow-rs
+ (let ((commit "23139218a18695c7ffb94a1853608847ea149919")
+       (revision "0"))
+  (package
+   (name "kak-rainbow-rs")
+   (version (git-version "0.1.0" revision commit))
+   (source
+    (origin
+     (method git-fetch)
+      (uri (git-reference
+            (url "https://github.com/jtrv/kak-rainbow-rs/")
+            (commit commit)))
+      (file-name (git-file-name name version))
+      (sha256
+       (base32 "0046lklfs6plw7mbd12l2nnlrv267dd3rwj9yfnvwi740qd83why"))))
+  (build-system cargo-build-system)
+  (arguments
+   (list
+    #:install-source? #f
+    #:phases
+    #~(modify-phases %standard-phases
+       (add-after 'unpack 'save-kakoune-plugin
+        (lambda _
+         (install-file "rc/rainbow.kak"
+                       (in-vicinity #$output "share/kak/autoload")))))))
+    (home-page "https://github.com/jtrv/kak-rainbow-rs")
+    (synopsis "Rainbow bracket highlighting for Kakoune")
+    (description
+     "kak-rainbow-rs is a Kakoune plugin that dynamically highlights all sorts
+of brackets inside your source code, so that you can distinguish them from
+each other in heavily nested source trees.  It is a Rust port of kak-rainbower.")
+    (license license:expat))))
 
 (define-public parinfer-rust
   (package
@@ -959,16 +993,66 @@ Wordstar-, EMACS-, Pico, Nedit or vi-like key bindings.  e3 can be used on
 OpenBSD team.")
     (license license:public-domain)))
 
+(define-public natto
+  ;; no releases we take version from manpage
+  (let ((commit "cd994d7ffd5354790fdfdf7ae0a36a011312662f")
+        (revision "0"))
+    (package
+      (name "natto")
+      (version (git-version "0.020261030" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://git.sr.ht/~niaa/natto")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1rx0rfbv2h05y8i1p9fyk3lay5vsphcyi5awbjv95c67f38jkqar"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:tests? #f ;no tests
+        #:make-flags
+        #~(list "MANDIR=/share/man"
+                (string-append "CC="
+                               #$(cc-for-target))
+                (string-append "PREFIX="
+                               #$output))
+        #:phases
+        #~(modify-phases %standard-phases
+            (replace 'configure
+              (lambda _
+                (substitute* "makefile"
+                  (("-lcurses")
+                   "-lncurses")))))))
+      (inputs (list ncurses))
+      (home-page "https://sr.ht/~niaa/natto")
+      (synopsis "modeless and small emacs-style text editor")
+      (description
+       "This package provides a modeless screen-based text editor similar to
+@command{nano} or @command{emacs}. @command{natto} is based on
+@url{https://github.com/hughbarney/atto, atto} and is 48KB in size.
+
+@command{natto} includes the following extra features over atto:
+@itemize
+@item A menu operated with the cursor keys, similar to the MS-DOS editor included with
+Windows.
+@item Support for non-ANSI terminals via libcurses key translation.
+@item @url{https://man.netbsd.org/natto.1, A manual page.}
+@end itemize")
+      (license (list license:public-domain license:bsd-0)))))
+
 (define-public nano
   (package
     (name "nano")
-    (version "9.2")
+    (version "9.3")
     (source
      (origin
       (method url-fetch)
       (uri (string-append "mirror://gnu/nano/nano-" version ".tar.xz"))
       (sha256
-       (base32 "1sgp89v72nvrr6dl9xq2d4iv0d6h3l8d8pm2nfjyi0mp8y9bkv05"))))
+       (base32 "03fbjxcg9pxhv7gk7mw33lifnddjq2rwxm6d5dlf0vjrr59grbx9"))))
     (build-system gnu-build-system)
     (arguments
      (if (%current-target-system)
@@ -1252,8 +1336,7 @@ scripts/input/X11/C/Shell/HTML/Dired): 49KB.
            python-lxml
            python-markdown
            python-pyenchant
-           python-pyqt
-           qtsvg-5))
+           python-pyqt-6))
     (home-page "http://www.theologeek.ch/manuskript/")
     (synopsis "Tool for writers")
     (description "Manuskript provides a rich environment to help
@@ -1365,7 +1448,7 @@ editors.")
     (synopsis "Tool to verify that project files match @code{.editorconfig}")
     (description
      "@code{editorconfig-checker} is a lint tool to verify that a project
-matches the specifications in @{.editorconfig} file.  It runs quickly,
+matches the specifications in @file{.editorconfig} file.  It runs quickly,
 providing a frequent style check and the output format can be configured to
 interface with CI pipeline UIs.")
     (license license:expat)))
@@ -2044,6 +2127,40 @@ with full unicode support and antialiased text rendering.")
 syntax highlighting, customizable color scheme (including support for 24-bit true
 colours), kitty keyboard protocol, editorconfig support, amongst other features.")
     (license license:gpl2)))
+
+(define-public thoth
+  ;; no release
+  (let ((commit "b5f39f61deedff5b9e46995b2d03ff8a4b2e9e52")
+        (revision "0"))
+    (package
+      (name "thoth")
+      (version (git-version "0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "http://git.sr.ht/~sporeball/thoth")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1sy04yw56zj4gmgs7dr9lxh8kfv5kdrszlsfy42bnwxvrfz07wjx"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:tests? #f ;no tests
+        #:make-flags
+        #~(list (string-append "CC=" #$(cc-for-target))
+                (string-append "PREFIX=" #$output))
+        #:phases
+        #~(modify-phases %standard-phases
+            (delete 'configure))))
+      (inputs (list ncurses))
+      (home-page "http://git.sr.ht/~sporeball/thoth")
+      (synopsis "Question-based notetaking tool")
+      (description
+       "Thoth is a modal-based, single-buffer notetaking tool
+where every note must be written as a series of questions and answers.")
+      (license license:expat))))
 
 (define-public zed
   (package

@@ -45,14 +45,14 @@
 (define-public sequoia-chameleon-gnupg
   (package
     (name "sequoia-chameleon-gnupg")
-    (version "0.13.1")
+    (version "0.13.2")
     (source
      (origin
        (method url-fetch)
        (uri (crate-uri "sequoia-chameleon-gnupg" version))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "1qpanr7ydsr79adbn4bxwgqmhhq4wn7y90lw42a0g6p71x2cg73h"))))
+        (base32 "0hz4ik07qws062lffna2hrynzjg1y9y0j2yl1jd5cjw1bci2b39k"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -65,7 +65,7 @@
        #:features '(list "crypto-nettle")
        #:cargo-test-flags
        '(list "--"
-              ;; Some tests overly depend on specific versions of input crates.
+              ;; It is unclear why some tests fail.
               "--skip=gpg::generate_key"
               "--skip=gpg::list_keys"
               "--skip=gpg::migrate::migration_from_secring"
@@ -73,16 +73,7 @@
               "--skip=gpg::quick::add_key_default_default_iso_date"
               "--skip=gpg::quick::generate_key_default_default_iso_date"
               "--skip=gpg::sign"
-              "--skip=gpg::verify"
-              ;; These tests fail a certain amount of time after the release.
-              "--skip=gpg::decrypt::general_purpose_cv25519"
-              "--skip=gpg::decrypt::general_purpose_p256"
-              "--skip=gpg::decrypt::general_purpose_p384"
-              "--skip=gpg::decrypt::general_purpose_p521"
-              "--skip=gpg::decrypt::general_purpose_rsa2k"
-              "--skip=gpg::decrypt::general_purpose_rsa3k"
-              "--skip=gpg::decrypt::general_purpose_rsa4k"
-              "--skip=gpg::decrypt::restricted_agent")
+              "--skip=gpg::verify")
        #:phases
        #~(modify-phases %standard-phases
            (add-after 'unpack 'set-asset-out-dir
@@ -110,7 +101,8 @@
                          #:include-regexp ("^_gpg")))
                       args))))))
     (inputs
-     (cons* nettle openssl sqlite (cargo-inputs 'sequoia-chameleon-gnupg)))
+     (cons* nettle openssl sqlite
+            (cargo-inputs/adjusted 'sequoia-chameleon-gnupg)))
     (native-inputs
      (list capnproto clang gnupg pkg-config sequoia-sq))
     (home-page "https://sequoia-pgp.org/")
@@ -128,14 +120,14 @@ This Guix package is built to use the nettle cryptographic library.")
 (define-public sequoia-sq
   (package
     (name "sequoia-sq")
-    (version "1.4.1")
+    (version "1.5.1")
     (source
      (origin
        (method url-fetch)
        (uri (crate-uri "sequoia-sq" version))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "14cck374a6znahiv53zp0rx5smki7wnx7nglwfvz08bw45gb3ilw"))))
+        (base32 "1wcmy7flrq1qyy8krrfzwcswg9qz64khzy4s2h2ii1r8k42ak5a5"))))
     (build-system cargo-build-system)
     (arguments
      `(#:imported-modules ((guix build copy-build-system)
@@ -144,25 +136,17 @@ This Guix package is built to use the nettle cryptographic library.")
                   ((guix build copy-build-system) #:prefix copy:)
                   (guix build utils))
        #:install-source? #f
-       #:features '("crypto-nettle"
-                    "sequoia-keystore/gpg-agent"
-                    "sequoia-keystore/openpgp-card"
-                    "sequoia-keystore/softkeys")
        #:cargo-test-flags
        (list "--"
              ;; The certificate has an expiration date.
-             "--skip=sq_autocrypt_import")
+             "--skip=sq_autocrypt_import"
+             ;; Not all test files included
+             "--skip=cli::download::sq_download")
        #:phases
        (modify-phases %standard-phases
          (add-after 'unpack 'set-asset-out-dir
            (lambda _
              (setenv "ASSET_OUT_DIR" "target/assets")))
-          ;; The 'install phase doesn't currently work with multiple features.
-          (replace 'install
-            (lambda* (#:key outputs features #:allow-other-keys)
-              (invoke "cargo" "install" "--offline" "--no-track"
-                      "--path" "." "--root" (assoc-ref outputs "out")
-                      "--features" (string-join features))))
          (add-after 'install 'install-more
            (lambda args
              (apply (assoc-ref copy:%standard-phases 'install)
@@ -179,7 +163,8 @@ This Guix package is built to use the nettle cryptographic library.")
                        "share/zsh/site-functions/"))
                     args))))))
     (inputs
-     (cons* nettle openssl pcsc-lite sqlite (cargo-inputs 'sequoia-sq)))
+     (cons* nettle openssl pcsc-lite sqlite
+            (cargo-inputs/adjusted 'sequoia-sq)))
     (native-inputs
      (list capnproto clang pkg-config))
     (home-page "https://sequoia-pgp.org/")
@@ -231,7 +216,7 @@ gpg-agent, openpgp-card and softkeys keystore backends.")
                        "share/zsh/site-functions/"))
                     args))))))
     (inputs
-     (cons* nettle (cargo-inputs 'sequoia-sqv)))
+     (cons* nettle (cargo-inputs/adjusted 'sequoia-sqv)))
     (native-inputs
      (list clang pkg-config))
     (home-page "https://sequoia-pgp.org/")
@@ -246,7 +231,7 @@ This Guix package is built to use the nettle cryptographic library.")
 (define-public sequoia-wot-tools
   (package
     (name "sequoia-wot-tools")
-    (version "0.15.3")
+    (version "0.15.4")
     (source
      (origin
        (method git-fetch)
@@ -255,7 +240,7 @@ This Guix package is built to use the nettle cryptographic library.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "12jf356rsaw01w371667dzd6rizl3p4qy2isv4wvdjs00yvjfkcw"))))
+        (base32 "0s6zfgz38hl53yhhhh2k6ca3n5sardmjzn23w1fkhd39ghj9r0yp"))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -265,26 +250,6 @@ This Guix package is built to use the nettle cryptographic library.")
        #:cargo-install-paths ''("tools")
        #:phases
        #~(modify-phases %standard-phases
-           (replace 'check
-             (lambda* (#:key tests? parallel-build? parallel-tests?
-                       (cargo-test-flags '()) #:allow-other-keys)
-               (when tests?
-                 ;; The tests have a time bomb in them.
-                 ;; https://gitlab.com/sequoia-pgp/sequoia-wot/-/work_items/62
-                 (apply invoke
-                        `("faketime" "2026-09-20"
-                          "cargo" "test" "--offline"
-                          ,@(if parallel-build?
-                                (list "-j" (number->string (parallel-job-count)))
-                                (list "-j" "1"))
-                          ,@cargo-test-flags
-                          ,@(if (member "--" cargo-test-flags)
-                                '()
-                                '("--"))
-                          ,@(if parallel-tests?
-                                (list "--test-threads"
-                                      (number->string (parallel-job-count)))
-                                (list "--test-threads" "1")))))))
            (add-after 'install 'install-more
              (lambda* (#:key outputs #:allow-other-keys)
                (let* ((out   (assoc-ref outputs "out"))
@@ -308,7 +273,7 @@ This Guix package is built to use the nettle cryptographic library.")
                                (string-append
                                  share "/zsh/site-functions"))))))))
     (inputs
-     (cons* nettle openssl sqlite (cargo-inputs 'sequoia-wot-tools)))
+     (cons* nettle openssl sqlite (cargo-inputs/adjusted 'sequoia-wot-tools)))
     (native-inputs
      (list clang gnupg libfaketime pkg-config))
     (home-page "https://sequoia-pgp.org/")
@@ -325,7 +290,7 @@ This Guix package is built to use the nettle cryptographic library.")
 (define-public sequoia
   (package
     (name "sequoia")
-    (version "2.4.1")
+    (version "2.5.0")
     (source #f)
     (build-system trivial-build-system)
     (arguments

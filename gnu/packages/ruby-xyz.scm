@@ -37,6 +37,7 @@
 ;;; Copyright © 2023-2025 Hartmut Goebel <h.goebel@crazy-compilers.com>
 ;;; Copyright © 2025 Nicolas Graves <ngraves@ngraves.fr>
 ;;; Copyright © 2025 Sharlatan Hellseher <sharlatanus@gmail.com>
+;;; Copyright © 2026 Maxim Cournoyer <maxim.cournoyer@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -82,6 +83,8 @@
   #:use-module (gnu packages readline)
   #:use-module (gnu packages autotools)
   #:use-module (gnu packages graphviz)
+  #:use-module (gnu packages groff)
+  #:use-module (gnu packages haskell-apps)
   #:use-module (gnu packages haskell-xyz)
   #:use-module (gnu packages java)
   #:use-module (gnu packages libffi)
@@ -102,6 +105,7 @@
   #:use-module (gnu packages python-xyz)
   #:use-module (gnu packages ragel)
   #:use-module (gnu packages rsync)
+  #:use-module (gnu packages shells)
   #:use-module (gnu packages sqlite)
   #:use-module (gnu packages tls)
   #:use-module (gnu packages valgrind)
@@ -193,16 +197,59 @@ elegant API.")
     (version "0.7.5")
     (source
      (origin
-       (method url-fetch)
-       (uri (rubygems-uri "completely" version))
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/bashly-framework/completely")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "00nakfa4yg4qj8m4ircg5mkr99xjzynrkisr5ihpbdpylsqgbf2f"))))
+        (base32 "0xnfclhvmsdnyg4fyd46z1qj2xwhvxzn0f9sb7ffhyjd9shh594p"))))
     (build-system ruby-build-system)
     (propagated-inputs (list ruby-colsole ruby-mister-bin))
     (arguments
      (list
-       #:tests? #f)) ; no tests
-    (native-inputs (list ruby-rspec))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'drop-unnecessary-gems
+            (lambda _
+              (substitute* "spec/spec_helper.rb"
+                (("require 'simplecov'") "")
+                (("SimpleCov\\.start") "")
+                (("require 'bundler'") "")
+                (("Bundler\\.require .*") "require 'rspec_approvals'"))))
+          (add-before 'check 'skip-failing-cases
+            (lambda _
+              (substitute* "spec/completely/commands/generate_spec.rb"
+                ;; Incompatible outputs with the packaged shfmt:
+                ;;
+                ;;   diff completely.bash.orig completely.bash
+                ;;   --- completely.bash.orig
+                ;;   +++ completely.bash
+                ;;   @@ -32,7 +...+=("$word")
+                ;;   +      ((! seen)) && result+=("$word")
+                ;;        done
+                ;;
+                ;;        echo "${result[*]}"
+                (("it 'generates a shfmt compliant script'" it)
+                 (string-append it ", skip: true")))
+              ;; The cases which match these patterns assume the home
+              ;; directory is located under the /home/ directory.
+              (substitute* "spec/completely/commands/install_spec.rb"
+                (("it 'shows the command and does not install anything'" it)
+                 (string-append it ", skip: true")))
+              (substitute* "spec/completely/commands/uninstall_spec.rb"
+                (("it 'shows the command and does not install anything'" it)
+                 (string-append it ", skip: true")))))
+          (replace 'check ;no Rakefile
+            (lambda* (#:key inputs tests? #:allow-other-keys)
+              (when tests?
+                (setenv "RUBYLIB" "lib") ;requires completely itself
+                (invoke "rspec")))))))
+    (native-inputs (list bash ;requires full completion features
+                         ruby-rspec
+                         ruby-rspec-approvals
+                         shellcheck
+                         zsh))
     (synopsis
      "Generate Bash completion scripts using simple YAML configuration")
     (description
@@ -306,16 +353,34 @@ files. Pure Ruby implementation and minimalistic Ruby API.")
     (version "0.1.1")
     (source
      (origin
-       (method url-fetch)
-       (uri (rubygems-uri "gtx" version))
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/bashly-framework/gtx")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1w0hbr9i6jpn9spbb13ipg2fajkwa51y56jw21ziwsddmv997274"))))
+        (base32 "0v4fl3q75fccdl8lpmn6ba82w87iwsyly5c3br6mp4a6n3r4y5n7"))))
     (build-system ruby-build-system)
     (arguments
      (list
-      ;; no tests in Gem
-      #:tests? #f))
-    (native-inputs (list ruby-rspec))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'remove-unneeded-gems
+            (lambda _
+              (substitute* "spec/spec_helper.rb"
+                (("require 'simplecov'") "")
+                (("require 'bundler'") "")
+                (("Bundler\\.require .*")
+                 "require 'rspec_approvals'
+$LOAD_PATH << 'lib'
+require 'gtx'
+"))
+              (setenv "NOCOV" "yes")))
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests?
+                (invoke "rspec")))))))
+    (native-inputs (list ruby-rspec ruby-rspec-approvals))
     (propagated-inputs (list ruby-erb))
     (synopsis "Minimal template engine that transpiles to ERB")
     (description "@code{GTX} creates templates are code-first, while also
@@ -361,42 +426,78 @@ a menu system for providing multiple options to the user.")
     (license (list license:gpl2 license:ruby))))
 
 (define-public ruby-lp
-  (package
-    (name "ruby-lp")
-    (version "0.2.1")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (rubygems-uri "lp" version))
-       (sha256
-        (base32 "0ns1aza32n929w7smg1dsn4g6qlfi7k1jrvssyn35cicmwn0gyyr"))))
-    (build-system ruby-build-system)
-    (arguments
-     (list
-      ;; no tests in Gem
-      #:tests? #f))
-    (native-inputs (list ruby-rspec))
-    (synopsis "Lovely print")
-    (description "Colorful YAML dump for debug purposes.")
-    (home-page "https://github.com/dannyben/lp")
-    (license license:expat)))
+  ;; 0.2.1 uses rspec_fixtures gem, which has been renamed to rspec_approvals.
+  (let ((revision "0")
+        (commit "8218c890a346aef002b8a8760e68eb8efcc3e00c"))
+    (package
+      (name "ruby-lp")
+      (version (git-version "0.2.1" revision commit))
+      (source
+       (origin
+         (method git-fetch) ;for tests
+         (uri (git-reference
+               (url "https://github.com/DannyBen/lp")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "15dknh6xdhfiifb78kc61b65ayfjrqjl8aj8sy99ivh00xgjd5sm"))))
+      (build-system ruby-build-system)
+      (arguments
+       (list
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-before 'check 'avoid-bundler-setup
+              (lambda _
+                (delete-file "spec/spec_helper.rb")
+                (substitute* "spec/lp/lp_spec.rb"
+                  (("require 'spec_helper'")
+                   "require 'rspec_approvals'
+$LOAD_PATH << 'lib'
+require 'lp'
+require 'lp/version'"))))
+            (replace 'check
+              (lambda* (#:key tests? #:allow-other-keys)
+                (when tests?
+                  (invoke "rspec")))))))
+      (native-inputs (list ruby-rspec ruby-rspec-approvals))
+      (synopsis "Lovely print")
+      (description "Colorful YAML dump for debug purposes.")
+      (home-page "https://github.com/dannyben/lp")
+      (license license:expat))))
 
 (define-public ruby-mister-bin
   (package
     (name "ruby-mister-bin")
-    (version "0.8.1")
+    (version "0.9.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (rubygems-uri "mister_bin" version))
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/DannyBen/mister_bin")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1zz3vpy6xrgzln2dpxgcnrq1bpzz0syl60whqc9zf8j29mayw1fy"))))
+        (base32 "15v58xprgbrdha4y8fx1xs1bqf15f6xi8wam1kwqsv0g6hjh65d6"))))
     (build-system ruby-build-system)
     (arguments
      (list
-      ;; no tests in Gem
-      #:tests? #f))
-    (native-inputs (list ruby-rspec))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'drop-unneeded-gems
+            (lambda _
+              (substitute* "spec/spec_helper.rb"
+                (("require 'simplecov'") "")
+                (("require 'rubygems'") "")
+                (("require 'bundler'") "")
+                (("Bundler\\.require .*")
+                 "require 'rspec_approvals'; require 'mister_bin'"))
+              (setenv "RUBYLIB" (string-append (getcwd) "/lib"))
+              (setenv "NOCOV" "yes")))
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests?
+                (invoke "rspec")))))))
+    (native-inputs (list ruby-rspec ruby-rspec-approvals))
     (propagated-inputs (list ruby-colsole ruby-docopt-ng))
     (synopsis "Easily add a command line interface to Ruby Gems")
     (description "Develop rich, scalable and testable command line interfaces
@@ -410,15 +511,29 @@ for Ruby Gems or other Ruby applications.")
     (version "0.1.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (rubygems-uri "module_methods" version))
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/AlexWayfer/module_methods")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "1886wjscfripgzlmyvcd0jmlzwr6hxvklm2a5rm32dw5bf7bvjki"))))
+        (base32 "0s3q21341jz1vq7haj4pxvilbhyjz2ai5dwnjfaajkcw4g6yq088"))))
     (build-system ruby-build-system)
     (arguments
      (list
-       #:tests? #f)) ;no tests
-    (native-inputs (list ruby-rspec))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'drop-unnecessary-gems
+            (lambda _
+              (substitute* "spec/spec_helper.rb"
+                (("require 'pry-byebug'") "")
+                (("require 'simplecov'") "")
+                (("SimpleCov\\.start") ""))))
+          (replace 'check ;no Rakefile
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests?
+                (invoke "rspec")))))))
+    (native-inputs (list ruby-activesupport ruby-rspec))
     (synopsis "Extendable module for modules with instance and class methods")
     (description
      "Extendable module for modules with instance and class methods. These
@@ -481,16 +596,31 @@ TTY Toolkit project which provides a range of terminal application capabilities.
     (version "1.1.0")
     (source
      (origin
-       (method url-fetch)
-       (uri (rubygems-uri "requires" version))
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/DannyBen/requires")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0dlibxp6jfdl4favj2pgsm2pw84hhr2cdiizfs51ldkpddm50njp"))))
+        (base32 "1dszxhznh1kbm9f67mh8z95i4706iyq5nw4lipv8cp2ilrb471yc"))))
     (build-system ruby-build-system)
     (arguments
      (list
-      ;; no tests
-      #:tests? #f))
-    (native-inputs (list ruby-rspec))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'check 'drop-unneeded-gems
+            (lambda _
+              (setenv "NOCOV" "yes")
+              (substitute* "spec/spec_helper.rb"
+                (("require 'rubygems'") "")
+                (("require 'bundler'") "")
+                (("Bundler\\.require .*")
+                 "require 'rspec_approvals'"))))
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests?
+                (invoke "rspec")))))))
+    (native-inputs (list ruby-rspec ruby-rspec-approvals))
     (synopsis "Adds Ruby functions that allow requiring a directory")
     (description "A tiny convenience function (@code{requires}) to require
 or autoload all Ruby files in a directory.")
@@ -1758,7 +1888,7 @@ configurable levels.")
 (define-public ruby-asciidoctor-pdf
   (package
     (name "ruby-asciidoctor-pdf")
-    (version "2.3.24")
+    (version "2.3.28")
     (source
      (origin
        (method git-fetch)               ;no test suite in the distributed gem
@@ -1768,7 +1898,7 @@ configurable levels.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "0njpbgfdwzw7rbjj5vg5xjmykm55x588fk437nvaqg6bq7pv66mw"))
+         "06xqzprvq2aca3iw2vl955rhmmjyk6m256n4zvzgmkzfg770hnhj"))
        (patches
         (search-patches
          "ruby-asciidoctor-pdf-support-prawn-svg-0_36.patch"))))
@@ -1909,7 +2039,7 @@ Style Sheets (CSS) rule sets in Ruby.")
 (define-public ruby-prism
   (package
     (name "ruby-prism")
-    (version "1.6.0")
+    (version "2.1.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -1918,25 +2048,15 @@ Style Sheets (CSS) rule sets in Ruby.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1104w3bcsg1zwi2ipbkn62a11ik5f357xrscgxrc3iyy46lq8bgn"))))
+                "06lkak5c7n4pqxwxk52zmj51lcp7wrljjhcm1fp3bdz0vbsrkwsx"))))
     (build-system ruby-build-system)
     (arguments
      `(#:phases
        (modify-phases %standard-phases
-         (replace 'build
+         (add-before 'build 'compile
            (lambda _
              (setenv "CC" ,(cc-for-target))
-             (invoke "rake" "compile")))
-         (replace 'install
-           (lambda* (#:key outputs #:allow-other-keys)
-             (setenv "GEM_HOME" (string-append (assoc-ref outputs "out")
-                                               "/lib/ruby/vendor_ruby"))
-             (invoke "rake" "install")
-             ;; Make build reproducible.
-             (for-each delete-file
-                       (find-files (string-append (assoc-ref outputs "out")
-                                                  "/lib/ruby/vendor_ruby")
-                                   "gem_make.out$")))))))
+             (invoke "rake" "compile"))))))
     (native-inputs
      (list ruby-rake ruby-rake-compiler))
     (synopsis "Parser for Ruby source code")
@@ -1948,13 +2068,13 @@ written in C.")
 (define-public ruby-prawn-svg
   (package
     (name "ruby-prawn-svg")
-    (version "0.37.0")
+    (version "0.40.4")
     (source
      (origin
        (method url-fetch)
        (uri (rubygems-uri "prawn-svg" version))
        (sha256
-        (base32 "0c18drdsms06h5c5hmhdi7sbck72f2sp3sbgwyr7frq65h1xs6r7"))))
+        (base32 "19p21apw26vdigk15i4mlaxfsylnhwkvqplp6dh0dw5pj2rh7fha"))))
     (build-system ruby-build-system)
     (arguments
      (list #:test-target "spec"
@@ -1967,9 +2087,10 @@ written in C.")
                (replace 'check
                  (lambda* (#:key tests? #:allow-other-keys)
                    (when tests?
-                     ;; This test fails due to the recent rspec 3.12 used
-                     ;; (see: https://github.com/mogest/prawn-svg/issues/151).
-                     (delete-file "spec/prawn/svg/interface_spec.rb")
+                     ;; TODO: Some of these tests need a font and try to
+                     ;; download it from the network
+                     (delete-file "spec/integration_spec.rb")
+
                      (invoke "rspec" "-Ilib" "-rprawn-svg")))))))
     (native-inputs (list ruby-rspec))
     (propagated-inputs (list ruby-css-parser ruby-matrix ruby-prawn ruby-rexml))
@@ -2218,7 +2339,19 @@ enforcing & linting tool for @code{factory_bot} files.")
                (add-after 'unpack 'relax-requirements
                  (lambda _
                    (substitute* "Gemfile"
-                     (("gem 'danger'.*") "")))))))
+                     (("gem 'danger'.*") ""))))
+               (add-before 'check 'skip-failing-tests
+                 (lambda _
+                   ;; Trivial hash literal differences.
+                   (substitute* "spec/rubocop/rspec/hook_spec.rb"
+                     (("it 'extracts symbol metadata'" it)
+                      (string-append it ",skip:true"))
+                     (("it 'extracts hash metadata'" it)
+                      (string-append it ",skip:true"))
+                     (("it 'combines symbol and hash metadata'" it)
+                      (string-append it ",skip:true"))
+                     (("it 'extracts hash metadata with no scope given'" it)
+                      (string-append it ",skip:true"))))))))
     (propagated-inputs (list ruby-rubocop-factory-bot))
     (synopsis "Code style checking for RSpec files")
     (description "This package provides a plugin for the RuboCop code style
@@ -3261,10 +3394,35 @@ a Ruby object.")
     (home-page "https://github.com/rails/execjs")
     (license license:expat)))
 
+(define-public ruby-csv
+  (package
+    (name "ruby-csv")
+    (version "3.3.7")
+    (source
+     (origin
+       (method git-fetch) ;for tests
+       (uri (git-reference
+             (url "https://github.com/ruby/csv")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0ixxyd5nfr9835sf95acb6c39zpsfnffd725lw599wsdlp2y6npa"))))
+    (build-system ruby-build-system)
+    (synopsis "CSV library for Ruby")
+    (description
+     "This Ruby gem provides a complete interface to CSV files and data.  It
+offers tools to enable you to read and write to and from
+@code{String}s or @code{IO} objects, as needed.")
+    (home-page "https://github.com/ruby/csv")
+    ;; Potentially dual licensed also under license:ruby:
+    ;; https://github.com/ruby/csv/blob/f77f87105cab9a95f752fa3ef3bcabda96a18939/csv.gemspec#L19
+    ;; but the README.md only mentions bsd-2.
+    (license (list license:bsd-2))))
+
 (define-public ruby-fakefs
   (package
     (name "ruby-fakefs")
-    (version "2.8.0")
+    (version "3.2.1")
     (home-page "https://github.com/fakefs/fakefs")
     (source (origin
               ;; The Rubygems release does not contain tests.
@@ -3275,7 +3433,7 @@ a Ruby object.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0a3vq6cllml279j77hxipmbln31pjw6di3zdgpzqvhqgazv55v10"))))
+                "1rnbl0skz5x71cjhpayj8gzj2kahplq04l222xxnap37p3yb9lzj"))))
     (build-system ruby-build-system)
     (arguments
      '(#:phases (modify-phases %standard-phases
@@ -3284,14 +3442,18 @@ a Ruby object.")
                       (substitute* "fakefs.gemspec"
                         (("`git ls-files lib README.md LICENSE`")
                          "`find lib README.md LICENSE -type f | sort`"))))
-                  (add-before 'check 'remove-version-constraints
+                  (add-before 'check 'drop-unnecessary-gems
                     (lambda _
-                      ;; Drop hard version requirements for test dependencies.
-                      (substitute* "fakefs.gemspec"
-                        (("(.*add_development_dependency .*), .*" _ dep)
-                         (string-append dep "\n"))))))))
+                      (substitute* "Rakefile"
+                        (("require 'bundler/setup'") "")
+                        (("require 'bump/tasks'") "")
+                        (("require 'rubocop/rake_task'") "")
+                        (("RuboCop.*") "")
+                        (("namespace :bump") "proc"))
+                      (substitute* "test/test_helper.rb"
+                        (("require 'bundler/setup'") "")))))))
     (native-inputs
-     (list ruby-bump ruby-maxitest ruby-pry ruby-rubocop ruby-rspec))
+     (list ruby-csv ruby-maxitest ruby-pry ruby-rspec))
     (synopsis "Fake file system for Ruby")
     (description
      "This package provides a fake file system for use in test suites.  It
@@ -4205,6 +4367,7 @@ two hashes.")
       (build-system ruby-build-system)
       (arguments
        (list
+        #:ruby ruby/pinned
         #:tests? #f)) ;avoid rspec dependency.
       (synopsis "Ruby hyphenation patterns")
       (description
@@ -5370,6 +5533,12 @@ another.")
      (list
       #:phases
       #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch
+            (lambda _
+              ;; Sent upstream as https://github.com/markaby/markaby/pull/55
+              (substitute* "spec/markaby/markaby_spec.rb"
+                (("builder\\.singleton_methods\\.should == \\[:one, :three\\]")
+                 "builder.singleton_methods.should match_array([:one, :three])"))))
           ;; Run rspec manually without using the Rakefile, as the versions of
           ;; Rake and RSpec 2 are incompatible:
           ;;
@@ -5496,7 +5665,7 @@ to check for the presence of header files, constants, and so on.")
 (define-public ruby-msgpack
   (package
     (name "ruby-msgpack")
-    (version "1.8.4")
+    (version "1.8.5")
     (source (origin
               (method git-fetch)        ;for tests
               (uri (git-reference
@@ -5505,7 +5674,7 @@ to check for the presence of header files, constants, and so on.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1cbv9xkfgsvzygmhfihfbb939wgvzkqdl7vsb6y1alhqwbk6n4jq"))))
+                "06pyijzixbbkj3ylkjmrc17vah4ly7iy139mg0md2zqbk4ws5y9k"))))
     (build-system ruby-build-system)
     (arguments (list #:test-target "spec"))
     (native-inputs
@@ -6833,7 +7002,6 @@ both CSS3 selector and XPath 1.0 support.")
     (build-system ruby-build-system)
     (arguments
      (list
-      #:ruby ruby-3.3
       #:test-target "spec"
       #:phases
       #~(modify-phases %standard-phases
@@ -6841,7 +7009,13 @@ both CSS3 selector and XPath 1.0 support.")
             (lambda* (#:key outputs #:allow-other-keys)
               (substitute* "Rakefile"
                 (("git ls-files")
-                 "find . -type f")))))))
+                 "find . -type f"))))
+          (add-before 'check 'disable-failing-tests
+            (lambda _
+              ;; Incompatible with Ruby 3.4+.
+              (substitute* "spec/method_source/code_helpers_spec.rb"
+                ((".*issue = %W/.*") "")
+                ((".*method\\(1.*") "")))))))
     (native-inputs (list ruby-rspec))
     (synopsis "Retrieve the source code for Ruby methods")
     (description
@@ -7229,6 +7403,46 @@ The output can be customized with a formatting system.")
     (description "Knows about MRI, Rubinius, JRuby, MagLev and MacRuby.")
     (home-page "https://github.com/kyrylo/latest_ruby")
     (license license:zlib)))
+
+(define-public ruby-pru
+  (package
+    (name "ruby-pru")
+    (version "0.3.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/grosser/pru")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1spjg715ffhxrnh4fwf614nm698pd7ld47lxw5vra3avxq8lphag"))))
+    (build-system ruby-build-system)
+    (arguments
+     (list
+      #:test-target "default"
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'patch-pru.gemspec
+            (lambda _
+              (substitute* "pru.gemspec"
+                (("git ls-files lib") "find lib -type f -print"))))
+          (add-before 'check 'drop-unneeded-gems
+            (lambda _
+              (substitute* "Rakefile"
+                (("require 'bundler/setup'") "")
+                (("require 'bump/tasks'") "")))))))
+    (native-inputs
+     ;; For tests
+     (list ruby-bump
+           ruby-rspec))
+    (home-page "https://github.com/grosser/pru")
+    (synopsis "Pipeable Ruby")
+    (description
+     "This package provides @command{pru}, a command that leverages Ruby
+scripts as filters, working as a higher-level replacement for typical text
+processing tools (like sed, awk etc.).")
+    (license license:expat)))
 
 (define-public ruby-pry
   (package
@@ -9935,38 +10149,6 @@ services library.")
     (description "This library can be used as a module for @code{fog} or as
 standalone libvirt provider.  @code{fog} is a Ruby cloud services library.")
     (home-page "https://github.com/fog/fog-libvirt")
-    (license license:expat)))
-
-(define-public ruby-pry-byebug
-  (package
-    (name "ruby-pry-byebug")
-    (version "3.11.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/deivid-rodriguez/pry-byebug")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32
-         "15vv1lii895bq6bj7j69vh5dcjfaq1dsrk6dy4p40rwzrzdid6nb"))))
-    (build-system ruby-build-system)
-    (arguments
-     `(#:phases (modify-phases %standard-phases
-                  (add-after 'unpack 'sanitize-dependencies
-                    (lambda _
-                      (substitute* "Rakefile"
-                        ((".*chandler/tasks.*") ""))))
-                  (add-before 'check 'set-home
-                    (lambda _
-                      (setenv "HOME" (getcwd)))))))
-    (native-inputs (list ruby-rubocop ruby-simplecov))
-    (propagated-inputs (list ruby-byebug ruby-pry))
-    (synopsis "Step-by-step debugging and stack navigation in Pry")
-    (description "This package adds step-by-step debugging and stack
-navigation capabilities to @code{pry}, using @code{byebug}.")
-    (home-page "https://github.com/deivid-rodriguez/pry-byebug")
     (license license:expat)))
 
 (define-public ruby-stackprof
@@ -13381,7 +13563,7 @@ technique.")
 (define-public ruby-rdoc
   (package
     (name "ruby-rdoc")
-    (version "8.0.0")
+    (version "8.1.0")
     ;; The source contains some generated files via racc and kpeg.
     ;; However the generated result is not deterministic [1] with
     ;; multiple runs.
@@ -13395,7 +13577,7 @@ technique.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1ga4d34allpqglal403x897pxq0a713v4f6w0ln43x8xv362mapf"))))
+         "0cxzap8k5kabl9nhwa68lmp77warayvw68gp84mdaqdknq5vyrwy"))))
     (build-system ruby-build-system)
     ;; Document generation in the install phase causes errors since it
     ;; conflicts with the Ruby's builtin version of RDoc.
@@ -15197,25 +15379,15 @@ powerful type checker for Ruby.")
 (define-public ruby-mustache
   (package
     (name "ruby-mustache")
-    (version "1.1.1")
+    (version "1.1.3")
     (source
      (origin
        (method url-fetch)
        (uri (rubygems-uri "mustache" version))
        (sha256
-        (base32 "1l0p4wx15mi3wnamfv92ipkia4nsx8qi132c6g51jfdma3fiz2ch"))))
+        (base32 "1hlks2kkf3drbjb811cxyfp8f84rn9kjh9icms7idbz42ymgxgbm"))))
     (build-system ruby-build-system)
-    (native-inputs
-     `(("ruby-simplecov" ,ruby-simplecov)
-       ("test-patch"
-        ,(search-patch "ruby-mustache-1.1.1-fix-race-condition-tests.patch"))))
-    (arguments
-     `(#:phases
-       (modify-phases %standard-phases
-         (add-after 'unpack 'patch-tests
-           (lambda* (#:key inputs #:allow-other-keys)
-             (invoke "patch" "-p1" "--batch" "-i"
-                     (assoc-ref inputs "test-patch")))))))
+    (native-inputs (list ruby-simplecov))
     (synopsis "Framework-agnostic way to render logic-free views")
     (description
      "Mustache is a framework-agnostic way to render logic-free views.
@@ -15225,6 +15397,49 @@ your views are broken into two parts: a Ruby class and an HTML
 template.")
     (home-page "https://github.com/mustache/mustache")
     (license license:expat)))
+
+(define-public ruby-mustache-for-ronn-ng
+  (hidden-package
+   (package
+     (inherit ruby-mustache)
+     (version "1.1.2")
+     (source
+      (origin
+        (method url-fetch)
+        (uri (rubygems-uri "mustache" version))
+        (sha256
+         (base32 "003cyf76zmki1lnh55cvir7dkn0s70dm909dxn6sfk9m00s2886l"))))
+     ;; This older version has a few test failures.
+     (arguments (list #:tests? #f)))))
+
+;;; The documentation is built separately to avoid a circular dependency
+;;; (ronn-ng depends on ruby-mustache).
+(define-public mustache-documentation
+  (package
+    (inherit ruby-mustache)
+    (name "mustache-documentation")
+    (arguments
+     (list
+      #:tests? #f                       ;we do not want to run ruby tests
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'build
+            (lambda _
+              (substitute* "Rakefile"
+                (("ronn-ng") "ronn"))
+              (invoke "rake" "man:build")))
+          (replace 'install
+            (lambda _
+              (let ((man-dir (string-append #$output "/share/man")))
+                (for-each (lambda (x)
+                            (install-file x man-dir))
+                          '("man/mustache.1"
+                            "man/mustache.5"))))))))
+    (native-inputs (list ronn-ng ruby-rake))
+    (inputs '())
+    (synopsis "Documentation for the Mustache template engine")
+    (description "This package provides the documentation (as manual pages)
+for the Mustache template engine.")))
 
 (define-public ruby-mustermann
   (package

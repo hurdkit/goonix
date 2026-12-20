@@ -56,7 +56,6 @@
   #:use-module (gnu packages tls)
   #:use-module (gnu packages web)
   #:use-module (gnu packages)
-  #:use-module ((guix build utils) #:select (alist-replace))
   #:use-module (guix build-system gnu)
   #:use-module (guix derivations)
   #:use-module (guix download)
@@ -634,7 +633,7 @@ parser definition into a C output.")
     (native-inputs
      (list
       ;; Runtime dependencies for binaries used as a bootstrap.
-      brotli/fixed
+      brotli
       c-ares-for-node-lts
       cpp-ada-url-parser
       googletest
@@ -662,7 +661,7 @@ parser definition into a C output.")
       util-linux))
     (inputs
      (list bash-minimal
-           brotli/fixed
+           brotli
            c-ares-for-node-lts
            coreutils-minimal
            cpp-ada-url-parser

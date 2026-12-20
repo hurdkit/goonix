@@ -32,6 +32,7 @@
 ;;; Copyright © 2025 Patrick Norton <patrick.147.norton@gmail.com>
 ;;; Copyright © 2025 Giacomo Leidi <therewasa@fishinthecalculator.me>
 ;;; Copyright © 2026 Evgeny Pisemsky <mail@pisemsky.site>
+;;; Copyright © 2026 Justin Veilleux <terramorpha@cock.li>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -137,7 +138,7 @@ can be ignored.")
 (define-public go-filippo-io-age
   (package
     (name "go-filippo-io-age")
-    (version "1.3.2")
+    (version "1.4.0")
     (source
      (origin
        (method git-fetch)
@@ -146,7 +147,7 @@ can be ignored.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0l16fsd6zbqngpwxxxm531nxy1073wdgyg97jlg1qnyaig758m83"))
+        (base32 "1l1al4hxfmc9c1yyjciif1pnxp0m6v4bicyf3nym2njmv16ina4y"))
        (modules '((guix build utils)))
        (snippet
         #~(begin
@@ -1960,6 +1961,42 @@ mutual and optional authentication, identity hiding, forward secrecy, zero
 round-trip encryption, and other advanced features.")
     (license license:bsd-3)))
 
+(define-public go-github-com-foxboron-go-tpm-keyfiles
+  (package
+    (name "go-github-com-foxboron-go-tpm-keyfiles")
+    (properties '((commit . "515ba073c4c178a74ba559629f51bf7052334888")
+                  (revision . "0")
+                  (go-pseudo-version . "0.0.0-20260902202739-8c9c2d1005f4")))
+    (version (git-version "0.0.0"
+                          (assoc-ref properties 'revision)
+                          (assoc-ref properties 'commit)))
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/foxboron/go-tpm-keyfiles")
+              (commit (assoc-ref properties 'commit))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0746zj3xhlbyc6iha7xh3r90cacy5x43jj8gk5hnyx1p9y0yc789"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/foxboron/go-tpm-keyfiles"))
+    (native-inputs
+     ;; Tests run against the in-process TPM simulator, whose C code needs
+     ;; libcrypto.
+     (list go-github-com-google-go-tpm-tools openssl))
+    (propagated-inputs (list go-github-com-google-go-tpm
+                             go-golang-org-x-crypto))
+    (home-page "https://github.com/foxboron/go-tpm-keyfiles")
+    (synopsis "Go implementation of the ASN.1 TPM 2.0 key file format")
+    (description
+     "This library implements the @code{TPM 2.0 Key File} format used to
+store TPM-wrapped private keys on disk, as consumed by ssh-tpm-agent and the
+OpenSSL TPM2 provider.")
+    (license license:expat)))
+
 (define-public go-github-com-gaukas-godicttls
   (package
     (name "go-github-com-gaukas-godicttls")
@@ -3170,7 +3207,7 @@ increase approaching hashing speeds of 1GB/sec on a single core.")
     (description
      "This package calculates CRC64 checksums using carryless-multiplication
 accelerated with SIMD instructions for both ARM and x86.  The code is based on
-the @code{https://github.com/awesomized/crc64fast-nvme.git, crc64fast-nvme}
+the @url{https://github.com/awesomized/crc64fast-nvme.git, crc64fast-nvme}
 package in Rust.")
     (license license:asl2.0)))
 
@@ -4172,6 +4209,31 @@ corresponding private key from its local filesystem.")
      "Package knownhosts is a thin wrapper around @code{golang.org/x/crypto/ssh/knownhosts},
 adding the ability to obtain the list of host key algorithms for a known
 host.")
+    (license license:asl2.0)))
+
+(define-public go-github-com-smallstep-android-attestation
+  (package
+    (name "go-github-com-smallstep-android-attestation")
+    (version "0.0.0-20260729200017-218596f95e0d")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/smallstep/android-attestation")
+              (commit (go-version->git-ref version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1518nrxzcldj6c34q05mjmbpdhqc0ahr5akbkg7cnip9zh8a2ajf"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:import-path "github.com/smallstep/android-attestation"))
+    (propagated-inputs (list go-golang-org-x-crypto))
+    (home-page "https://github.com/smallstep/android-attestation")
+    (synopsis "ASN.1 encoding/decoding of Android Key attestation extension")
+    (description
+     "Package attestation implements ASN.1 encoding/decoding of Android Key
+attestation extension.")
     (license license:asl2.0)))
 
 (define-public go-github-com-smallstep-certificates
@@ -5620,22 +5682,13 @@ Go.")
   (package/inherit go-filippo-io-age
     (name "age")
     (arguments
-     (substitute-keyword-arguments
-         (package-arguments go-filippo-io-age)
-       ((#:tests? _ #t) #f)
+     (substitute-keyword-arguments arguments
+       ((#:import-path _) "filippo.io/age/cmd/...")
        ((#:install-source? _ #t) #f)
+       ((#:tests? _ #t) #f)
        ((#:unpack-path _ "") "filippo.io/age")
        ((#:phases phases '%standard-phases)
         #~(modify-phases #$phases
-            (replace 'build
-              (lambda* (#:key import-path #:allow-other-keys #:rest arguments)
-                (for-each
-                 (lambda (cmd)
-                   (apply (assoc-ref #$phases 'build)
-                          `(,@arguments
-                            #:import-path ,(string-append import-path cmd))))
-                 (list "/cmd/age"
-                       "/cmd/age-keygen"))))
             (add-after 'install 'install-man-pages
               (lambda _
                 (let ((man (string-append #$output "/man/man1/")))

@@ -34,7 +34,7 @@
 ;;; Copyright © 2022-2024, 2026 Maxim Cournoyer <maxim@guixotic.coop>
 ;;; Copyright © 2022 Antero Mejr <antero@mailbox.org>
 ;;; Copyright © 2023, 2025 Sughosha <Sughosha@disroot.org>
-;;; Copyright © 2023, 2024, 2025 Artyom V. Poptsov <poptsov.artyom@gmail.com>
+;;; Copyright © 2023-2026 Artyom V. Poptsov <poptsov.artyom@gmail.com>
 ;;; Copyright © 2023 Liliana Marie Prikler <liliana.prikler@gmail.com>
 ;;; Copyright © 2023 Denis 'GNUtoo' Carikli <GNUtoo@cyberdimension.org>
 ;;; Copyright © 2023 Foundation Devices, Inc. <hello@foundationdevices.com>
@@ -3700,6 +3700,31 @@ syntax with variables, conditions, functions and more.")
     (description "This package provides a Python library named @code{_jsonnet}
 which can evaluate Jsonnet files and expressions.")))
 
+(define-public signals
+  ;; No tags.
+  (let ((commit "17881fb92ec314bb43549cc2cc8acfac24916f91")
+        (revision "0"))
+    (package
+      (name "signals")
+      (version (git-version "0.0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://github.com/pbhogan/Signals")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "140f6mmrrsv7988asx4y2c9jy2qvxkdzik651jjld1pm9h9ldiqn"))))
+      (build-system copy-build-system)
+      (home-page "https://github.com/pbhogan/Signals")
+      (synopsis "Lightweight signals and slots implementation")
+      (description
+       "Lightweight signals and slots implementation using fast delegates.")
+      (license (list license:expat
+                     ;; "Delegate.h" is under public domain.
+                     license:public-domain)))))
+
 (define-public simdjson
   (package
     (name "simdjson")
@@ -3923,6 +3948,37 @@ std::function:
 @end itemize")
     (home-page "https://naios.github.io/function2/")
     (license license:boost1.0)))
+
+(define-public cpp-mmaplib
+  ;; No tags.
+  (let ((commit "8cc85510a86294288115f0412d3e2862aa4e857c")
+        (revision "0"))
+    (package
+      (name "cpp-mmaplib")
+      (version (git-version "0.0.0" revision commit))
+      (source (origin
+                (method git-fetch)
+                (uri (git-reference
+                       (url "https://github.com/yhirose/cpp-mmaplib")
+                       (commit commit)))
+                (file-name (git-file-name name version))
+                (sha256
+                 (base32
+                  "0qh4j02kqijy57z1s6sw8v9fzbswqn0bzfsgcr2lsl84a29irpkx"))))
+      (arguments
+       (list
+        #:phases #~(modify-phases %standard-phases
+                     (replace 'install
+                       (lambda _
+                         (install-file "mmaplib.h"
+                                       (string-append #$output
+                                                      "/include/")))))))
+      (build-system copy-build-system)
+      (home-page "https://github.com/yhirose/cpp-mmaplib")
+      (synopsis "Single file header-only memory mapped file library")
+      (description "@code{cpp-mmaplib} is a single file C++11 header-only
+memory mapped file library.")
+      (license license:expat))))
 
 (define-public cpp-mustache
   (package

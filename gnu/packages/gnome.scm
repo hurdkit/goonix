@@ -88,6 +88,7 @@
 ;;; Copyright © 2026 Roman Riabenko <roman@riabenko.com>
 ;;; Copyright © 2026 Igorj Gorjaĉev <igor@goryachev.org>
 ;;; Copyright © 2026 Alexey Ilin <avi@d314.org>
+;;; Copyright © 2026 Herman Rimm <herman@rimm.ee>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -235,6 +236,7 @@
   #:use-module (gnu packages text-editors)
   #:use-module (gnu packages time)
   #:use-module (gnu packages tls)
+  #:use-module (gnu packages unicode)
   #:use-module (gnu packages valgrind)
   #:use-module (gnu packages version-control)
   #:use-module (gnu packages video)
@@ -1525,8 +1527,8 @@ tour of all gnome components and allows the user to set them up.")
            gobject-introspection
            `(,gtk "bin")
            pkg-config
-           rust-1.80
-           `(,rust-1.80 "cargo")
+           rust
+           `(,rust "cargo")
            yelp-tools))
     (inputs (cargo-inputs 'gnome-user-share))
     (synopsis "File sharing for GNOME desktop")
@@ -2101,7 +2103,10 @@ offline sources, providing a centralized place for managing your contacts.")
                            name "-" version ".tar.xz"))
        (sha256
         (base32
-         "0br33ma7l45nr8yp9bcjqgy9zrj57yy2fnkc0b0yh0rsdrd9kq10"))))
+         "0br33ma7l45nr8yp9bcjqgy9zrj57yy2fnkc0b0yh0rsdrd9kq10"))
+       (patches
+        (search-patches
+         "gnome-desktop-expose-GUIX_GDK_PIXBUF_MODULE_FILES.patch"))))
     (build-system meson-build-system)
     (arguments
      '(#:phases
@@ -7779,7 +7784,7 @@ such as gzip tarballs.")
 (define-public gnome-session-shepherd
   (package
     (name "gnome-session-shepherd")
-    (version "1.0")
+    (version "1.2")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -7788,7 +7793,7 @@ such as gzip tarballs.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "09kl7plq6qvy4pgr20sn670vk9abg3cmhvfbv4rbnibwkpsjasv7"))))
+                "19m6m0bzgbqyz51lj5klx44jnracs2vbjlsk2avsljbr9knivz5a"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -7801,8 +7806,6 @@ such as gzip tarballs.")
            "-Dservices=enabled"
            "-Dstartup=enabled"
            "-Ddbus_service=enabled"
-           (string-append "-Dgsettings_path="
-                          (search-input-file %build-inputs "/bin/gsettings"))
            (string-append "-Dguile_load_path="
                           (string-join
                            (search-path-as-list
@@ -7814,10 +7817,7 @@ such as gzip tarballs.")
                            (search-path-as-list
                             '("/lib/guile/3.0/site-ccache")
                             inputs)
-                           ":"))
-           (string-append "-Dshepherd_path="
-                          #$(this-package-input "shepherd")
-                          "/bin/shepherd")))
+                           ":"))))
       #:phases
       #~(begin
           (use-modules (ice-9 ftw))
@@ -8440,6 +8440,59 @@ contacts, tasks, and calendar information.  It was originally developed for
 Evolution (hence the name), but is now used by other packages as well.")
     (license license:lgpl2.0)))
 
+(define-public evolution-ews
+  (package
+    (name "evolution-ews")
+    (version "3.60.0")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "mirror://gnome/sources/evolution-ews/"
+                           (version-major+minor version) "/"
+                           "evolution-ews-" version ".tar.xz"))
+       (sha256
+        (base32
+         "0d4rinm8fq5wyp1zhsz1fhm1x9d2x19309lnvvk21pdwndzwzlnc"))))
+    (build-system cmake-build-system)
+    (arguments
+     (list
+      #:tests? #f                    ;there are no tests
+      #:configure-flags
+      ;; Evolution-EWS normally installs its backend modules and Camel
+      ;; providers into the directories reported by evolution-data-server's
+      ;; and evolution's pkg-config files, which are in the store.
+      ;; FORCE_INSTALL_PREFIX rewrites those directories so that everything
+      ;; is installed under this package's own output instead.
+      #~(list "-DFORCE_INSTALL_PREFIX=ON")))
+    (native-inputs
+     (list `(,glib "bin")
+           intltool
+           pkg-config))
+    (inputs
+     (list evolution
+           evolution-data-server
+           dbus
+           gdk-pixbuf
+           glib
+           gnome-desktop
+           gtk+
+           json-glib
+           libical
+           libmspack
+           libsoup
+           libxml2
+           webkitgtk-for-gtk3
+           xz
+           zlib))
+    (home-page "https://gitlab.gnome.org/GNOME/evolution-ews")
+    (synopsis "Microsoft Exchange Web Services support for Evolution")
+    (description
+     "Evolution-EWS is an Evolution Data Server backend that provides access to
+Microsoft Exchange servers through the Exchange Web Services (EWS) protocol.
+It adds mail, calendar and address book backends to Evolution, including
+support for Microsoft 365 and Office 365 accounts via OAuth 2.0.")
+    (license license:lgpl2.1)))
+
 (define-public network-manager
   (package
     (name "network-manager")
@@ -8455,7 +8508,8 @@ Evolution (hence the name), but is now used by other packages as well.")
               (file-name (git-file-name name version))
               (patches (search-patches
                         "network-manager-plugin-ownership.patch"
-                        "network-manager-plugin-path.patch"))
+                        "network-manager-plugin-path.patch"
+                        "network-manager-static-connections-path.patch"))
               (sha256
                (base32
                 "0dph39qb6c9gjg7yzl6bbfkndcz2lvvcssfq570r1kmw4xw8mf60"))))
@@ -9216,6 +9270,12 @@ logo='~a'~%" icon))))))
                          '("at-spi2-core"
                            "dconf"
                            "gnome-control-center")))))))))
+    ;; These need to be propagated as they are used by GDM at runtime from
+    ;; search paths.
+    (propagated-inputs
+     (list gsettings-desktop-schemas
+           gnome-session-shepherd
+           gnome-settings-daemon))
     (native-inputs
      (list `(,glib "bin")               ;for glib-compile-schemas, etc.
            dconf
@@ -9233,9 +9293,7 @@ logo='~a'~%" icon))))))
            egl-wayland
            elogind
            eudev
-           gnome-session-shepherd
            gnome-control-center
-           gnome-settings-daemon
            gtk+
            iso-codes/pinned
            json-glib
@@ -9452,7 +9510,7 @@ properties, screen resolution, and other GNOME parameters.")
 (define-public gnome-shell
   (package
     (name "gnome-shell")
-    (version "49.4")
+    (version "49.5")
     (source (origin
               (method url-fetch)
               (uri (string-append "mirror://gnome/sources/" name "/"
@@ -9460,9 +9518,10 @@ properties, screen resolution, and other GNOME parameters.")
                                   name "-" version ".tar.xz"))
               (sha256
                (base32
-                "022vb4y0ri7ws6l1ghx63vxi9xhi6r0hfrsg257i230ly2i0qvwx"))
+                "0s00zxg4z3p02px6nxnhb0q6kn5lyhxbg86z2phrac7ibky541b4"))
               (patches
-               (search-patches "gnome-shell-restore-desktop-file.patch"))))
+               (search-patches "gnome-shell-restore-desktop-file.patch"
+                               "gnome-shell-notify-gnome-session.patch"))))
     (outputs '("out" "debug"))
     (build-system meson-build-system)
     (arguments
@@ -10642,36 +10701,6 @@ used via GObject Introspection, and is a thin wrapper around the libcanberra C
 library.")
     (license license:lgpl2.1+)))
 
-(define-public libzapojit
-  (let ((revision "1")
-        (commit "99d49bac5edc4afdcac742a0a142908e405597b0"))
-    (package
-      (name "libzapojit")
-      (version (git-version "0.0.3" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://gitlab.gnome.org/Archive/libzapojit")
-               (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256
-          (base32 "12frqg925rmic3rf37h5vs48xdy3mfi4ip24v0bl73h5sxy8n828"))))
-      (build-system gnu-build-system)
-      (native-inputs
-       (list autoconf autoconf-archive automake
-             `(,glib "bin")
-             gtk-doc/stable gobject-introspection
-             intltool libtool pkg-config))
-      (inputs
-       (list gnome-online-accounts json-glib librest))
-      (home-page "https://wiki.gnome.org/Projects/Zapojit")
-      (synopsis "Library for accessing SkyDrive and Hotmail")
-      (description
-       "Libzapojit is a GLib-based library for accessing online service APIs of
-Microsoft SkyDrive and Hotmail, using their REST protocols.")
-      (license license:lgpl2.1+))))
-
 (define-public gnome-clocks
   (package
     (name "gnome-clocks")
@@ -11228,82 +11257,66 @@ basically a text box in which notes can be written.")
     (license license:gpl3+)))
 
 (define-public gucharmap
-  (let ((unicode-files
-         '(("Blocks.txt"
-            "05fbpc7miqpv7yic5xkm74ybzxkaf5r58ww21a1iwxqr3apyzvf0")
-           ("DerivedAge.txt"
-            "160r7wwidj3c2jl4cw3am0c5d0l7qndis9xx38h0y8fwidvdzv7q")
-           ("NamesList.txt"
-            "1x1smmn2kmy8clf6ny2njln75i888lidckc6ssyp2gdhgasdrkhd")
-           ("Scripts.txt"
-            "1grmn3bd4m0rcmz544h94kimlj3gf1f343s8177ddrxfmg9m0plz")
-           ("UnicodeData.txt"
-            "0327jqfw2hyq8x986cfhwrp717r2jl7ydjjwvzp7biarrcfzq7if")
-           ("Unihan.zip"
-            "0pjbyf77lbaxdhwidvpgp81cw13lfhlaw1ynn9vsmkssahmqp97p"))))
-    (package
-      (name "gucharmap")
-      (version "17.0.2")
-      (source
-       (origin
-         (method url-fetch)
-         (uri (string-append "mirror://gnome/sources/" name "/"
-                             (version-major+minor version) "/"
-                             name "-" version ".tar.xz"))
-         (sha256
-          (base32
-           "1ah0vyxkx3w63ry1pn3592jsxpbrwmcg8z4jvps8ls5bmwn9f8s7"))))
-      (build-system meson-build-system)
-      (arguments
-       `(#:modules ((ice-9 match)
-                    (guix build meson-build-system)
-                    (guix build utils))
-         #:glib-or-gtk? #t
-         #:configure-flags
-         (list
-          "-Ducd_path=../unicode-data"
-          "-Dvapi=false"
-          ;; gtk-doc fails because it didn't generate a devhelp2 file
-          "-Ddocs=false")
-         #:phases
-         (modify-phases %standard-phases
+  (package
+    (name "gucharmap")
+    (version "17.0.2")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "mirror://gnome/sources/" name "/"
+                           (version-major+minor version) "/"
+                           name "-" version ".tar.xz"))
+       (sha256
+        (base32
+         "1ah0vyxkx3w63ry1pn3592jsxpbrwmcg8z4jvps8ls5bmwn9f8s7"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+       #:modules '((ice-9 match)
+                   (guix build meson-build-system)
+                   (guix build utils))
+       #:glib-or-gtk? #t
+       #:configure-flags
+       #~(list (string-append
+                "-Ducd_path="
+                #+(file-append (this-package-native-input "ucd")
+                               "/share/ucd"))
+               "-Dvapi=false"
+               ;; gtk-doc fails because it didn't generate a devhelp2 file
+               "-Ddocs=false")
+       #:phases
+       #~(modify-phases %standard-phases
            (add-after 'unpack 'prepare-unicode-data
-             (lambda* (#:key inputs #:allow-other-keys)
-               (mkdir-p "../unicode-data")
-               (with-directory-excursion "../unicode-data"
-                 (for-each (match-lambda
-                             ((file _)
-                              (install-file (assoc-ref inputs file) ".")))
-                           ',unicode-files)))))))
-      (native-inputs
-        (cons* desktop-file-utils
-               (list glib "bin")
-               gobject-introspection
-               intltool
-               itstool
-               pkg-config
-               python
-               unzip
-               (map (match-lambda
-                      ((file hash)
-                       (origin
-                         (method url-fetch)
-                         (uri (string-append
-                                "https://www.unicode.org/Public/17.0.0/ucd/"
-                                file))
-                         (sha256 (base32 hash)))))
-                    unicode-files)))
-      (inputs
-       (list gtk+
-             libxml2))
-      (home-page "https://gitlab.gnome.org/GNOME/gucharmap")
-      (synopsis "Unicode character picker and font browser")
-      (description
-       "This program allows you to browse through all the available Unicode
+             (lambda* (#:key native-inputs inputs #:allow-other-keys)
+               (substitute* "gucharmap/gen-guch-unicode-tables.pl"
+                 (("(\\$unihan_readings_txt = \").*)" _ definition)
+                  (string-append definition
+                                 (search-input-file
+                                  (or native-inputs inputs)
+                                  "share/unihan/Unihan_Readings.txt")
+                                 "\""))))))))
+    (native-inputs
+     (list desktop-file-utils
+           (list glib "bin")
+           gobject-introspection
+           intltool
+           itstool
+           pkg-config
+           python
+           ucd-17
+           unihan
+           unzip))
+    (inputs
+     (list gtk+
+           libxml2))
+    (home-page "https://gitlab.gnome.org/GNOME/gucharmap")
+    (synopsis "Unicode character picker and font browser")
+    (description
+     "This program allows you to browse through all the available Unicode
 characters and categories for the installed fonts, and to examine their
 detailed properties.  It is an easy way to find the character you might
 only know by its Unicode name or code point.")
-      (license license:gpl3+))))
+    (license license:gpl3+)))
 
 (define-public gcolor3
   (package
@@ -14250,7 +14263,7 @@ applications.")
 (define-public fractal
   (package
     (name "fractal")
-    (version "14.1")
+    (version "14.3")
     (source
      (origin
        (method git-fetch)
@@ -14259,7 +14272,7 @@ applications.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0lpsjshlvkmd56ypcfm2a3ipbvrzwcj8q6wfbns4csy2abqgdc2p"))))
+        (base32 "0n6cwgzqc558k0ipc7qq9zhi9hh3cbgbg5zgv91fci3dg453ambn"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -14273,9 +14286,6 @@ applications.")
       #~(modify-phases %standard-phases
           (add-after 'unpack 'prepare-for-build
             (lambda _
-              (substitute* "data/resources/meson.build"
-                (("'sass'") "'sassc'")
-                (("'--no-error-css', '--no-source-map'") ""))
               (delete-file "Cargo.lock")))
           ;; The meson 'configure phase changes to a different directory and
           ;; we need it created before unpacking the crates.
@@ -14309,7 +14319,7 @@ applications.")
                          pkg-config
                          rust
                          `(,rust "cargo")
-                         sassc))
+                         rust-grass))
     (inputs (cons* bash-minimal
                    blueprint-compiler
                    glib

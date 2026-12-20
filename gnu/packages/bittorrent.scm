@@ -306,7 +306,7 @@ Line Interface} client for the BitTorrent client Transmission.")
 (define-public libtorrent
   (package
     (name "libtorrent")
-    (version "0.16.25")
+    (version "0.16.27")
     (source
      (origin
        (method git-fetch)
@@ -316,7 +316,7 @@ Line Interface} client for the BitTorrent client Transmission.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "0aj1dy3q9a0ma0k8ixi46nwkjb1bwz2v826si67mmijpc2xl062v"))))
+         "0cp4x8l9qfqh5dmjh3pp1mdwsvl3a1zdv5mhlvg8kgcm9mpx1fcv"))))
     (build-system gnu-build-system)
     (inputs
      (list curl
@@ -339,7 +339,7 @@ speed and efficiency.")
 (define-public rtorrent
   (package
     (name "rtorrent")
-    (version "0.16.25")
+    (version "0.16.27")
     (source
      (origin
        (method git-fetch)
@@ -348,7 +348,7 @@ speed and efficiency.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0b8wwawaq1a70h7ggwwl9zq7qh4jqjlvjqqla2d45gwfybfmi7dr"))))
+        (base32 "0874gqzkk80528qbz9rcyc6c46dgpffxzzr45w78057ypw168iyl"))))
     (build-system gnu-build-system)
     (arguments
      (list #:configure-flags #~(list "--with-xmlrpc-tinyxml2")))
@@ -544,7 +544,7 @@ and will take advantage of multiple processor cores where possible.")
 (define-public libtorrent-rasterbar
   (package
     (name "libtorrent-rasterbar")
-    (version "2.1.2")
+    (version "2.1.3")
     (source
      ;; TODO: use git-fetch and deal with recursive git modules.
      (origin
@@ -554,7 +554,7 @@ and will take advantage of multiple processor cores where possible.")
                        "releases/download/v" version "/"
                        "libtorrent-rasterbar-" version ".tar.gz"))
        (sha256
-        (base32 "1g2d6g8bwb5jsminpj0pnb6yjk4i3wzpvb3cxr4rw6ypkinm8qik"))))
+        (base32 "1rls57n9swjpsq8lcq7hhxaj4yiscdysyla33chm2ijnrhd6h1fy"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -606,7 +606,7 @@ desktops.")
 (define-public libtorrent-rasterbar-2.0
   (package/inherit libtorrent-rasterbar
     (name "libtorrent-rasterbar")
-    (version "2.0.15")
+    (version "2.0.16")
     (source
      (origin
        (method url-fetch)
@@ -615,7 +615,7 @@ desktops.")
                        "releases/download/v" version "/"
                        "libtorrent-rasterbar-" version ".tar.gz"))
        (sha256
-        (base32 "00mv4ygv41b71w804m9vfgyx70xgb8mw6r0if94fmdr3k097jbjy"))))
+        (base32 "16sbsgm6c3z3n2f274dm2fcsy4ikbi7b6jpmvcikj70lhvbvhqw4"))))
     (arguments
      (substitute-keyword-arguments arguments
        ((#:configure-flags flags)

@@ -123,7 +123,7 @@ interfacing MPD in the C, C++ & Objective C languages.")
 (define-public mpd
   (package
     (name "mpd")
-    (version "0.24.15")
+    (version "0.25")
     (source (origin
               (method url-fetch)
               (uri
@@ -132,7 +132,7 @@ interfacing MPD in the C, C++ & Objective C languages.")
                               "/mpd-" version ".tar.xz"))
               (sha256
                (base32
-                "0my4qkij74cri0k65zf6y021kgpmpixckganc40nilpwwfy70k2j"))))
+                "1sq87w2x7s6pgg0pc5abxll02lb7ldq30cdxwz2gv6jqh8mq19sw"))))
     (build-system meson-build-system)
     (arguments
      (list

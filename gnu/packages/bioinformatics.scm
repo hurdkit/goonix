@@ -2856,40 +2856,31 @@ demultiplexing step.")
 (define-public python-doubletdetection
   (package
     (name "python-doubletdetection")
-    (version "4.2")
-    (source (origin
-              (method url-fetch)
-              (uri (pypi-uri "doubletdetection" version))
-              (sha256
-               (base32
-                "0v0a19014h4p6x8pyz1s78xn3q5w5166cysvg574z6vw79a3s9vp"))))
+    (version "4.3.0.post1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/JonathanShor/DoubletDetection")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1xd9ainyzrj1pvk8r12dd8xriri63qf7l2nr6g5rh4i5s8gyyxyn"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      #:tests? #false ;there are none
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'use-poetry-core
-            (lambda _
-              ;; Patch to use the core poetry API.
-              (substitute* "pyproject.toml"
-                (("poetry.masonry.api")
-                 "poetry.core.masonry.api")))))))
+      ;; See: <https://github.com/taynaud/python-louvain/issues/23>.
+      #:tests? #f))
     (propagated-inputs
      (list python-anndata
-           python-ipywidgets
-           python-leidenalg
-           python-louvain-igraph
            python-matplotlib
            python-numpy
-           python-pandas
            python-phenograph
            python-scanpy
            python-scipy
            python-tqdm))
     (native-inputs
-     (list python-poetry-core
-           python-pytest))
+     (list python-hatchling))
     (home-page "https://github.com/JonathanShor/DoubletDetection")
     (synopsis
      "This is a package to detect doublets in single-cell RNA-seq count matrices")
@@ -3239,15 +3230,22 @@ and gene expression visualization.")
 (define-public python-metacells
   (package
     (name "python-metacells")
-    (version "0.9.5")
+    ;; 0.9.5 (2024-09-26);
+    (properties '((commit . "c5bd77a962f8ec9946779dd124b407bb9012c774")
+                  (revision . "0")))
+    (version (git-version "0.9.5"
+                          (assoc-ref properties 'revision)
+                          (assoc-ref properties 'commit)))
     (source
      (origin
-       (method url-fetch)
-       (uri (pypi-uri "metacells" version))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/tanaylab/metacells")
+              (commit (assoc-ref properties 'commit))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "0rb1r8l1ypfmvd3lwlx7ksfbjvgpnybn1s84a8n9gcpz9yx2rhbs"))))
-    #;
-    (properties '((tunable? . #t)))
+        (base32 "0qh2gjsgy2r9qbccshrzdimmpbm21wpp9kwba2p1x97sl0lvj17z"))
+       (snippet #~(rmdir "pybind11"))))   ;remove git module
     (build-system pyproject-build-system)
     (arguments
      (list
@@ -3263,28 +3261,27 @@ and gene expression visualization.")
             (lambda _
               ;; Without this they pass -march=native to the compiler.
               (setenv "WHEEL" "1")))
-          (add-before 'check 'pre-check
-            (lambda _
-              ;; Numba needs a writable dir to cache functions.
-              (setenv "NUMBA_CACHE_DIR" "/tmp")
-              (delete-file-recursively "metacells")))
           (add-before 'sanity-check 'pre-sanity-check
             (lambda _
               ;; Numba needs a writable dir to cache functions.
-              (setenv "NUMBA_CACHE_DIR" "/tmp"))))))
+              (setenv "NUMBA_CACHE_DIR" "/tmp")))
+          (add-before 'check 'remove-local-source
+            (lambda _
+              (delete-file-recursively "metacells"))))))
     (propagated-inputs (list python-anndata
                              python-cvxpy
                              python-fastcluster
                              python-igraph
+                             python-importlib-metadata
                              python-numpy
-                             python-pandas
+                             python-pandas-2
                              python-psutil
                              python-pyyaml
                              python-scanpy
                              python-scipy
                              python-threadpoolctl
                              python-umap-learn))
-    (native-inputs (list pybind11-2 python-pytest python-setuptools))
+    (native-inputs (list pybind11 python-pytest python-setuptools))
     (home-page "https://github.com/tanaylab/metacells")
     (synopsis "Single-cell RNA Sequencing Analysis")
     (description "The metacells package implements the improved metacell
@@ -3782,7 +3779,13 @@ the managed genomes, STAR indexing and mapping and more.")
       #:test-flags
       ;; Assertion is not equal.
       #~(list (string-append "--deselect=pygam/tests/test_gridsearch.py::"
-                             "test_gridsearch_all_dimensions_independent"))))
+                             "test_gridsearch_all_dimensions_independent"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'relax-requirements
+            (lambda _
+              (substitute* "pyproject.toml"
+                (("scipy>=1.11.1,<1.17") "scipy")))))))
     (native-inputs
      (list python-matplotlib
            python-mock
@@ -5745,7 +5748,7 @@ with MOFA+ in Python.")
 (define-public python-mudata
   (package
     (name "python-mudata")
-    (version "0.3.10")
+    (version "0.4.1")
     (source
      (origin
        (method git-fetch)
@@ -5754,17 +5757,27 @@ with MOFA+ in Python.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1s0vkxmbw6kbyl5pxgr296g9g0wpjggzcxrj5i67lgg1kzxkqb8k"))))
+        (base32 "1vnl0fwy7yg7vzpgnjbxpm3wj404yvmniir13ssp1bzrajbm45dz"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 484 passed, 1 deselected, 2 xfailed, 1343 warnings
+      ;; tests: 519 passed, 22 deselected, 2 xfailed
       #:test-flags
-      ;; TypeError: MetaAcc.get() missing 1 required positional argument: 'k'
-      #~(list "--deselect=tests/test_obs_var.py::test_accessors")))
+      ;; DeprecationWarning: This setting will be removed in 0.14 (deprecated
+      ;; in 0.13) and zarr v3 will be the default
+      #~(list "--deselect=tests/test_io.py::test_write_read_basic"
+              "--deselect=tests/test_io.py::test_write_read_zarr_adata"
+              "--deselect=tests/test_io.py::test_write_read_mod_obs_colname"
+              (string-append "--deselect=tests/test_io_backwards_compat.py"
+                             "::test_backwards_compat_files")
+              ;; Network access is required.
+              "--deselect=tests/test_accessors.py::test_to_from_json"
+              "--deselect=tests/test_accessors.py::test_to_from_json_mod")))
     (native-inputs
-     (list python-hatch-vcs
+     (list python-dask       ;for anndata[dask]
+           python-hatch-vcs
            python-hatchling
+           python-jsonschema
            python-pytest))
     (propagated-inputs
      (list python-anndata
@@ -7827,7 +7840,11 @@ software to answer ad hoc questions.")
            r-upsetr
            r-yaml
            snakemake))
-    (native-inputs (list python-cython python-pyfakefs python-pytest))
+    (native-inputs
+     (list python-cython
+           python-pyfakefs
+           python-pytest
+           python-setuptools))
     (home-page "https://github.com/dieterich-lab/Baltica")
     (synopsis "Integrated splice junction usage analysis")
     (description
@@ -8346,6 +8363,7 @@ comment or quality sections.")
      "@acronym{GEMMA, Genome-wide Efficient Mixed Model Association} provides a
 standard linear mixed model resolver with application in @acronym{GWAS,
 genome-wide association studies}.")
+    (supported-systems %64bit-supported-systems)
     (license license:gpl3)))
 
 (define-public hisat
@@ -9741,98 +9759,50 @@ sequences).")
               "https://mafft.cbrc.jp/alignment/software/license.txt"
               "BSD-3 with different formatting"))))
 
-(define-public mageck
+(define-public mageck2
   (package
-    (name "mageck")
-    (version "0.5.9.5")
-    (source (origin
-              (method url-fetch)
-              (uri (string-append "mirror://sourceforge/mageck/"
-                                  (version-major+minor version)
-                                  "/mageck-" version ".tar.gz"))
-              (sha256
-               (base32
-                "0fnry7d3ngiw0jarvmwd3pxy5vvsf931m4aifz6mjfd6dl1ihsmh"))))
+    (name "mageck2")
+    (version "0.4.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/davidliwei/mageck2")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0ai7vqb7bbxf0dfa23ap6yvfb6b251prs3fca9jz96ic688zj4hp"))))
     (build-system pyproject-build-system)
-    (arguments
-     (list
-      #:modules '((guix build pyproject-build-system)
-                  (guix build utils)
-                  (srfi srfi-1)
-                  (ice-9 match))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-after 'unpack 'use-python3
-            (lambda _
-              (substitute* "bin/mageck"
-                (("python2") "python"))))
-         (add-after 'unpack 'numpy-compatibility
-           (lambda _
-              (substitute* "mageck/cnv_normalization.py"
-                (("np.float") "float"))))
-          ;; The build system declares executables both in "scripts" and
-          ;; "data", which all are supposed to end up in #$output/bin.  The
-          ;; pyproject-build-system gets confused by this, though, so we have
-          ;; to manually install the mageck executable after the 'install
-          ;; phase.
-          (add-after 'unpack 'patch-build-system
-            (lambda _
-              (substitute* "setup.py"
-                (("scripts=\\['bin/mageck'\\],") ""))))
-          (add-after 'install 'install-mageck
-            (lambda _
-              (install-file "bin/mageck" (string-append #$output "/bin"))))
-          (add-after 'install-mageck 'make-excutable
-            (lambda _
-              (for-each (lambda (file) (chmod file #o555))
-                        (find-files (string-append #$output "/bin")))))
-          (replace 'check
-            (lambda* (#:key tests? #:allow-other-keys)
-              (when tests?
-                (let ((tests '(("demo1" "run.sh")
-                               ("demo2" "runmageck.sh")
-                               ("demo3" "run.sh")
-                               ("demo4" "run.sh"))))
-                  (setenv "PATH"
-                          (string-append #$output "/bin:"
-                                         (getenv "PATH")))
-                  (for-each (match-lambda
-                              ((dir script)
-                               (with-directory-excursion (string-append "demo/" dir)
-                                 (invoke "bash" script))))
-                            tests))))))))
     (native-inputs
-     (list python-setuptools))
-    (inputs
-     (list python-numpy-1
+     (list python-pytest
+           python-setuptools))
+    (propagated-inputs
+     (list python-matplotlib
+           python-numpy
+           python-pandas
            python-scipy
-           python-matplotlib
-           python-statsmodels
-           python-pyqt
-           r-minimal
-           r-xtable
-           r-gplots))
-    (home-page "https://sourceforge.net/projects/mageck/")
-    (synopsis "Model-based analysis of genome-wide CRISPR-Cas9 Knockout")
+           python-statsmodels))
+    (home-page "https://mageck2.readthedocs.io/")
+    (synopsis "Model-based Analysis of Genome-wide CRISPR-Cas9 Knockout screens")
     (description
-     "Model-based Analysis of Genome-wide CRISPR-Cas9
-Knockout (MAGeCK) is a computational tool to identify important genes
-from the recent genome-scale CRISPR-Cas9 knockout screens
-technology.  Its features include:
+     "MAGeCK2 is a new computational tool, built upon MAGeCK, for CRISPR
+screening analysis.
 
-@enumerate
-@item Simple, easy to use pipeline to screen genes in Genome-wide
-   CRISPR-Cas9 Knockout experiments;
-@item High sensitivity and low false discovery rate;
-@item Fully utilize the screening data by performing both positive and
-   negative screening in one dataset;
-@item Provide statistical evaluation in genes, sgRNAs and pathways;
-@item Require as few as 2 samples;
-@item Identify cell-type specific targets;
-@item A set of visualization features that generate publication
-   standard figures.
-@end enumerate\n")
+Compared with MAGeCK, MAGeCK2 has the following additional functionalities:
+@itemize
+@item Paired sample analysis
+@item Processing and analyzing screens with UMIs
+@item Processing and analyzing paired-guide screens
+@end itemize
+
+MAGeCK2 is compatible with the lagacy
+@url{https://sourceforge.net/projects/mageck/, MAGeCK}.  Everything is
+unchanged -- one just needs to switch the command from @code{mageck} to
+@code{mageck2}.")
     (license license:bsd-3)))
+
+;; Deprecated on 2026-11-19.
+(define-deprecated-package mageck mageck2)
 
 (define-public mash
   (package
@@ -12187,7 +12157,7 @@ Cuffdiff or Ballgown programs.")
            python-psycopg
            python-psycopg2-binary
            python-pyyaml
-           python-sqlalchemy-2
+           python-sqlalchemy
            python-sqlparse))
     (home-page "https://github.com/fhcrc/taxtastic")
     (synopsis "Tools for taxonomic naming and annotation")
@@ -19351,7 +19321,7 @@ implementation differs in these ways:
 (define-public python-scanpy
   (package
     (name "python-scanpy")
-    (version "1.12.2")
+    (version "1.12.6")
     (source
      (origin
        (method git-fetch)
@@ -19361,94 +19331,34 @@ implementation differs in these ways:
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "02mmsz267zyx1ndw9qqsrccxhjr65xpyyqbf5i1j761y7mm4aayh"))))
+         "0aljyn6yfwh2l34lq7m1pyrm765nh4bqg1y6ix5bjsw10y0qw3ld"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 2052 passed, 101 skipped, 100 xfailed, 12 warnings, 34
-      ;; subtests passed
+      ;; tests: 639 passed, 55 skipped, 10 xfailed, 32 subtests passed
       #:test-flags
       ;; XXX: There is an "internet" marker but it has no effect when
       ;; deselected, forcing to download data from Internet during tests
       ;; anyway.
-      #~(list "-m" "not gpu"
+      #~(list "-m" "not gpu and not internet"
               "--numprocesses" (number->string (min 8 (parallel-job-count)))
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                                  (string-join ls "::")))
-                      ;; Tests requiring Internet access.
-                      '(("test_pca.py" "test_pca_rep")
-                        ("test_scaling.py" "test_clip")
-                        ("test_pca.py" "test_pca_n_pcs")
-                        ("test_pca.py" "test_pca_sparse")
-                        ("test_pca.py" "test_pca_chunked")
-                        ("test_paga.py" "test_paga_compare")
-                        ("test_pca.py" "test_pca_reproducible")
-                        ("test_plotting.py" "test_string_mask")
-                        ("notebooks/test_pbmc3k.py" "test_pbmc3k")
-                        ("test_plotting.py" "test_scrublet_plots")
-                        ("test_metrics.py" "test_modularity_adata")
-                        ("test_plotting.py" "test_umap_mask_equal")
-                        ("test_aggregated.py" "test_aggregate_axis")
-                        ("test_aggregated.py"
-                         "test_var_no_catastrophic_cancellation")
-                        ("test_datasets.py" "test_download_failure")
-                        ("test_pca.py" "test_covariance_eigh_impls")
-                        ("test_plotting.py" "test_highest_expr_genes")
-                        ("test_pca.py" "test_sparse_dask_input_errors")
-                        ("test_plotting.py" "test_umap_mask_mult_plots")
-                        ("test_plotting.py" "test_violin_scale_warning")
-                        ("test_preprocessing.py" "test_regress_out_int")
-                        ("test_aggregated.py" "test_aggregate_arraytype")
-                        ("test_aggregated.py" "test_aggregate_vs_pandas")
-                        ("test_highly_variable_genes.py" "test_keep_layer")
-                        ("test_score_genes.py" "test_score_with_reference")
-                        ("test_highly_variable_genes.py" "test_cutoff_info")
-                        ("test_aggregated.py" "test_aggregate_incorrect_dim")
-                        ("test_plotting.py" "test_umap_mask_no_modification")
-                        ("test_aggregated.py"
-                         "test_aggregate_bad_dask_array")
-                        ("test_highly_variable_genes.py"
-                         "test_no_filter_genes")
-                        ("test_highly_variable_genes.py"
-                         "test_dask_consistency")
-                        ("test_highly_variable_genes.py"
-                         "test_seurat_v3_warning")
-                        ("test_highly_variable_genes.py"
-                         "test_compare_to_seurat_v3")
-                        ("external/test_harmony_integrate.py"
-                         "test_harmony_integrate")
-                        ("test_plotting.py"
-                         "test_plot_rank_genes_groups_gene_symbols")
-                        ("test_highly_variable_genes.py"
-                         "test_pearson_residuals_batch")
-                        ("test_normalization.py"
-                         "test_normalize_pearson_residuals_pca")
-                        ("test_normalization.py"
-                         "test_normalize_matrix_types")
-                        ("test_highly_variable_genes.py"
-                         "test_pearson_residuals_general")
-                        ("test_highly_variable_genes.py"
-                         "test_subset_inplace_consistency")
-                        ("test_normalization.py"
-                         "test_normalize_pearson_residuals_errors")
-                        ("test_normalization.py"
-                         "test_normalize_pearson_residuals_recipe")
-                        ("test_normalization.py"
-                         "test_normalize_pearson_residuals_warnings")
-                        ("test_highly_variable_genes.py"
-                         "test_pearson_residuals_inputchecks")
-                        ("test_plotting_embedded/test_embeddings.py"
-                         "test_raise_save_future_warning")
-                        ("test_highly_variable_genes.py"
-                         "test_seurat_v3_mean_var_output_with_batchkey")
-                        ("test_plotting_embedded/test_embeddings.py"
-                         "test_embedding_colorbar_location")))
-              (string-append "--deselect=tests/test_plotting.py"
-                             "::test_umap_categories_change_"
-                             "when_rerun_with_more_categories")
-              (string-append "--deselect=tests/test_plotting.py"
-                             "::test_umap_categories_dont_change_"
-                             "when_rerun_with_fewer_categories")
+              "--ignore=external/"
+              "--ignore=get/"
+              ;; Internet is still required to obtain test data.
+              "--ignore=tests/external/test_harmony_integrate.py"
+              "--ignore=tests/plotting/legacy/embedded/test_embeddings.py"
+              "--ignore=tests/plotting/legacy/test_paga.py"
+              "--ignore=tests/plotting/legacy/test_pbmc3k.py"
+              "--ignore=tests/plotting/legacy/test_plotting.py"
+              "--ignore=tests/test_aggregated.py"
+              "--ignore=tests/test_datasets.py"
+              "--ignore=tests/test_highly_variable_genes.py"
+              "--ignore=tests/test_metrics.py"
+              "--ignore=tests/test_normalization.py"
+              "--ignore=tests/test_pca.py"
+              "--ignore=tests/test_preprocessing.py"
+              "--ignore=tests/test_scaling.py"
+              "--ignore=tests/test_score_genes.py"
               (string-append "--deselect=get/_aggregated.py"
                              "::scanpy.get._aggregated.aggregate")
               (string-append "--deselect=external/pp/_magic.py"
@@ -19456,70 +19366,15 @@ implementation differs in these ways:
               (string-append "--deselect=external/pp/_harmony_integrate.py"
                              "::scanpy.external.pp."
                              "_harmony_integrate.harmony_integrate")
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                             (string-join ls "::")))
-                      ;; Failed to correctly find n_neighbors for some samples.
-                      '(("test_neighbors.py"
-                         "test_distances_all[pynndescent]")
-                        ("test_ingest.py" "test_neighbors_defaults[3]")
-                        ("test_ingest.py" "test_neighbors_defaults[4]")))
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                             (string-join ls "::")))
-                      ;; TypeError: unsupported operand type(s) for *: 'NoneType'.
-                      '(("test_ingest.py" "test_ingest_map_embedding_umap")
-                        ("test_ingest.py" "test_ingest_function")
-                        ("test_ingest.py" "test_ingest_backed")
-                        ("test_ingest.py" "test_neighbors")
-                        ("test_ingest.py" "test_representation")))
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                                  (string-join ls "::")))
-                      ;; Tests failing with error: Image files did not match.
-                      '(("test_plotting.py" "test_rankings")
-                        ("test_plotting.py" "test_dotplot_obj")
-                        ("test_plotting.py" "test_stacked_violin_obj")
-                        ("test_plotting.py" "test_dotplot_add_totals")
-                        ("test_plotting.py" "test_rank_genes_group_axes")
-                        ("test_plotting.py" "test_scatter_no_basis_per_obs")
-                        ("test_plotting.py"
-                         "test_dotplot_matrixplot_stacked_violin")
-                        ("test_plotting_embedded/test_spatial.py"
-                         "test_spatial_general")
-                        ("test_plotting_embedded/test_spatial.py"
-                         "test_visium_empty_img_key")
-                        ("test_plotting_embedded/test_spatial.py"
-                         "test_spatial_external_img")))
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                                  (string-join ls "::")))
-                      ;; Failed on deprecation warnings.
-                      '(("external/test_magic.py" "test_magic_copy")
-                        ("external/test_magic.py" "test_magic_default")
-                        ("external/test_magic.py" "test_magic_pca_only")
-                        ("test_preprocessing.py"
-                         "test_regress_out_constants")
-                        ("test_preprocessing.py"
-                         "test_regress_out_reproducible")
-                        ("test_preprocessing.py"
-                         "test_regress_out_constants_equivalent")))
-              #$@(map (lambda (ls) (string-append "--deselect=tests/"
-                                                  (string-join ls "::")))
-                      ;; TypeError: deprecate_kwarg() missing 1 required
-                      ;; positional argument: 'new_arg_name'
-                      '(("test_preprocessing.py" "test_regress_out_categorical")
-                        ;; TypeError: Cannot interpret
-                        ;; '<StringDtype(na_value=nan)>' as a data type
-                        ("test_combat.py" "test_norm")
-                        ;; TypeError: only integer scalar arrays can be
-                        ;; converted to a scalar index
-                        ("test_combat.py" "test_covariates")
-                        ("test_combat.py" "test_combat_obs_names")
-                        ("test_combat.py" "test_silhouette")
-                        ;; [XPASS(strict)] seaborn violin plot is
-                        ;; incompatible with pandas 3
-                        ("test_plotting.py" "test_rank_genes_groups")
-                        ;; pytest.PytestUnhandledThreadExceptionWarning:
-                        ;; Exception in thread ExecutorManagerThread
-                        ("test_preprocessing.py"
-                         "test_regress_out_categorical"))))
+              ;; Tests fail to find data files relatively, and picking up from
+              ;; installed store path where they are absent.
+              "--ignore=tests/plotting/legacy/embedded/test_spatial.py"
+              ;; DeprecationWarning: Call to deprecated method task. (Use
+              ;; TaskLogger.log_task instead) -- Deprecated since version
+              ;; 1.1.0.
+              "--deselect=tests/external/test_magic.py::test_magic_copy"
+              "--deselect=tests/external/test_magic.py::test_magic_default"
+              "--deselect=tests/external/test_magic.py::test_magic_pca_only")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'fix-pytest-config
@@ -19529,10 +19384,12 @@ implementation differs in these ways:
                 ((".*pyparsing.warnings.*") ""))))
           (add-before 'check 'pre-check
             (lambda _
+              (setenv "MPLBACKEND" "agg")
               ;; Numba needs a writable dir to cache functions.
               (setenv "NUMBA_CACHE_DIR" "/tmp")
               ;; For Matplotlib.
-              (setenv "HOME" "/tmp"))))))
+              (setenv "HOME" "/tmp")
+              (delete-file-recursively "src"))))))
     (propagated-inputs
      (list python-anndata
            python-certifi
@@ -19724,61 +19581,31 @@ set.")
 (define-public instrain
   (package
     (name "instrain")
-    ;; Git repository does not tag releases, use the latest commit from master
-    ;; branch.
-    (properties '((commit . "f172367e599851a6cb90048ae890d1bb6569063f")
-                  (revision . "1")))
-    (version (git-version "1.10.0"
-                          (assoc-ref properties 'revision)
-                          (assoc-ref properties 'commit)))
+    (version "1.12.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
               (url "https://github.com/MrOlm/instrain")
-              (commit (assoc-ref properties 'commit))))
+              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "12rrkcckna7k095clir9100cz6i5dn77anih6aq1blbsg4yhprnr"))))
+        (base32 "1gjzkvm8qm136s9929qgvkhi1vi2k4wsb2w258qnlx9sa83f1dyq"))))
     (build-system pyproject-build-system)
     (arguments
      (list
-      ;; tests: 10 failed, 86 passed, 15 skipped, 220 warnings
+      ;; tests: 109 passed, 15 skipped, 3 deselected, 2231 warnings
       #:test-flags
-      #~(list #$@(map (lambda (test)
-                        (string-append "--deselect=test/tests/" test))
-                      ;; Mixture of "FileNotFoundError" and "AssertionError"
-                      ;; errors.
-                      (list "test_genes.py::test_genes_0"
-                            "test_genes.py::test_genes_1"
-                            "test_genes.py::test_genes_2"
-                            "test_genes.py::test_genes_3"
-                            "test_parse_gene_annotations.py::test_PA_2"
-                            "test_polymorpher.py::test_polymorpher_unit_0"
-                            "test_polymorpher.py::test_polymorpher_unit_3"
-                            "test_quick_profile.py::test_quick_profile_0"
-                            "test_quick_profile.py::test_quick_profile_1"
-                            "test_quick_profile.py::test_quick_profile_2")))
+      ;; FileNotFoundError, tests fail to find relative data.
+      #~(list "--deselect=test/tests/test_quick_profile.py::test_quick_profile_0"
+              "--deselect=test/tests/test_quick_profile.py::test_quick_profile_1"
+              "--deselect=test/tests/test_quick_profile.py::test_quick_profile_2")
       #:phases
       #~(modify-phases %standard-phases
-         (add-after 'unpack 'patch-relative-imports
-           (lambda _
-             ;; See: <https://github.com/MrOlm/inStrain/issues/218>.
-             (mkdir "test/test_backend/")
-             (substitute* (find-files "test/tests" "test_.*\\.py")
-               (("from test_utils import BTO")
-                "from .test_utils import BTO")
-               (("import test_utils") "from . import test_utils"))
-             (substitute* "docker/run_instrain.py"
-               (("from s3_utils")
-                "from .s3_utils")
-               (("from job_utils")
-                "from .job_utils"))))
-         (add-after 'unpack 'relax-requirements
-           (lambda _
-             (substitute* "setup.py"
-               (("biopython<=1.74") "biopython")
-               ((".*pytest.*") "")))))))
+          (add-after 'unpack 'relax-requirements
+            (lambda _
+              (substitute* "setup.py"
+                ((".*pytest.*") "")))))))
     (propagated-inputs
      (list python-biopython
            python-h5py

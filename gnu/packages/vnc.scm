@@ -79,7 +79,7 @@
 (define-public remmina
   (package
     (name "remmina")
-    (version "1.4.43")
+    (version "1.4.44")
     (source
      (origin
        (method git-fetch)
@@ -89,40 +89,40 @@
          (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1hk8g26z10illchjr59l5fm2vjps85nnm7ir9l2yx9sn34v3cxpf"))))
+        (base32 "1i1kdncqvnkkd7jibxynj9s4zrcr9b41c5y39aaasa4pdjps116x"))))
     (build-system cmake-build-system)
     (arguments
-     `(#:tests? #f                      ; No target
-       #:configure-flags
-       (list
-        "-DWITH_FREERDP3=ON"
-        "-DWITH_GVNC=ON"               ;VNC plugin for GNOME
-        ;; Disable online version checking.
-        "-DWITH_NEWS=OFF")
-       #:imported-modules
-       ((guix build glib-or-gtk-build-system)
+     (list
+      #:tests? #f                      ; No target
+      #:configure-flags
+      #~(list
+         "-DWITH_FREERDP3=ON"
+         "-DWITH_GVNC=ON"               ;VNC plugin for GNOME
+         ;; Disable online version checking.
+         "-DWITH_NEWS=OFF")
+      #:imported-modules
+      `((guix build glib-or-gtk-build-system)
         ,@%cmake-build-system-modules)
-       #:modules
-       (((guix build glib-or-gtk-build-system)
+      #:modules
+      '(((guix build glib-or-gtk-build-system)
          #:prefix glib-or-gtk:)
         (guix build cmake-build-system)
         (guix build utils))
-       #:phases
-       (modify-phases %standard-phases
-         (add-after 'install 'glib-or-gtk-compile-schemas
-           (assoc-ref glib-or-gtk:%standard-phases 'glib-or-gtk-compile-schemas))
-         (add-after 'glib-or-gtk-compile-schemas 'glib-or-gtk-wrap
-           (assoc-ref glib-or-gtk:%standard-phases 'glib-or-gtk-wrap))
-         (add-after 'glib-or-gtk-wrap 'wrap-typelibs
-           (lambda* (#:key outputs #:allow-other-keys)
-             (let ((out (assoc-ref outputs "out")))
-               (for-each
-                (lambda (name)
-                  (let ((file (string-append out "/bin/" name))
-                        (gi-typelib-path (getenv "GI_TYPELIB_PATH")))
-                    (wrap-program file
-                      `("GI_TYPELIB_PATH" ":" prefix (,gi-typelib-path)))))
-                '("remmina" "remmina-file-wrapper"))))))))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'glib-or-gtk-compile-schemas
+            (assoc-ref glib-or-gtk:%standard-phases 'glib-or-gtk-compile-schemas))
+          (add-after 'glib-or-gtk-compile-schemas 'glib-or-gtk-wrap
+            (assoc-ref glib-or-gtk:%standard-phases 'glib-or-gtk-wrap))
+          (add-after 'glib-or-gtk-wrap 'wrap-typelibs
+            (lambda _
+              (for-each
+               (lambda (name)
+                 (let ((file (string-append #$output "/bin/" name))
+                       (gi-typelib-path (getenv "GI_TYPELIB_PATH")))
+                   (wrap-program file
+                     `("GI_TYPELIB_PATH" ":" prefix (,gi-typelib-path)))))
+               '("remmina" "remmina-file-wrapper")))))))
     (native-inputs
      (list gettext-minimal
            `(,glib "bin")

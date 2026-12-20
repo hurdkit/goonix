@@ -203,7 +203,6 @@ gnu/packages/hdl.scm
 gnu/packages/heads.scm
 gnu/packages/hexedit.scm
 gnu/packages/high-availability.scm
-gnu/packages/hugs.scm
 gnu/packages/hurd.scm
 gnu/packages/i2p.scm
 gnu/packages/ibus.scm
@@ -473,7 +472,6 @@ gnu/packages/power.scm
 gnu/packages/prolog.scm
 gnu/packages/protobuf.scm
 gnu/packages/pulseaudio.scm
-gnu/packages/pumpio.scm
 gnu/packages/purescript.scm
 gnu/packages/python-check.scm
 gnu/packages/python-compression.scm

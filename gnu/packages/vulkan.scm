@@ -89,27 +89,6 @@ and for the GLSL.std.450 extended instruction set.
               (string-append "https://github.com/KhronosGroup/SPIRV-Headers/blob/"
                              version "/LICENSE")))))
 
-;; needed by spirv-llvm-translator-17 due to SPIR-V opcodes/capabilities
-;; added to the standard after this package's own pinned tag
-(define-public spirv-headers-1.4.357.0
-  (package
-    (inherit spirv-headers)
-    (version "1.4.357.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/KhronosGroup/SPIRV-Headers")
-             (commit (string-append "vulkan-sdk-" version))))
-       (file-name (git-file-name "spirv-headers" version))
-       (sha256
-        (base32 "1ljkcdxbd7s67vgyxpdax9gl4griblacggqj5hwx79xrgwgkhrml"))))
-    (license
-      (license:x11-style
-        (string-append
-          "https://github.com/KhronosGroup/SPIRV-Headers/blob/vulkan-sdk-"
-          version "/LICENSE")))))
-
 (define-public spirv-tools
   (package
     (name "spirv-tools")
@@ -143,23 +122,6 @@ and for the GLSL.std.450 extended instruction set.
 SPIR-V modules.  The project includes an assembler, binary module
 parser,disassembler, validator, and optimizer for SPIR-V.")
     (license license:asl2.0)))
-
-(define-public spirv-tools-for-igc
-  (package
-    (inherit spirv-tools)
-    (name "spirv-tools-for-igc")
-    (version "1.4.357.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/KhronosGroup/SPIRV-Tools")
-             (commit (string-append "vulkan-sdk-" version))))
-       (sha256
-        (base32 "00nq302dkg44pyl8rcnngcgmi9bg8bsgv0487kidl90cmwbqkvcx"))
-       (file-name (git-file-name name version))))
-    (inputs (modify-inputs inputs
-              (replace "spirv-headers" spirv-headers-1.4.357.0)))))
 
 (define-public spirv-tools-static
   (package/inherit spirv-tools
@@ -290,7 +252,7 @@ translation between LLVM IR and SPIR-V.")
        (snippet
         #~(begin
             ;; test/zero-length-array.ll needs `spirv-dis` from
-            ;; spirv-tools 1.4.335.0 -- not spirv-tools-for-igc, whose newer
+            ;; spirv-tools 1.4.335.0 -- not spirv-tools, whose newer
             ;; spirv-val breaks 4 of the LLVM_SPIRV tests.
             (delete-file "test/transcoding/OpenCL/convert_functions.ll")
             (delete-file "test/transcoding/constant-vars.ll")
@@ -301,11 +263,6 @@ translation between LLVM IR and SPIR-V.")
     (native-inputs (modify-inputs native-inputs
                      (replace "clang" clang-17)
                      (replace "llvm" llvm-17)
-                     ;; Must be this newer package, not plain spirv-headers
-                     ;; -- inherited configure-flags look it up by input name
-                     ;; ("spirv-headers"), so using the older one here would
-                     ;; silently reintroduce a bug.
-                     (replace "spirv-headers" spirv-headers-1.4.357.0)
                      (append spirv-tools)))))
 
 (define-public glslang
@@ -722,7 +679,7 @@ constant management, and opcode emission.")
 (define-public vulkan-validationlayers
   (package
     (name "vulkan-validationlayers")
-    (version "1.4.335.0")
+    (version "1.4.357.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -737,7 +694,7 @@ constant management, and opcode emission.")
                            "")))
               (sha256
                (base32
-                "06kx3769xn6xrk2xjs5k9hpkv8gvmjwn7yvz423yy7d9fzgnn70m"))))
+                "1gfdvbh69699j8jxyy6f5jbr2c366r1fkldk1ala0crwmn5mrv80"))))
     (build-system cmake-build-system)
     (inputs (list glslang
                   libxrandr
@@ -753,7 +710,8 @@ constant management, and opcode emission.")
     (arguments
      (list #:tests? #f ; tests crash on some hardware (various upstream issues)
            #:configure-flags
-           #~(list "-DBUILD_TESTS=ON")
+           #~(list "-DBUILD_TESTS=ON"
+		   "-DUPDATE_DEPS=OFF") ; Disable automatic dependency updates
            #:phases
            #~(modify-phases %standard-phases
                (add-after 'install 'set-layer-path-in-manifest

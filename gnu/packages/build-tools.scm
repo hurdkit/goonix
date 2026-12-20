@@ -31,6 +31,7 @@
 ;;; Copyright © 2026 Nguyễn Gia Phong <cnx@loang.net>
 ;;; Copyright © 2026 Yan Abu Arab <yanabuarab@gmail.com>
 ;;; Copyright © 2026 Dariqq <dariqq@posteo.net>
+;;; Copyright © 2026 Sergio Pastor Pérez <sergio.pastorperez@gmail.com>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -304,14 +305,14 @@ generate such a compilation database.")
 (define-public bmake
   (package
     (name "bmake")
-    (version "20260824")
+    (version "20260912")
     (source
      (origin
        (method url-fetch)
        (uri (string-append
              "http://www.crufty.net/ftp/pub/sjg/bmake-" version ".tar.gz"))
        (sha256
-        (base32 "0wnbs8vhzci4iybnl504412bh3kykxdq050bpr0mgm9db4x2bikn"))
+        (base32 "1gc857bnpp3ixczw0isr59mfgixp039cj8l8hgi1nidy9jb35gdn"))
        (patches (search-patches "bmake-run-check-separately.patch"))))
     (build-system gnu-build-system)
     (inputs
@@ -1335,79 +1336,6 @@ maintenance-related files, for convenience.")
    #:commit "9297749090b01720888dceeb5f6dab3d52dcef40"
    #:hash (base32 "10qyhji7q71fhq2956aszj6bipbf11hn0xcrrpkwj9azwindw7ch")))
 
-(define-public maak
-  (package
-    (name "maak")
-    (version "0.8.3")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/maak.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0rlb643hqysyfpdgg91n0h6p1m78l9pmbf17xh4fqqzvsgng0dms"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"
-      #:modules '((guix build guile-build-system)
-                  (guix build utils)
-                  (ice-9 match))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'install-program-files
-            (lambda _
-              (let ((bin (string-append #$output "/bin"))
-                    (share (string-append #$output "/share")))
-                (install-file "resources/help.txt"
-                              (string-append share "/resources"))
-                (install-file "scripts/maak" bin)
-                (chmod (string-append bin "/maak") #o755))))
-          (add-after 'unpack 'fix-paths
-            (lambda* (#:key inputs #:allow-other-keys)
-              (for-each (match-lambda
-                          ((pattern program format-string)
-                           (substitute* "scripts/maak"
-                             ((pattern)
-                              (format #f format-string
-                                      (search-input-file inputs
-                                                         (string-append "bin/"
-                                                          program)))))))
-                        '(("readlink -f " "readlink" "~s -f ")
-                          ("realpath " "realpath" "~s ")
-                          ("dirname " "dirname" "~s ")
-                          ("getopt " "getopt" "~s ")
-                          ("exec guile " "guile" "exec ~s ")))))
-          (add-after 'build 'install-completions
-            (lambda _
-              (for-each (match-lambda
-                          ((src-file dest-dir dest-name)
-                           (let ((target-dir (string-append #$output dest-dir)))
-                             (mkdir-p target-dir)
-                             (copy-file src-file
-                                        (string-append target-dir "/"
-                                                       dest-name)))))
-                        '(("scripts/maak-completion.bash"
-                           "/share/bash-completion/completions" "maak")
-                          ("scripts/maak-completion.fish"
-                           "/share/fish/vendor_completions.d" "maak.fish")
-                          ("scripts/maak-completion.zsh"
-                           "/share/zsh/site-functions" "_maak"))))))))
-    (inputs (list guile-3.0 bash-minimal coreutils util-linux))
-    (home-page "https://codeberg.org/jjba23/maak")
-    (synopsis "Command runner à la Make using Guile Scheme")
-    (description
-     "Maak is a command runner and control plane for your
-projects.  It allows you to use the power of Lisp (Guile Scheme) to define
-your tasks, build steps, repetitive tasks or other automation.
-
-With Maak you can easily call external shell commands and integrate with
-your existing scripts and tools.  It is inspired by the GNU Make utility
-but it does away with a lot of the complexity that comes with its history.")
-    (license license:gpl3+)))
-
 (define-public pdpmake
   (package
     (name "pdpmake")
@@ -1416,7 +1344,7 @@ but it does away with a lot of the complexity that comes with its history.")
      (origin
        (method git-fetch)
        (uri (git-reference
-              (url "git://git.frippery.org/pdpmake")
+              (url "https://github.com/rmyorston/pdpmake") ; Github mirror
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
@@ -1717,6 +1645,69 @@ builds as fast as possible.")
   (package/inherit ninja/pinned
     (properties (alist-delete 'hidden? (package-properties ninja/pinned)))))
 
+(define-public python-ninja
+  (package
+    (name "python-ninja")
+    (version "1.13.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/scikit-build/ninja-python-distributions")
+              (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1qwqvg3nnwigfg4rcl79s52wz11g6s031bfz1kz5snnzibg5gixs"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list
+      ;; This is a stub package, the tests are for exercising 'ninja'.
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'use-packaged-ninja
+            (lambda _
+              ;; Generate stub project specification.  This avoids building
+              ;; the bundled 'ninja' and instead uses the 'ninja' packaged in
+              ;; Guix.
+              (call-with-output-file "pyproject.toml"
+                (lambda (port)
+                  (format port
+                          "[build-system]
+requires = ['flit_core']
+build-backend = 'flit_core.buildapi'
+
+[project]
+name = 'ninja'
+version = ~s
+description = 'Ninja is a small build system with a focus on speed'
+
+[project.scripts]
+ninja = 'ninja:ninja'
+" #$version)))
+              (substitute* "src/ninja/__init__.py"
+                ;; Adjust the Python module version to match the package
+                ;; version.
+                (("from ._version import version as __version__")
+                 (format #f "__version__ = ~s"
+                         #$version))
+                ;; Hard code path to 'ninja' binary.
+                (("BIN_DIR = _get_ninja_dir\\(\\)")
+                 (format #f "BIN_DIR = ~s"
+                         #$(file-append (this-package-input "ninja") "/bin"))))
+              ;; Take 'ninja_syntax.py' from 'ninja' package sources.
+              (copy-file #$(file-append (package-source (this-package-input
+                                                         "ninja"))
+                                        "/misc/ninja_syntax.py")
+                         "src/ninja/ninja_syntax.py"))))))
+    (native-inputs (list python-flit-core))
+    (inputs (list ninja))
+    (home-page "https://github.com/scikit-build/ninja-python-distributions")
+    (synopsis "Python bindings for Ninja")
+    (description "This package provides a Python wheels for
+@uref{https://ninja-build.org, ninja}.")
+    (license license:asl2.0)))
+
 (define-public samurai
   (package
     (name "samurai")
@@ -1888,7 +1879,7 @@ package.")))
           (list this-package
                 (make-rust-sysroot (%current-target-system)))
           '())))
-    (inputs (cons* jemalloc xz `(,zstd "lib") (cargo-inputs 'uv)))
+    (inputs (cons* jemalloc xz `(,zstd "lib") (cargo-inputs/adjusted 'uv)))
     (home-page "https://docs.astral.sh/uv/")
     (synopsis "Python package and project manager written in Rust")
     (description

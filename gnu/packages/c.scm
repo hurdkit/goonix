@@ -807,7 +807,7 @@ with the following features:
 (define-public libbytesize
   (package
     (name "libbytesize")
-    (version "2.10")
+    (version "2.12")
     (source (origin
               (method url-fetch)
               (uri (string-append
@@ -815,7 +815,7 @@ with the following features:
                     "download/" version "/libbytesize-" version ".tar.gz"))
               (sha256
                (base32
-                "1lfa02ac96p12xxq75ilx3qk7kym4xrlqyfh26axb7y5iazf670x"))))
+                "0niw3kl58vajbkpflyl1ifqclj44xwy3gbgikgrk2bzxrb1blml3"))))
     (build-system gnu-build-system)
     (arguments
      `(#:tests? #f))
@@ -1175,7 +1175,7 @@ more, like escaping special characters.")
 (define-public libfastjson
   (package
     (name "libfastjson")
-    (version "1.2304.0")
+    (version "1.2609.0")
     (source
      (origin
        (method git-fetch)
@@ -1184,7 +1184,7 @@ more, like escaping special characters.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0gmyzplnb4cfbg4yai0s8yi13xbaq606d5h50zwlkky712aklwss"))))
+        (base32 "03a9bh6rwnd7y1jmbqn8fqrd0pgsavxv6v472grbwslvwg4psraz"))))
     (build-system gnu-build-system)
     (native-inputs (list autoconf automake libtool))
     (home-page "https://github.com/rsyslog/libfastjson")
@@ -1198,7 +1198,7 @@ with essential JSON handling functions, sufficiently good JSON support (not
 (define-public liblogging
   (package
     (name "liblogging")
-    (version "1.0.6")
+    (version "1.0.8")
     (source
      (origin
        (method git-fetch)
@@ -1208,7 +1208,7 @@ with essential JSON handling functions, sufficiently good JSON support (not
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1l32m0y65svf5vxsgw935jnqs6842rcqr56dmzwqvr00yfrjhjkp"))))
+         "1cb0ind864vv202m67s73sknkyr3y3nzfk2pv4k4yl47zd4f7qhg"))))
     (build-system gnu-build-system)
     (arguments
      `(#:phases
@@ -1233,7 +1233,7 @@ replacement for the syslog() call, but retains its ease of use.")
 (define-public liblognorm
   (package
     (name "liblognorm")
-    (version "2.0.7")
+    (version "2.1.1")
     (source
      (origin
        (method git-fetch)
@@ -1243,7 +1243,7 @@ replacement for the syslog() call, but retains its ease of use.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1syh3lx58q6izzgmpq8pj4j5aw6qr5nzplnmk42f2alrw38sprd5"))))
+         "1nyyi28p9jm3gdp3zzxnn8bhsy1bq2zrm3rxdp2hf16q5h1rfhx6"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -1306,9 +1306,6 @@ avoiding distractions when studying code that uses @code{#ifdef} heavily for
 portability.")
     (license (list license:bsd-2        ;all files except...
                    license:bsd-3))))    ;...the unidef.1 manual page
-
-(define-deprecated/public-alias byacc
-  (@ (gnu packages compiler-tools) byacc))
 
 (define-public argparse
   (package
@@ -1669,7 +1666,7 @@ Telemetry Transport (MQTT) publish-subscribe messaging protocol.")
 (define-public mimalloc
   (package
     (name "mimalloc")
-    (version "3.5.3")
+    (version "3.7.1")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -1678,7 +1675,7 @@ Telemetry Transport (MQTT) publish-subscribe messaging protocol.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1d92pi0y5255y1iwrliij8a7v1f2dpbg3h4f4mbzbnqismcwqqhs"))))
+                "0gvc8k5hmijkfi28vv6kcvrrvj39rnrzm8grfr4rgvglfi6lim3n"))))
     (build-system cmake-build-system)
     (arguments
      `(#:build-type "Release"

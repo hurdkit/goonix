@@ -239,7 +239,7 @@ it.")
 (define-public trealla
   (package
     (name "trealla")
-    (version "3.15.3")
+    (version "4.1.32")
     (source
      (origin
        (method git-fetch)
@@ -248,7 +248,7 @@ it.")
           (url "https://github.com/trealla-prolog/trealla")
           (commit (string-append "v" version))))
        (sha256
-        (base32 "0rimzbs14848j4l81xa1mlhw9fprrznl55xws2h0nm53553flf1r"))
+        (base32 "1k2k474pmn7ld93rc2p9lgsif0qngczhamvls255kqgiz8lr7jmb"))
        (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (inputs
@@ -278,6 +278,14 @@ it.")
                  (string-append "v" #$version)))))
           (add-after 'unpack 'fix-paths
             (lambda* (#:key inputs #:allow-other-keys)
+              (substitute* "tests/sundry/process_create_path.pl"
+                (("/bin/")
+                 (string-append
+                  (dirname (search-input-file inputs "bin/sh"))
+                  "/")))
+              (substitute* "tests/issues/test1186c.pl"
+                (("/bin/sh")
+                 (search-input-file inputs "bin/sh")))
               (substitute* "library/curl.pl"
                 (("libcurl\\.so")
                  (search-input-file inputs "lib/libcurl.so")))

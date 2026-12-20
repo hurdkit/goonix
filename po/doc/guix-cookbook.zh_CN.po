@@ -9,16 +9,16 @@ msgid ""
 msgstr ""
 "Project-Id-Version: guix manual checkout\n"
 "Report-Msgid-Bugs-To: bug-guix@gnu.org\n"
-"POT-Creation-Date: 2026-07-12 03:18+0000\n"
-"PO-Revision-Date: 2026-07-17 07:07+0000\n"
-"Last-Translator: Eugene_Cheng <eugene_cheng@noreply.codeberg.org>\n"
+"POT-Creation-Date: 2026-11-26 05:00+0000\n"
+"PO-Revision-Date: 2026-11-29 15:37+0000\n"
+"Last-Translator: pelzflorian <pelzflorian@noreply.codeberg.org>\n"
 "Language-Team: Chinese (Simplified Han script) <https://translate.codeberg.org/projects/guix/documentation-cookbook/zh_Hans/>\n"
 "Language: zh_CN\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
-"X-Generator: Weblate 2026.6.1\n"
+"X-Generator: Weblate 2026.11.2\n"
 
 msgid "@documentencoding UTF-8"
 msgstr ""
@@ -27,6 +27,9 @@ msgstr ""
 
 msgid "GNU Guix Cookbook"
 msgstr "GNU Guix 烹饪书"
+
+msgid "Copyright @copyright{} 2019, 2022 Ricardo Wurmus@* Copyright @copyright{} 2019 Efraim Flashner@* Copyright @copyright{} 2019 Pierre Neidhardt@* Copyright @copyright{} 2020 Oleg Pykhalov@* Copyright @copyright{} 2020 Matthew Brooks@* Copyright @copyright{} 2020 Marcin Karpezo@* Copyright @copyright{} 2020 Brice Waegeneire@* Copyright @copyright{} 2020 André Batista@* Copyright @copyright{} 2020 Christine Lemmer-Webber@* Copyright @copyright{} 2021 Joshua Branson@* Copyright @copyright{} 2022, 2023 Maxim Cournoyer@* Copyright @copyright{} 2023--2026 Ludovic Courtès@* Copyright @copyright{} 2023 Thomas Ieong@* Copyright @copyright{} 2023 Marek Felšöci@* Copyright @copyright{} 2023 Konrad Hinsen@* Copyright @copyright{} 2023 Philippe Swartvagher@* Copyright @copyright{} 2024 Florian Pelz@* Copyright @copyright{} 2025 45mg@* Copyright @copyright{} 2025 Gabriel Wicki*"
+msgstr "版权所有 @copyright{} 2019, 2022 Ricardo Wurmus@* 版权所有 @copyright{} 2019 Efraim Flashner@* 版权所有 @copyright{} 2019 Pierre Neidhardt@* 版权所有 @copyright{} 2020 Oleg Pykhalov@* 版权所有 @copyright{} 2020 Matthew Brooks@* 版权所有 @copyright{} 2020 Marcin Karpezo@* 版权所有 @copyright{} 2020 Brice Waegeneire@* 版权所有 @copyright{} 2020 André Batista@* 版权所有 @copyright{} 2020 Christine Lemmer-Webber@* 版权所有 @copyright{} 2021 Joshua Branson@* 版权所有 @copyright{} 2022, 2023 Maxim Cournoyer@* 版权所有 @copyright{} 2023--2026 Ludovic Courtès@* 版权所有 @copyright{} 2023 Thomas Ieong@* 版权所有 @copyright{} 2023 Marek Felšöci@* 版权所有 @copyright{} 2023 Konrad Hinsen@* 版权所有 @copyright{} 2023 Philippe Swartvagher@* 版权所有 @copyright{} 2024 Florian Pelz@* 版权所有 @copyright{} 2025 45mg@* 版权所有 @copyright{} 2025 Gabriel Wicki*"
 
 msgid "Permission is granted to copy, distribute and/or modify this document under the terms of the GNU Free Documentation License, Version 1.3 or any later version published by the Free Software Foundation; with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts.  A copy of the license is included in the section entitled ``GNU Free Documentation License''."
 msgstr "现允许根据 GNU 自由文档许可证第 1.3 版或自由软件基金会发布的任何更高版本的条款复制、分发和（或）修改本文件；没有不可变小节，没有封面文字，也没有封底文字。此许可证的副本包含在标题为“GNU 自由文档许可证”的部分内。"
@@ -52,8 +55,8 @@ msgstr "Top"
 msgid "This document presents tutorials and detailed examples for GNU@tie{}Guix, a functional package management tool written for the GNU system.  Please @pxref{Top,,, guix, GNU Guix reference manual} for details about the system, its API, and related concepts."
 msgstr "本文档提供 GNU@tie{}Guix 的教程与详细示例——这是一款专为 GNU 系统编写的功能性包管理工具。关于系统架构、应用程序接口及相关概念的具体说明，敬请查阅 @pxref{Top,,, guix.zh_CN, GNU Guix 参考手册}。"
 
-msgid "This manual is also available in Simplified Chinese (@pxref{Top,,, guix-cookbook.zh_CN, GNU Guix 烹饪书}), French (@pxref{Top,,, guix-cookbook.fr, Livre de recettes de GNU Guix}), German (@pxref{Top,,, guix-cookbook.de, GNU-Guix-Kochbuch}), Korean (@pxref{Top,,, guix-cookbook.ko, GNU Guix 쿡북}), Spanish (@pxref{Top,,, guix-cookbook.es, Libro de recetas de GNU Guix}), Italian (@pxref{Top,,, guix-cookbook.it, Ricettario di GNU Guix}), Brazilian Portuguese (@pxref{Top,,, guix-cookbook.pt_BR, Livro de receitas do GNU Guix}), Russian (@pxref{Top,,, guix-cookbook.ru, GNU Guix Рецепты}), Slovak (@pxref{Top,,, guix-cookbook.sk, Receptár GNU Guix}), and Swedish (@pxref{Top,,, guix-cookbook.sv, Kokbok för GNU Guix}).  If you would like to translate this document in your native language, consider joining @uref{https://translate.codeberg.org/projects/guix/documentation-cookbook, Weblate} (@pxref{Translating Guix,,, guix, GNU Guix Reference Manual})."
-msgstr "这个用户手册还提供英语版（@pxref{Top,,, guix-cookbook, GNU Guix Cookbook}）、法语版（@pxref{Top,,, guix-cookbook.fr, Livre de recettes de GNU Guix}）、德语版（@pxref{Top,,, guix-cookbook.de, GNU-Guix-Kochbuch}）、朝鲜语版 (@pxref{Top,,, guix-cookbook.ko, GNU Guix 쿡북})、西班牙语版（@pxref{Top,,, guix-cookbook.es, Libro de recetas de GNU Guix}）、意大利语版（@pxref{Top,,, guix-cookbook.it, Ricettario di GNU Guix}）、巴西葡萄牙语版（@pxref{Top,,, guix-cookbook.pt_BR, Livro de receitas do GNU Guix}）、俄语版（@pxref{Top,,, guix-cookbook.ru, GNU Guix Рецепты}）、斯洛伐克语版（@pxref{Top,,, guix-cookbook.sk, Receptár GNU Guix}）、与瑞典语版（@pxref{Top,,, guix-cookbook.sv, Kokbok för GNU Guix}）。如果你想把它翻译成你的母语，请考虑加入 @uref{https://translate.codeberg.org/projects/guix/documentation-cookbook, Weblate}（@pxref{翻译 Guix,,, guix.zh_CN, GNU Guix参考手册}）。"
+msgid "This manual is also available in Simplified Chinese (@pxref{Top,,, guix-cookbook.zh_CN, GNU Guix 烹饪书}), French (@pxref{Top,,, guix-cookbook.fr, Livre de recettes de GNU Guix}), German (@pxref{Top,,, guix-cookbook.de, GNU-Guix-Kochbuch}), Korean (@pxref{Top,,, guix-cookbook.ko, GNU Guix 쿡북}), Spanish (@pxref{Top,,, guix-cookbook.es, Libro de recetas de GNU Guix}), Italian (@pxref{Top,,, guix-cookbook.it, Ricettario di GNU Guix}), Brazilian Portuguese (@pxref{Top,,, guix-cookbook.pt_BR, Livro de receitas do GNU Guix}), Russian (@pxref{Top,,, guix-cookbook.ru, Книга рецептов GNU Guix}), Slovak (@pxref{Top,,, guix-cookbook.sk, Receptár GNU Guix}), and Swedish (@pxref{Top,,, guix-cookbook.sv, Kokbok för GNU Guix}).  If you would like to translate this document in your native language, consider joining @uref{https://translate.codeberg.org/projects/guix/documentation-cookbook, Weblate} (@pxref{Translating Guix,,, guix, GNU Guix Reference Manual})."
+msgstr "这个用户手册还提供英语版（@pxref{Top,,, guix-cookbook, GNU Guix Cookbook}）、法语版（@pxref{Top,,, guix-cookbook.fr, Livre de recettes de GNU Guix}）、德语版（@pxref{Top,,, guix-cookbook.de, GNU-Guix-Kochbuch}）、朝鲜语版 (@pxref{Top,,, guix-cookbook.ko, GNU Guix 쿡북})、西班牙语版（@pxref{Top,,, guix-cookbook.es, Libro de recetas de GNU Guix}）、意大利语版（@pxref{Top,,, guix-cookbook.it, Ricettario di GNU Guix}）、巴西葡萄牙语版（@pxref{Top,,, guix-cookbook.pt_BR, Livro de receitas do GNU Guix}）、俄语版（@pxref{Top,,, guix-cookbook.ru, Книга рецептов GNU Guix }）、斯洛伐克语版（@pxref{Top,,, guix-cookbook.sk, Receptár GNU Guix}）、与瑞典语版（@pxref{Top,,, guix-cookbook.sv, Kokbok för GNU Guix}）。如果你想把它翻译成你的母语，请考虑加入 @uref{https://translate.codeberg.org/projects/guix/documentation-cookbook, Weblate}（@pxref{翻译 Guix,,, guix.zh_CN, GNU Guix参考手册}）。"
 
 msgid "Scheme tutorials"
 msgstr "Scheme 教程"
@@ -336,6 +339,9 @@ msgstr "入门"
 
 msgid "Building with Guix"
 msgstr "用 Guix 构建"
+
+msgid "Going further"
+msgstr "进一步了解"
 
 msgid "packaging"
 msgstr "打包"
@@ -653,9 +659,6 @@ msgstr ""
 "git init\n"
 "git add my-hello.scm\n"
 "git commit -m \"First commit of my channel.\"\n"
-
-msgid "$ git clone https://git.guix.gnu.org/guix.git\n"
-msgstr "$ git clone https://git.guix.gnu.org/guix.git\n"
 
 msgid ""
 "  $ cd $GUIX_CHECKOUT\n"
@@ -1435,6 +1438,9 @@ msgstr ""
 
 msgid "# nmcli con add type bridge con-name br0 ifname br0\n"
 msgstr "# nmcli con add type bridge con-name br0 ifname br0\n"
+
+msgid "Important"
+msgstr "注意"
 
 msgid ""
 "(privileged-programs\n"

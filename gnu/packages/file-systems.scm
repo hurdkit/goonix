@@ -208,14 +208,14 @@ large and/or frequently changing (network) environment.")
 (define-public bindfs
   (package
     (name "bindfs")
-    (version "1.17.4")
+    (version "1.18.4")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://bindfs.org/downloads/bindfs-"
                                   version ".tar.gz"))
               (sha256
                (base32
-                "1k1xkyjk8ms11djbhlmykkzfbcids6ls5vpq7rhdnazcladszm3g"))))
+                "097ynbnhzacjra26cgi7fzq1z7z1f6in3m8fpf5k5ac7nymd0rij"))))
     (build-system gnu-build-system)
     (arguments
      ;; XXX: The tests have no hope of passing until there is a "nogroup"
@@ -467,7 +467,7 @@ is corrupted you'll lose the affected file(s) but not the whole back-up.")
 (define-public fscrypt
   (package
     (name "fscrypt")
-    (version "0.3.5")
+    (version "0.3.7")
     (source
      (origin
        (method git-fetch)
@@ -476,7 +476,7 @@ is corrupted you'll lose the affected file(s) but not the whole back-up.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "15b89g7imv4691aq16xn9q6nh6fcdldkxmvysc7igm6a8p1n6bai"))))
+        (base32 "1z99q13ff715185s6pgz3ddgf0g104byv4m8av96gnlmiypgjz6x"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -538,7 +538,7 @@ modifying encrypted directories.")
 (define-public fscryptctl
   (package
     (name "fscryptctl")
-    (version "1.2.0")
+    (version "1.3.0")
     (source
      (origin
        (method git-fetch)
@@ -547,7 +547,7 @@ modifying encrypted directories.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "15zbmh9jlhqbai7lcaqyvymrjjcdi0l9zli9j51skwap59sq9jz6"))))
+        (base32 "1bdlg7k1fr2w7wj3vb066x1wr7irs9v0srxm19vfm6c7wa5269ri"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -612,7 +612,7 @@ significantly increases the risk of irreversible data loss!")
 (define-public gocryptfs
   (package
     (name "gocryptfs")
-    (version "2.6.1")
+    (version "2.7.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -621,7 +621,7 @@ significantly increases the risk of irreversible data loss!")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "09cmvfjkv0nazw52f9vxf4br75wlyng81s6vslk5zqydlrqwa0mr"))))
+                "0sb5qr30ahgqbwipwq57z2v2q0wrfd8i8k5fj3djq8b5ldqw3fvk"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -677,6 +677,7 @@ significantly increases the risk of irreversible data loss!")
                     go-golang-org-x-crypto
                     go-golang-org-x-sys
                     go-golang-org-x-term
+                    go-golang-org-x-text
                     openssl
                     pkg-config))
     (inputs (list
@@ -1042,58 +1043,6 @@ performance and other characteristics.")
 Extensible File Allocation Table} file systems.  Included are
 @command{mkfs.exfat} to create (format) new exFAT file systems, and
 @command{fsck.exfat} to check their consistency and repair them.")
-    (license license:gpl2+)))
-
-(define-public httpfs2
-  (package
-    (name "httpfs2")
-    (version "0.1.5")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (string-append "mirror://sourceforge/httpfs/httpfs2/"
-                           "httpfs2-" version ".tar.gz"))
-       (sha256
-        (base32
-         "1h8ggvhw30n2r6w11n1s458ypggdqx6ldwd61ma4yd7binrlpjq1"))))
-    (build-system gnu-build-system)
-    (native-inputs
-     (list asciidoc docbook-xml libxml2 libxslt pkg-config))
-    (inputs
-     (list fuse-2 gnutls))
-    (arguments
-     (list #:phases
-           #~(modify-phases %standard-phases
-               (delete 'configure)      ; no configure script
-               (replace 'install
-                 ;; There's no ‘install’ target. Install all variants manually.
-                 (lambda _
-                   (let* ((bin (string-append #$output "/bin"))
-                          (man1 (string-append #$output "/share/man/man1")))
-                     (mkdir-p bin)
-                     (mkdir-p man1)
-                     (for-each
-                      (lambda (variant)
-                        (let ((man1-page (string-append variant ".1")))
-                          (install-file variant bin)
-                          (install-file man1-page man1)))
-                      (list "httpfs2"
-                            "httpfs2-mt"
-                            "httpfs2-ssl"
-                            "httpfs2-ssl-mt"))))))
-           #:make-flags
-           #~(list (string-append "CC=" #$(cc-for-target)))
-           #:parallel-build? #f         ; can result in missing man pages
-           #:tests? #f))                ; no tests
-    (home-page "https://sourceforge.net/projects/httpfs/")
-    (synopsis "Mount remote files over HTTP")
-    (description "httpfs2 is a @code{fuse} file system for mounting any
-@dfn{HyperText} (HTTP or HTTPS) URL.  It uses HTTP/1.1 byte ranges to request
-arbitrary bytes from the web server, without needing to download the entire
-file.  This is particularly useful with large archives such as ZIP files and
-ISO images when you only need to inspect their contents or extract specific
-files.  Since the HTTP protocol itself has no notion of directories, only a
-single file can be mounted.")
     (license license:gpl2+)))
 
 (define-public jfsutils
@@ -1664,7 +1613,7 @@ with the included @command{xfstests-check} helper.")
 (define-public zfs
   (package
     (name "zfs")
-    (version "2.4.4")
+    (version "2.4.5")
     (outputs '("out" "module" "src"))
     (source
      (origin
@@ -1673,7 +1622,7 @@ with the included @command{xfstests-check} helper.")
                            "/download/zfs-" version
                            "/zfs-" version ".tar.gz"))
        (sha256
-        (base32 "1cf893wgqbn93ms3g38ixc0h4lv6mn0hx9lmi9hp3k1pbbap0g1a"))))
+        (base32 "1v6zsgqp95ngbcgajp57s2q66xadznjyarcjzqjhhzj5qj998yyn"))))
     (build-system linux-module-build-system)
     (arguments
      (list
@@ -2221,7 +2170,7 @@ while working with large number of files.")
 (define-public squashfuse
   (package
     (name "squashfuse")
-    (version "0.6.1")
+    (version "0.6.5")
     (source
      (origin
        (method git-fetch)
@@ -2230,7 +2179,7 @@ while working with large number of files.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "16ds2xlk6hb5cggi6di8s0aalir3mrx7rk24rw5daad1xw4dbq0y"))))
+        (base32 "0v4d4jblf32c9j9rsyx88gx9finjyka7y8cqpsa7n7c5gz2s5vaj"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -2242,7 +2191,7 @@ while working with large number of files.")
                 (("pkg-config")
                  #$(pkg-config-for-target))))))))
     (native-inputs (list autoconf automake libtool pkg-config))
-    (inputs (list attr fuse-2 xz zlib `(,zstd "lib")))
+    (inputs (list attr fuse xz zlib (list zstd "lib")))
     (home-page "https://github.com/vasi/squashfuse")
     (synopsis "Fuse filesystem to mount squashfs archives")
     (description
@@ -2384,7 +2333,7 @@ and rewritable media that wears out (DVD/CD-RW).")
 (define-public fuse-overlayfs
   (package
     (name "fuse-overlayfs")
-    (version "1.13")
+    (version "1.18")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -2392,7 +2341,7 @@ and rewritable media that wears out (DVD/CD-RW).")
                     (commit (string-append "v" version))))
               (sha256
                (base32
-                "03gqb4czswqhx6zrv9jj88mf3mczk4m7azcjgr785c2lmga442ly"))
+                "1h9zpb71zc5b0l4gnq9w1ldw056xkc6i6j6lz1jpwr3bl8lcbkjj"))
               (file-name (git-file-name name version))))
     (build-system gnu-build-system)
     (native-inputs

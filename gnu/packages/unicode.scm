@@ -94,13 +94,25 @@ renderer.")
     (arguments
      '(#:install-plan
        '(("." "share/ucd/"))))
-    (home-page "https://www.unicode.org")
+    (home-page "https://home.unicode.org")
     (synopsis "Unicode Character Database")
     (description
      "The @dfn{Unicode Character Database} (UCD) consists of a number of data
 files listing Unicode character properties and related data.  It also includes
 test data for conformance to several important Unicode algorithms.")
     (license unicode)))
+
+(define-public ucd-17
+  (package
+    (inherit ucd)
+    (version "17.0.0")
+    (source
+     (origin
+       (sha256
+        (base32 "13njcfr7wnsgy6s98z20z0zfl228xv0a2b89rqb3ka9fkf8d2ri0"))
+       (method url-fetch/zipbomb)
+       (uri (string-append "https://www.unicode.org/Public/" version
+                           "/UCD.zip"))))))
 
 (define (unicode-emoji-file name version hash)
   (origin
@@ -143,7 +155,7 @@ test data for conformance to several important Unicode algorithms.")
         ,(unicode-emoji-file
           "zwj-sequences" version
           "0mqfzcz1ka78jjk8gk6bfywq4ldmj26rri08zsdqzkfgr8ys0xls"))))
-    (home-page "https://www.unicode.org")
+    (home-page "https://home.unicode.org")
     (synopsis "Unicode Emoji data")
     (description
      "This package includes data files listing characters and sequences, that
@@ -210,7 +222,7 @@ Unicode Technological Standard #51.")
     (arguments
      '(#:install-plan
        '(("common" "share/unicode/cldr/"))))
-    (home-page "https://www.unicode.org")
+    (home-page "https://home.unicode.org")
     (synopsis "Locale data repository")
     (description
      "The Unicode Common Locale Data Repository (CLDR) is a large repository
@@ -221,5 +233,35 @@ of locale data, including among others
 @item name translations,
 @item and various information on languages, scripts and country-specific
   conventions.
+@end itemize\n")
+    (license unicode)))
+
+(define-public unihan
+  (package
+    (name "unihan")
+    (version "18.0.0")
+    (source
+     (origin
+       (sha256
+        (base32 "0gnlccf742g1rkym9a3vydm8hlvscvqph2c4k9r52r333yffm4sc"))
+       (method url-fetch/zipbomb)
+       (uri (string-append "https://www.unicode.org/Public/" version
+                           "/ucd/Unihan.zip"))))
+    (build-system copy-build-system)
+    (arguments
+     '(#:install-plan
+       '(("." "share/unihan/"))))
+    (home-page "https://home.unicode.org")
+    (synopsis "Database for unified Han characters")
+    (description
+     "The Unihan database provides information about all of the unified
+Han characters encoded in the Unicode Standard, including
+
+@itemize
+@item mappings to various national and industry standards,
+@item indices into standard dictionaries,
+@item encoded variants,
+@item pronunciations in various languages; and
+@item an English definition.
 @end itemize\n")
     (license unicode)))

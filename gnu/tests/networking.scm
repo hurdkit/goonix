@@ -36,11 +36,13 @@
   #:use-module (guix store)
   #:use-module (guix monads)
   #:use-module (guix modules)
+  #:use-module (guix scripts system reconfigure)
   #:use-module (gnu packages admin)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages dns)
   #:use-module (gnu packages linux)
   #:use-module (gnu packages networking)
+  #:use-module (gnu packages ntp)
   #:use-module (gnu packages guile)
   #:use-module (gnu services shepherd)
   #:use-module (ice-9 match)
@@ -49,9 +51,11 @@
             %test-static-networking-advanced
             %test-network-manager
             %test-network-manager-dnsmasq
+            %test-network-manager-declarative-connections
             %test-inetd
             %test-openvswitch
             %test-dhcpd
+            %test-chronyd
             %test-dhcpcd
             %test-dnsmasq
             %test-tor
@@ -501,6 +505,125 @@ passed an invalid device.")
                                     (guix combinators)))))
        (run-network-manager-dnsmasq-test (virtual-machine os))))))
 
+(define (run-network-manager-declarative-connections-test)
+  (define (make-os ip)
+    (marionette-operating-system
+     (simple-operating-system
+      (service network-manager-service-type
+               (network-manager-configuration
+                 (connections
+                  `(("static-connection.nmconnection" .
+                     ,(string-append "[connection]\n"
+                                     "id=static-connection\n"
+                                     "interface-name=eth0\n"
+                                     "type=ethernet\n"
+                                     "[ipv4]\n"
+                                     "method=manual\n"
+                                     "address=" ip "\n"
+                                     "gateway=10.0.2.2\n"))))))
+      (service wpa-supplicant-service-type))
+     #:imported-modules '((gnu services herd)
+                          (guix combinators))))
+
+  (define os (make-os "10.0.2.123"))
+  (define alternate-os (make-os "10.0.2.234"))
+
+  (define vm (virtual-machine os))
+
+  (define test
+    (with-imported-modules '((gnu build marionette)
+                             (guix build syscalls))
+      #~(begin
+          (use-modules (gnu build marionette)
+                       (guix build syscalls)
+                       (srfi srfi-64))
+
+          (define marionette
+            (make-marionette
+             '(#$vm "-nic" "user,model=virtio-net-pci")))
+
+          (test-runner-current (system-test-runner #$output))
+          (test-begin "network-manager-declarative-connections")
+
+          (test-assert "service is up"
+            (marionette-eval
+             '(begin
+                (use-modules (gnu services herd))
+                (start-service 'NetworkManager))
+             marionette))
+
+          (test-assert "network interfaces"
+            (marionette-eval
+             '(begin
+                (use-modules (guix build syscalls))
+                (network-interface-names))
+             marionette))
+
+          (test-equal "address of eth0"
+            "10.0.2.123"
+            (marionette-eval
+             '(let* ((sock (socket AF_INET SOCK_STREAM 0))
+                     (addr (network-interface-address sock "eth0")))
+                (close-port sock)
+                (inet-ntop (sockaddr:fam addr) (sockaddr:addr addr)))
+             marionette))
+
+          (test-equal "netmask of eth0"
+            "255.255.255.0"
+            (marionette-eval
+             '(let* ((sock (socket AF_INET SOCK_STREAM 0))
+                     (mask (network-interface-netmask sock "eth0")))
+                (close-port sock)
+                (inet-ntop (sockaddr:fam mask) (sockaddr:addr mask)))
+             marionette))
+
+          (test-equal "eth0 is up"
+            IFF_UP
+            (marionette-eval
+             '(let* ((sock  (socket AF_INET SOCK_STREAM 0))
+                     (flags (network-interface-flags sock "eth0")))
+                (logand flags IFF_UP))
+             marionette))
+
+          (test-assert "reconfigure"
+            (marionette-eval
+             '(primitive-load #$(switch-system-program alternate-os))
+             marionette))
+
+          (test-assert "reset connection"
+            (marionette-eval
+             '(zero? (system* "nmcli" "connection" "up" "static-connection"))
+             marionette))
+
+          (test-equal "updated address of eth0"
+            "10.0.2.234"
+            (marionette-eval
+             '(let* ((sock (socket AF_INET SOCK_STREAM 0))
+                     (addr (network-interface-address sock "eth0")))
+                (close-port sock)
+                (inet-ntop (sockaddr:fam addr) (sockaddr:addr addr)))
+             marionette))
+
+          (test-assert "service is down"
+            (marionette-eval
+             '(stop-service 'NetworkManager)
+             marionette))
+
+          (test-assert "reconfigure while service is down"
+            (marionette-eval
+             '(primitive-load #$(switch-system-program os))
+             marionette))
+
+          (test-end))))
+
+  (gexp->derivation "network-manager-declarative-connections" test))
+
+(define %test-network-manager-declarative-connections
+  (system-test
+   (name "network-manager-declarative-connections")
+   (description "Test the 'network-manager' service connections option.")
+   (value (run-network-manager-declarative-connections-test))))
+
 
 ;;;
 ;;; Inetd.
@@ -835,6 +958,77 @@ port 7, and a dict service on port 2628."
    (description "Test a running dnsmasq daemon configuration.")
    (value (run-dnsmasq-test))))
 
+
+;;;
+;;; chronyd.
+;;;
+
+(define %chronyd-os
+  (let ((base-os
+          (simple-operating-system
+            (service dhcpcd-service-type)
+            (service chronyd-service-type
+                     (chronyd-configuration
+                       (command-port 2342)
+                       (pool
+                         (list
+                           (chronyd-server
+                             (host-name "pool.ntp.org")
+                             (iburst? #t)))))))))
+    (operating-system
+      (inherit base-os)
+      (packages
+        (append (list chrony)
+                (operating-system-packages base-os))))))
+
+(define (run-chronyd-test)
+  "Run tests in %chronyd-os with a running chronyd daemon."
+  (define os
+    (marionette-operating-system
+     %chronyd-os
+     #:imported-modules '((gnu services herd))))
+
+  (define vm
+    (virtual-machine os))
+
+  (define test
+    (with-imported-modules '((gnu build marionette))
+      #~(begin
+          (use-modules (srfi srfi-64)
+                       (gnu build marionette))
+          (define marionette
+            (make-marionette (list #$vm)))
+
+          (test-runner-current (system-test-runner #$output))
+          (test-begin "chronyd")
+
+          (test-assert "service is running"
+            (marionette-eval
+             '(begin
+                (use-modules (gnu services herd))
+
+                ;; Make sure the 'chronyc' command is found.
+                (setenv "PATH" "/run/current-system/profile/bin")
+
+                (start-service 'chronyd))
+             marionette))
+
+          (test-equal "chronyd remote control works"
+            0
+            (marionette-eval
+              '(status:exit-val
+                 (system* "chronyc" "tracking"))
+              marionette))
+
+          (test-end))))
+
+  (gexp->derivation "chronyd-test" test))
+
+(define %test-chronyd
+  (system-test
+   (name "chronyd")
+   (description "Test that the chronyd works.")
+   (value (run-chronyd-test))))
 
 
 ;;;

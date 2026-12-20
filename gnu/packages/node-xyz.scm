@@ -27,11 +27,17 @@
 ;;; along with GNU Guix.  If not, see <http://www.gnu.org/licenses/>.
 
 (define-module (gnu packages node-xyz)
+  #:use-module (gnu packages)
   #:use-module (gnu packages base) ; sed
+  #:use-module (gnu packages llvm)
   #:use-module (gnu packages sqlite)
+  #:use-module (gnu packages node)
   #:use-module (gnu packages python)
+  #:use-module (gnu packages rust)
   #:use-module (gnu packages web) ; node-esbuild
+  #:use-module (guix build-system cargo)
   #:use-module (guix build-system copy)
+  #:use-module (guix build utils)
   #:use-module (guix build-system node)
   #:use-module ((guix build-system pyproject) #:select (pypi-uri))
   #:use-module (guix download)
@@ -106,6 +112,52 @@
     (synopsis "Javascript-based Javascript parser")
     (description "Acornjs is a Javascript parser with many options and an
 architecture supporting plugins.")
+    (license license:expat)))
+
+(define-public node-acorn-import-attributes
+  (package
+    (name "node-acorn-import-attributes")
+    (version "1.9.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/xtuc/acorn-import-attributes")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "02h5q37106f9paj3b64marvgy214723gdz8sby8077x7qbifcqgc"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies))))
+          (replace 'build
+            (lambda _
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--external:acorn"
+                      "--outfile=lib/index.js")
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=esm"
+                      "--external:acorn"
+                      "--outfile=lib/index.mjs"))))))
+    (native-inputs (list node-esbuild))
+    (inputs (list node-acorn))
+    (home-page "https://github.com/xtuc/acorn-import-attributes")
+    (synopsis "Support for import assertions in acorn")
+    (description "This package provides a module plugin that can be used
+to extend the Acorn Parser class.")
     (license license:expat)))
 
 (define-public node-addon-api
@@ -562,6 +614,45 @@ on buffers for use with WebSocket implementations.  It provides efficient
 buffer masking and unmasking operations.")
     (license license:expat)))
 
+(define-public node-bundt
+  (package
+    (name "node-bundt")
+    (version "1.1.5")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lukeed/bundt")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0n228saf3gqcg95864bdb9i0mvsl65i66v7gx9rjndhlanssypwz"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies)))))))
+    (inputs
+     (list node-terser
+           node-rewrite-imports
+           node-mk-dirs
+           node-kleur))
+    (home-page "https://github.com/lukeed/bundt")
+    (synopsis "Simple bundler for modules")
+    (description
+     "This package provides a bundler for modules with some features:
+
+@itemize
+@item Release CommonJS, ES Module, and UMD targets.
+@item Easily configured through @code{package.json}.
+@item Optionally control Terser settings.
+@end itemize")
+    (license license:expat)))
+
 (define-public node-chalk
   (package
     (name "node-chalk")
@@ -721,6 +812,21 @@ Node.js console output.")
     (description "This package provides a way for building command-line
 interfaces in Node.js.")
     (license license:expat)))
+
+(define-public node-commander-2
+  (package
+    (inherit node-commander)
+    (name "node-commander")
+    (version "2.20.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/tj/commander.js")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "01a0alfi2djch82q5alw9lywz0x2l3hxs0ph93az0nhfh64gpwx1"))))))
 
 (define-public node-concat-map
   (package
@@ -1689,6 +1795,36 @@ URI to a file path.  It accepts a @code{file:} URI and returns a file path
 suitable for use with the @code{fs} module functions.")
     (license license:expat)))
 
+(define-public node-flru
+  (package
+    (name "node-flru")
+    (version "1.0.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lukeed/flru")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1kvk74z4wqpw68z8z6lwjsx42qxqi2m54a60gfq8q485dy7ihjrz"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies)))))))
+    (native-inputs (list node-bundt))
+    (home-page "https://github.com/lukeed/flru")
+    (synopsis "Least Recently Used (LRU) cache")
+    (description
+     "This package provides an @acronym{LRU, Least Recently Used} cache.  The @code{flru}
+cache stores active and inactive keys instead of purging them, improving performance.")
+    (license license:expat)))
+
 (define-public node-glob
   (package
     (name "node-glob")
@@ -2071,6 +2207,38 @@ that connects to a specified HTTP or HTTPS proxy server, and can be used with
 the built-in https module.")
     (license license:expat)))
 
+(define-public node-is-reference
+  (package
+    (name "node-is-reference")
+    (version "3.0.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/Rich-Harris/is-reference")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "17ibrhq98lbax9zm57jczq0ssphdw4qryfz45carydfca86z9awf"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies)))))))
+    (inputs (list node-types-estree))
+    (home-page "https://github.com/Rich-Harris/is-reference")
+    (synopsis "Utility for determining whether an AST node is a reference")
+    (description
+     "This package provides a method to determinate if an @acronym{AST, Abstract
+Syntax Tree} node is a reference.  E.g. in @code{var foo} and  @code{var obj =
+@{ foo: 1 @}}, both @code{foo} are @code{Identifier}, but just the first case is
+a reference.  They must therefore be treated differently for scope analysis.")
+    (license license:expat)))
+
 (define-public node-jpeg-js
   (package
     (name "node-jpeg-js")
@@ -2232,6 +2400,81 @@ Uses fs.stat.")
     (home-page (git-reference-url (origin-uri source)))
     (license license:isc)))
 
+(define-public node-jridgewell-sourcemap-codec
+  (package
+    (name "node-jridgewell-sourcemap-codec")
+    (version "1.6.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/jridgewell/sourcemaps")
+             (commit (string-append "sourcemap-codec/" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1vlzqh2ndbrjga554z7ah8a9hkdm35ic3vy9j0d9dvq3ncwf065c"))
+       (snippet
+        #~(begin
+            (use-modules (guix build utils))
+            (delete-all-but "packages" "sourcemap-codec")
+            (delete-all-but "." "packages")
+            (copy-recursively "packages/sourcemap-codec" "./")
+            (delete-file-recursively "packages")
+            (substitute* "tsconfig.json"
+              (("\"extends\": \"../../tsconfig.json\"," all)
+               (string-append "// " all)))))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies))))
+          (replace 'build
+            (lambda* (#:key inputs #:allow-other-keys)
+              (invoke "esbuild"
+                      "src/sourcemap-codec.ts"
+                      "--bundle"
+                      "--platform=node"
+                      "--target=es2015"
+                      "--format=esm"
+                      "--outfile=dist/sourcemap-codec.mjs")
+              (invoke "esbuild"
+                      "src/sourcemap-codec.ts"
+                      "--bundle"
+                      "--platform=node"
+                      "--target=es2015"
+                      "--format=cjs"
+                      "--outfile=dist/sourcemap-codec.umd.js")
+              (invoke "tsc" "src/sourcemap-codec.ts"
+                      "--declaration"
+                      "--emitDeclarationOnly"
+                      "--declarationDir" "types"
+                      "--esModuleInterop"
+                      "--allowSyntheticDefaultImports"
+                      "--module" "esnext"
+                      "--moduleResolution" "bundler"
+                      "--target" "es2015"
+                      "--lib" "es2015,dom"
+                      "--strict"
+                      "--typeRoots" (search-input-directory
+                                     inputs
+                                     "/lib/node_modules/@types")
+                      "--types" "node"
+                      "--ignoreConfig")
+              (copy-file "types/sourcemap-codec.d.ts" "types/sourcemap-codec.d.cts")
+              (copy-file "types/sourcemap-codec.d.ts" "types/sourcemap-codec.d.mts"))))))
+    (native-inputs (list node-esbuild node-types-node node-typescript))
+    (inputs (list node-types-node))
+    (home-page
+     "https://github.com/jridgewell/sourcemaps/tree/main/packages/sourcemap-codec")
+    (synopsis "Encode/decode sourcemap mappings")
+    (description "This package makes the encode/decode process of @{mapping} property
+of a @code{sourcemap} slightly easier.")
+    (license license:expat)))
+
 (define-public node-jsonc-parser
   (package
     (name "node-jsonc-parser")
@@ -2382,6 +2625,78 @@ running inside Windows Subsystem for Linux.")
 JavaScript.")
     (license license:expat)))
 
+(define-public node-kleur
+  (package
+    (name "node-kleur")
+    (version "4.1.5")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lukeed/kleur")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1l8qaaz1j8038idkvq1a0vnfwb59d1vw0qih9kpr0cbcil79fgs9"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies)))))))
+    (home-page "https://github.com/lukeed/kleur")
+    (synopsis
+     "Node.js library for formatting terminal text with ANSI colors")
+    (description
+     "This package provides a Node.js library for formatting terminal text
+with ANSI colors.  With some features:
+@itemize
+@item No dependencies;
+@item Supports nested and chained colors;
+@item No @code{String.prototype} modifications;
+@item Conditional color support.
+@end itemize")
+    (license license:expat)))
+
+(define-public node-locate-character
+  (package
+    (name "node-locate-character")
+    (version "3.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/Rich-Harris/locate-character")
+             (commit (string-append "v" version))))
+       (sha256
+        (base32 "1c8gvfrfwx63rr0fmimarq1mnz40qma79y2ksbv8c45z3jx3cjxw"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies))))
+          (replace 'build
+            (lambda _
+              (invoke "tsc" "src/index.js" "src/types.d.ts"
+                      "--allowJs" "--checkJs"
+                      "--declaration" "--emitDeclarationOnly"
+                      "--outDir" "types"
+                      "--ignoreConfig"))))))
+    (native-inputs (list node-typescript))
+    (home-page "https://github.com/Rich-Harris/locate-character")
+    (synopsis "Get character indexes in a string")
+    (description
+     "This package provides a method to get the line and column index number
+of a specific character in a string.")
+    (license license:expat)))
+
 (define-public node-long-stack-traces
   (package
     (name "node-long-stack-traces")
@@ -2462,6 +2777,57 @@ Specify a max number of the most recently used items that you want to keep, and
 this cache will keep that many of the most recently accessed items.")
     (home-page (git-reference-url (origin-uri source)))
     (license license:isc)))
+
+(define-public node-magic-string
+  (package
+    (name "node-magic-string")
+    (version "0.27.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/rich-harris/magic-string")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0wn9hnyg122l3basy2b2avkwcrwdmh972iavh29hl4hgk81qv5j9"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json"
+                (delete-dev-dependencies)
+                (replace-json-fields '((("exports" ".") .
+                                        (("types" .  "./index.d.ts")
+                                         ("import" . "./dist/magic-string.es.mjs")
+                                         ("require" . "./dist/magic-string.cjs.js"))))))))
+          (replace 'build
+            (lambda _
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--external:@jridgewell/sourcemap-codec"
+                      "--outfile=dist/magic-string.cjs.js")
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=esm"
+                      "--external:@jridgewell/sourcemap-codec"
+                      "--outfile=dist/magic-string.es.mjs"))))))
+    (native-inputs (list node-esbuild))
+    (inputs (list node-jridgewell-sourcemap-codec))
+    (home-page "https://github.com/rich-harris/magic-string")
+    (synopsis "Modify strings and generate sourcemaps")
+    (description "This package provides a utility for manipulating strings and
+generating source maps from source code.")
+    (license license:expat)))
 
 (define-public node-mersenne
   (package
@@ -2741,6 +3107,64 @@ This is not a through or through2 stream. It doesn't transform the data, it just
               (for-each (cut install-file <> "output")
                         (list "LICENSE" "package.json" "README.md"))
               (chdir "output"))))))))
+
+(define-public node-mk-dirs
+  (package
+    (name "node-mk-dirs")
+    (version "3.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lukeed/mk-dirs")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1vfdf2w1wg4r2gxqmdwmjysz5l17rxa8cv285g1va70ci0kvsgx8"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies))))
+          ;; We need to substitute bundt to build async and sync files
+          ;; as distributed in original tarball: index.js and index.mjs.
+          (replace 'build
+            (lambda _
+              (invoke "esbuild"
+                      "src/async.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--outfile=dist/index.js")
+              (invoke "esbuild"
+                      "src/async.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=esm"
+                      "--outfile=dist/index.mjs")
+              (invoke "esbuild"
+                      "src/sync.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--outfile=sync/index.js")
+              (invoke "esbuild"
+                      "src/sync.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=esm"
+                      "--outfile=sync/index.mjs"))))))
+    (native-inputs (list node-esbuild))
+    (home-page "https://github.com/lukeed/mk-dirs")
+    (synopsis "Make directories recursively")
+    (description
+     "This package provides a utility to make a directory and its parents,
+recursively.  It is like @code{mkdir -p} command for JavaScript.")
+    (license license:expat)))
 
 (define-public node-mkdirp
   (package
@@ -3654,6 +4078,59 @@ resolve all imports.")
 operations.")
     (license license:expat)))
 
+(define-public node-rewrite-imports
+  (package
+    (name "node-rewrite-imports")
+    (version "3.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/lukeed/rewrite-imports")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0bji1dpjaiqgfx6c2amx7896mx98rgdain0234avlby9ya9h471j"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json" (delete-dev-dependencies))))
+          (replace 'build
+            (lambda _
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--outfile=dist/index.js")
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=esm"
+                      "--outfile=dist/index.mjs")
+              (invoke "esbuild"
+                      "src/index.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=iife"
+                      "--global-name=rewriteImports"
+                      "--minify"
+                      "--outfile=dist/index.min.js"))))))
+    (native-inputs (list node-esbuild))
+    (home-page "https://github.com/lukeed/rewrite-imports")
+    (synopsis
+     "Utility to rewrite statements via RegExp")
+    (description
+     "This package provides a utility to rewrite @code{import} statements into
+@code{require()} calls, using regular expressions.")
+    (license license:expat)))
+
 (define-public node-safe-buffer
   (package
     (name "node-safe-buffer")
@@ -4246,52 +4723,88 @@ connection.")))
 (define-public node-source-map
   (package
     (name "node-source-map")
-    (version "0.6.1")
-    (source (origin
-      (method git-fetch)
-      (uri (git-reference
-        (url "https://github.com/mozilla/source-map")
-        (commit version)))
-      (file-name (git-file-name name version))
-      (sha256
-        (base32 "0q8qaddi05387y8f58q0xlj7fjxf4mkymmir7wd9c5imqqs378md"))
-      (modules '((guix build utils)))
-      (snippet #~(begin
-        (delete-file-recursively "dist")))))
-    (build-system node-build-system)
-    (native-inputs (list esbuild))
-    (arguments (list
-      #:modules '((guix build node-build-system)
-                  (guix build json-utils)
-                  (guix build utils)
-                  (ice-9 match)
-                  (json))
-      #:phases #~(modify-phases %standard-phases
-        (add-before 'patch-dependencies 'modify-package (lambda _
-          (modify-json
-            (delete-dev-dependencies)
-            (replace-json-fields
-             (list (cons "scripts.test" "node test/run-tests.js"))))))
-        (replace 'build (lambda _
-          (for-each
-            (match-lambda ((name parameters)
-              (apply invoke (append
-                (list
-                  "esbuild"
-                  "source-map.js"
-                  "--bundle"
-                  "--format=iife"
-                  "--global-name=sourceMap"
-                  (string-append "--outfile=dist/source-map" name ".js"))
-                parameters))))
-            (list
-              (list "" (list))
-              (list ".min" (list "--sourcemap" "--minify")))))))))
+    (version "0.7.6")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/mozilla/source-map")
+             (commit version)
+             ;; Download cargo submodule to compile mappings.wasm
+             ;; Also download submodules for test, they are WIP
+             (recursive? #t)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1l07f5389wr64nn2mdv05jgf5ng78ksa7vbw42s9drlix8biddl6"))
+       (patches (search-patches "node-source-map-fix-mapping-callback.patch"))
+       (snippet
+        #~(delete-file "lib/mappings.wasm"))))
+    (build-system cargo-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:imported-modules (append %copy-build-system-modules
+                                 %cargo-build-system-modules)
+      #:modules '((guix build cargo-build-system)
+                  ((guix build copy-build-system) #:prefix copy:)
+                  (guix build utils))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'chdir-to-wasm-api
+            (lambda _
+              (chdir "wasm-mappings/source-map-mappings-wasm-api")))
+          (add-after 'configure 'configure-target
+            (lambda* (#:key inputs outputs #:allow-other-keys)
+              (let ((sysroot
+                     (assoc-ref inputs
+                                "rust-sysroot-for-wasm32-unknown-unknown")))
+                (mkdir-p ".cargo")
+                (with-atomic-file-replacement ".cargo/config"
+                  (lambda (in out)
+                    (display (string-append "\
+[target.wasm32-unknown-unknown]
+linker = 'lld'
+
+[build]
+target = ['wasm32-unknown-unknown']
+") out)
+                    (dump-port in out)))
+                (setenv "RUSTFLAGS" (string-append "--sysroot " sysroot)))))
+          (replace 'build
+            (lambda _
+              (invoke "python3" "./build.py"
+                      "--no-wasm-gc"
+                      "--no-wasm-snip"
+                      "-o" "../../lib/mappings.wasm")))
+          (add-after 'package 'return-to-top-directory
+            (lambda _
+              (chdir "../../")))
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys)
+              (when tests?
+                (invoke "node" "test/run-tests.js"))))
+          (replace 'install
+            (lambda args
+              (apply (assoc-ref copy:%standard-phases 'install)
+                     #:install-plan
+                     `(("lib" "lib/node_modules/source-map/lib")
+                       ("source-map.js" "lib/node_modules/source-map/")
+                       ("source-map.d.ts" "lib/node_modules/source-map/")
+                       ("package.json" "lib/node_modules/source-map/")
+                       ("LICENSE" "lib/node_modules/source-map/"))
+                     args))))))
+    (native-inputs
+     (list binaryen
+           lld
+           node
+           python
+           rust-sysroot-for-wasm32-unknown-unknown))
+    (inputs (cargo-inputs 'source-map-mappings-wasm-api))
+    (home-page "https://github.com/mozilla/source-map")
     (synopsis "Generates and consumes source maps")
     (description "This is a library to generate and consume the source map format\
  @uref{https://docs.google.com/document/d/1U1RGAehQwRypUTovF1KRlpiOFze0b-_2gc6fAH0KY0k\
 /edit, described here}.")
-    (home-page (git-reference-url (origin-uri source)))
     (license license:bsd-3)))
 
 (define-public node-source-map-support
@@ -4699,6 +5212,55 @@ The stdout/stderr objects specifies a level of support for color through a .leve
  text-based user interfaces.")
     (home-page (git-reference-url (origin-uri source)))
     (license license:expat)))
+
+(define-public node-terser
+  (package
+    (name "node-terser")
+    (version "4.8.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/terser/terser")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0nvp11xx57whlxn81gd1vf2pk8i1pnasf0mawinp9n6fmhf9y140"))))
+    (build-system node-build-system)
+    (arguments
+     (list
+      #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-dependencies 'delete-dev-dependencies
+            (lambda _
+              (modify-json "package.json"
+                (delete-dev-dependencies)
+                (delete-fields '("scripts.prepare")))))
+          (replace 'build
+            (lambda _
+              (invoke "esbuild"
+                      "main.js"
+                      "--bundle"
+                      "--platform=node"
+                      "--format=cjs"
+                      "--external:commander"
+                      "--external:source-map"
+                      "--external:source-map-support"
+                      "--outfile=dist/bundle.min.js"
+                      "--sourcemap"))))))
+    (native-inputs (list node-esbuild))
+    (inputs
+     (list node-commander-2             ;-2.20.3
+           node-source-map              ;-0.6.1
+           node-source-map-support))    ;-0.5.21
+    (home-page "https://terser.org")
+    (synopsis
+     "JavaScript parser, mangler/compressor toolkit for ES6+")
+    (description
+     "Terser is a standard minifier for JavaScript code.  It shrinks variable
+names, removes whitespace and comments, and drops unused code.")
+    (license license:bsd-2)))
 
 (define-public node-tiddlywiki
   (package

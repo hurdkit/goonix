@@ -159,6 +159,7 @@
   #:use-module (gnu packages kde-graphics)
   #:use-module (gnu packages libedit)
   #:use-module (gnu packages libevent)
+  #:use-module (gnu packages libffi)
   #:use-module (gnu packages libunwind)
   #:use-module (gnu packages libusb)
   #:use-module (gnu packages llvm)
@@ -193,6 +194,7 @@
   #:use-module (gnu packages rpc)
   #:use-module (gnu packages rrdtool)
   #:use-module (gnu packages rsync)
+  #:use-module (gnu packages ruby-xyz)
   #:use-module (gnu packages rust-apps)
   #:use-module (gnu packages rust-sources)
   #:use-module (gnu packages samba)
@@ -592,17 +594,17 @@ GEXP)."
     (sha256 hash)))
 
 ;; The current "mainline" kernel.
-(define-public linux-libre-7.3-version "7.3.3")
+(define-public linux-libre-7.3-version "7.3.9")
 (define-public linux-libre-7.3-gnu-revision "gnu")
 (define deblob-scripts-7.3
   (linux-libre-deblob-scripts
    linux-libre-7.3-version
    linux-libre-7.3-gnu-revision
-   (base32 "1cj5ksidgm573qq7wvzcaahg1avanlx07z1zz23gqzqf1mcvmk16")
-   (base32 "18797s8nli0ddqld19sd8xda7p5bmg0ky78z70l64sq5ab8w3mcq")))
+   (base32 "0ipal3cdm64pv6cgm4fsm5qywaglvq152mchbvlr1k48adx7hjq7")
+   (base32 "11hrv0q1xjl9n6a6x3wsrqzq22bky9ik25xdlyvm61qrmhqa70ns")))
 (define-public linux-libre-7.3-pristine-source
   (let ((version linux-libre-7.3-version)
-        (hash (base32 "1lgkck3pa6vmn6kvb5rb7m11yswlximd7xz8rmzqg5ndcvg6vikr")))
+        (hash (base32 "1bilrifim72hz5ilsydi8xfvy3q6c0bmwmz4zs2zxp38zapkckhb")))
    (make-linux-libre-source version
                             (%upstream-linux-source version hash)
                             deblob-scripts-7.3)))
@@ -610,111 +612,52 @@ GEXP)."
 ;; The current "stable" kernels. That is, the most recently released major
 ;; versions that are still supported upstream.
 
-(define-public linux-libre-7.2-version "7.2.15")
-(define-public linux-libre-7.2-gnu-revision "gnu")
-(define deblob-scripts-7.2
-  (linux-libre-deblob-scripts
-   linux-libre-7.2-version
-   linux-libre-7.2-gnu-revision
-   (base32 "109qy4m3mcc19c1p3b87amzkmmq39jgkr70q3zyxpml41fcc8m23")
-   (base32 "1cwpmi4hxsn01pf7vpkcfda4da146hsa82jjbqwr25pymryzdz9x")))
-(define-public linux-libre-7.2-pristine-source
-  (let ((version linux-libre-7.2-version)
-        (hash (base32 "1aq931l3mn0a3yix7qmkxnr1vxzw9c4afk2wxg57r4sc6bbv3xnh")))
-   (make-linux-libre-source version
-                            (%upstream-linux-source version hash)
-                            deblob-scripts-7.2)))
-
-(define-public linux-libre-7.1-version "7.1.13")
-(define-public linux-libre-7.1-gnu-revision "gnu")
-(define deblob-scripts-7.1
-  (linux-libre-deblob-scripts
-   linux-libre-7.1-version
-   linux-libre-7.1-gnu-revision
-   (base32 "0a14ymlj6ahfd5ch78hk9nx47ihglndq1h9hi9a4r9di469s5f8v")
-   (base32 "0ab66phhdwhhhvhywiylhlsmqvw8ny4xyi7ap7xzzkqc7im8w1j9")))
-(define-public linux-libre-7.1-pristine-source
-  (let ((version linux-libre-7.1-version)
-        (hash (base32 "1mqshj3ldn0md1c0am35skznnq5vmz3fvrr0cqmwwp6bzpx9akb1")))
-   (make-linux-libre-source version
-                            (%upstream-linux-source version hash)
-                            deblob-scripts-7.1)))
 
 ;; The "longterm" kernels — the older releases with long-term upstream support.
 ;; Here are the support timelines:
 ;; <https://www.kernel.org/category/releases.html>
 
-(define-public linux-libre-6.18-version "6.18.62")
+(define-public linux-libre-6.18-version "6.18.68")
 (define-public linux-libre-6.18-gnu-revision "gnu")
 (define deblob-scripts-6.18
   (linux-libre-deblob-scripts
    linux-libre-6.18-version
    linux-libre-6.18-gnu-revision
-   (base32 "1x5szxc5d20jq8j5wzqqwk4jagc1q9kdhi2xvry7zbwy6cxskw52")
-   (base32 "09zk3vlip6pwxdrninznaadrpgm2sk5x7pi65zf4s796gbkr86zc")))
+   (base32 "00bgv2xfhpb0jv1rmcjlc4b4h4fhhvg19sbhrmsblq8x8yqyq7fy")
+   (base32 "0windyz1la5fj2g8cb22m7wmw7s37akmpm7dyfxlx73ar4wsrzdh")))
 (define-public linux-libre-6.18-pristine-source
   (let ((version linux-libre-6.18-version)
-        (hash (base32 "0lfnsycp12j4j2sldjjf0s1dmdfcrhrm7h56sdjwamdky7npl2j9")))
+        (hash (base32 "02rl3rcwd6hhly4gf3m0nkgraa3n773f6gaqncjd6r6ya9470zwx")))
    (make-linux-libre-source version
                             (%upstream-linux-source version hash)
                             deblob-scripts-6.18)))
 
-(define-public linux-libre-6.12-version "6.12.116")
+(define-public linux-libre-6.12-version "6.12.122")
 (define-public linux-libre-6.12-gnu-revision "gnu")
 (define deblob-scripts-6.12
   (linux-libre-deblob-scripts
    linux-libre-6.12-version
    linux-libre-6.12-gnu-revision
-   (base32 "168aykyvyyp34549hqhlprl0n052q8wdb2y3vyxqw40wpf2vw3ln")
-   (base32 "1afqvvzmmxkajsg99blcadk3x1hz6r3xsck6r6k6cfvvcr6smcpc")))
+   (base32 "1r7l8zmxigjv6i72i2i5xgrdjrvf1g53jc9my9ah66sbls0spxb8")
+   (base32 "1b7114gaisfb3f1bckmmx5qyvc0m2sw624flryzbrynhb3zm8baj")))
 (define-public linux-libre-6.12-pristine-source
   (let ((version linux-libre-6.12-version)
-        (hash (base32 "06sidadhwar65ihxl879vv528vnq9wrxncy9kpjavrj7vpgx6gnb")))
+        (hash (base32 "0flgq7gx326hkl9fnnhnhyga99a0ypz697dl2snpxwspf6rdp5lr")))
    (make-linux-libre-source version
                             (%upstream-linux-source version hash)
                             deblob-scripts-6.12)))
 
-(define-public linux-libre-6.6-version "6.6.160")
-(define-public linux-libre-6.6-gnu-revision "gnu")
-(define deblob-scripts-6.6
-  (linux-libre-deblob-scripts
-   linux-libre-6.6-version
-   linux-libre-6.6-gnu-revision
-   (base32 "1b31lslg8xzhmas5jsxzxfph02l0b5cxskn4d9nai7x4ally8bwd")
-   (base32 "0yh39ky4rgdikg5qvjw5sfy6xpbgqhkbqkncvnlv8yp6dxi7hkl9")))
-(define-public linux-libre-6.6-pristine-source
-  (let ((version linux-libre-6.6-version)
-        (hash (base32 "09f29v25lpm4zjz7v994chbq0h0wlpfpwmjq6f09b1hqwall0k5j")))
-   (make-linux-libre-source version
-                            (%upstream-linux-source version hash)
-                            deblob-scripts-6.6)))
-
-(define-public linux-libre-6.1-version "6.1.190")
-(define-public linux-libre-6.1-gnu-revision "gnu")
-(define deblob-scripts-6.1
-  (linux-libre-deblob-scripts
-   linux-libre-6.1-version
-   linux-libre-6.1-gnu-revision
-   (base32 "10gcbkd5jxfspa712kvb3qmsjgsapd9cz47pmpfk03bbfzf8ydlv")
-   (base32 "1w5pfws6l39dpc3lzazs1n6r4m96f6rdf6vb2scy5fhmrd933ldc")))
-(define-public linux-libre-6.1-pristine-source
-  (let ((version linux-libre-6.1-version)
-        (hash (base32 "033vvcn6bgn9ggxka9hknd03sxrr9xsg6ym8c453saj1l2n0v9ca")))
-   (make-linux-libre-source version
-                            (%upstream-linux-source version hash)
-                            deblob-scripts-6.1)))
-
-(define-public linux-libre-5.15-version "5.15.225")
+(define-public linux-libre-5.15-version "5.15.227")
 (define-public linux-libre-5.15-gnu-revision "gnu")
 (define deblob-scripts-5.15
   (linux-libre-deblob-scripts
    linux-libre-5.15-version
    linux-libre-5.15-gnu-revision
-   (base32 "0b2gd83ihxlq490gpgq930misc6jrckw4rzl7fvwd0qzczqjvff5")
-   (base32 "1s6km2r2mad0wpf7nqn4rqsykw1lm386l1yskmil24239fbva1f1")))
+   (base32 "13gxp21kgfx88qx35qcqhffcm9g9iryd3gngnrnsqb5nnhb48aww")
+   (base32 "15ds4lnn3rcnwi6kyw7sg1qxra0jcgh9vg3i8j3h3lszr7mybs9a")))
 (define-public linux-libre-5.15-pristine-source
   (let ((version linux-libre-5.15-version)
-        (hash (base32 "0kr2r0adknrgvavlakwd79b7yms78zp0m62cgil8fiw5zbb9ysxk")))
+        (hash (base32 "1znmkfyfdwjb1ks760034zxgf7jnxm3zfcclnj72d38f14jcarp8")))
    (make-linux-libre-source version
                             (%upstream-linux-source version hash)
                             deblob-scripts-5.15)))
@@ -754,20 +697,6 @@ GEXP)."
                         (search-patches "linux-shmem-hurd-xattr.patch"
                                         "linux-libre-fix-arm64-bin-sh.patch"))))
 
-(define-public linux-libre-7.2-source
-  (source-with-patches linux-libre-7.2-pristine-source
-                       (append
-                        (list %linux-libre-arm-export-__sync_icache_dcache-patch)
-                        (search-patches "linux-shmem-hurd-xattr.patch"
-                                        "linux-libre-fix-arm64-bin-sh.patch"))))
-
-(define-public linux-libre-7.1-source
-  (source-with-patches linux-libre-7.1-pristine-source
-                       (append
-                        (list %linux-libre-arm-export-__sync_icache_dcache-patch)
-                        (search-patches "linux-shmem-hurd-xattr.patch"
-                                        "linux-libre-fix-arm64-bin-sh.patch"))))
-
 (define-public linux-libre-6.18-source
   (source-with-patches linux-libre-6.18-pristine-source
                        (list %boot-logo-patch
@@ -777,19 +706,6 @@ GEXP)."
   (source-with-patches linux-libre-6.12-pristine-source
                        (list %boot-logo-patch
                              %linux-libre-arm-export-__sync_icache_dcache-patch)))
-
-(define-public linux-libre-6.6-source
-  (source-with-patches linux-libre-6.6-pristine-source
-                       (list %boot-logo-patch
-                             %linux-libre-arm-export-__sync_icache_dcache-patch)))
-
-(define-public linux-libre-6.1-source
-  (source-with-patches linux-libre-6.1-pristine-source
-                       (append
-                        (list %boot-logo-patch
-                              %linux-libre-arm-export-__sync_icache_dcache-patch)
-                        (search-patches
-                         "linux-libre-infodocs-target.patch"))))
 
 (define-public linux-libre-5.15-source
   (source-with-patches linux-libre-5.15-pristine-source
@@ -821,14 +737,14 @@ GEXP)."
     (description "Debian patches")
     (license license:gpl2)))
 
-(define-public linux-debian-6.12-version "6.12.116")
+(define-public linux-debian-6.12-version "6.12.122")
 (define debian-patches-6.12
   (linux-debian-patches
    (string-append linux-debian-6.12-version "-1")
-   (base32 "0nj2qx0sblrl441b6968gyinkv08vyk7saicvrvj8sqwwz7s6mjh")))
+   (base32 "00wacfzp5jny9jdi3lb529ywxfggwn7059jzklv7pmbaf4zwf946")))
 (define-public linux-debian-6.12-pristine-source
   (let ((version linux-debian-6.12-version)
-        (hash (base32 "06sidadhwar65ihxl879vv528vnq9wrxncy9kpjavrj7vpgx6gnb")))
+        (hash (base32 "0flgq7gx326hkl9fnnhnhyga99a0ypz697dl2snpxwspf6rdp5lr")))
     (make-linux-source
      version (%upstream-linux-source version hash)
      (delay
@@ -931,16 +847,6 @@ GEXP)."
                              linux-libre-7.3-gnu-revision
                              linux-libre-7.3-source))
 
-(define-public linux-libre-headers-7.2
-  (make-linux-libre-headers* linux-libre-7.2-version
-                             linux-libre-7.2-gnu-revision
-                             linux-libre-7.2-source))
-
-(define-public linux-libre-headers-7.1
-  (make-linux-libre-headers* linux-libre-7.1-version
-                             linux-libre-7.1-gnu-revision
-                             linux-libre-7.1-source))
-
 (define-public linux-libre-headers-6.18
   (make-linux-libre-headers* linux-libre-6.18-version
                              linux-libre-6.18-gnu-revision
@@ -950,16 +856,6 @@ GEXP)."
   (make-linux-libre-headers* linux-libre-6.12-version
                              linux-libre-6.12-gnu-revision
                              linux-libre-6.12-source))
-
-(define-public linux-libre-headers-6.6
-  (make-linux-libre-headers* linux-libre-6.6-version
-                             linux-libre-6.6-gnu-revision
-                             linux-libre-6.6-source))
-
-(define-public linux-libre-headers-6.1
-  (make-linux-libre-headers* linux-libre-6.1-version
-                             linux-libre-6.1-gnu-revision
-                             linux-libre-6.1-source))
 
 (define-public linux-libre-headers-5.15
   (make-linux-libre-headers* linux-libre-5.15-version
@@ -976,7 +872,7 @@ GEXP)."
 ;; linux-libre-headers-latest points to the latest headers package
 ;; and should be used as a dependency for packages that depend on
 ;; the headers.
-(define-public linux-libre-headers-latest linux-libre-headers-7.2)
+(define-public linux-libre-headers-latest linux-libre-headers-7.3)
 
 
 ;;;
@@ -1536,22 +1432,6 @@ DFSDG}.")
 (define-public linux-libre-source          linux-libre-7.3-source)
 (define-public linux-libre                 linux-libre-7.3)
 
-(define-public linux-libre-7.2
-  (make-linux-libre* linux-libre-7.2-version
-                     linux-libre-7.2-gnu-revision
-                     linux-libre-7.2-source
-                     '("x86_64-linux" "i686-linux" "armhf-linux"
-                       "aarch64-linux" "powerpc64le-linux" "riscv64-linux")
-                     #:configuration-file kernel-config))
-
-(define-public linux-libre-7.1
-  (make-linux-libre* linux-libre-7.1-version
-                     linux-libre-7.1-gnu-revision
-                     linux-libre-7.1-source
-                     '("x86_64-linux" "i686-linux" "armhf-linux"
-                       "aarch64-linux" "powerpc64le-linux" "riscv64-linux")
-                     #:configuration-file kernel-config))
-
 (define-public linux-libre-6.18
   (make-linux-libre* linux-libre-6.18-version
                      linux-libre-6.18-gnu-revision
@@ -1564,22 +1444,6 @@ DFSDG}.")
   (make-linux-libre* linux-libre-6.12-version
                      linux-libre-6.12-gnu-revision
                      linux-libre-6.12-source
-                     '("x86_64-linux" "i686-linux" "armhf-linux"
-                       "aarch64-linux" "powerpc64le-linux" "riscv64-linux")
-                     #:configuration-file kernel-config))
-
-(define-public linux-libre-6.6
-  (make-linux-libre* linux-libre-6.6-version
-                     linux-libre-6.6-gnu-revision
-                     linux-libre-6.6-source
-                     '("x86_64-linux" "i686-linux" "armhf-linux"
-                       "aarch64-linux" "powerpc64le-linux" "riscv64-linux")
-                     #:configuration-file kernel-config))
-
-(define-public linux-libre-6.1
-  (make-linux-libre* linux-libre-6.1-version
-                     linux-libre-6.1-gnu-revision
-                     linux-libre-6.1-source
                      '("x86_64-linux" "i686-linux" "armhf-linux"
                        "aarch64-linux" "powerpc64le-linux" "riscv64-linux")
                      #:configuration-file kernel-config))
@@ -1784,16 +1648,16 @@ DFSDG}.")
 (define-public mnt-reform-patches-for-7.3
   (package
     (name "mnt-reform-patches")
-    (version "7.3.1")
+    (version "7.3.6")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://codeberg.org/vagrantc/mnt-reform-patches.git")
-             (commit "3466c0985df26aa5904fc69f888b50ce2ba52708")))
+             (commit "4b292391d08dc4d73deeba4216f6ef80c19d4734")))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "10hsv0035n2ng9yyqn51sax0s030n62vibs3dgmwv32mslj040cn"))))
+        (base32 "0q3lbbga0mjj65lqxc7khyn3490ycgmw893m960ac1lhv51nv86q"))))
     (build-system copy-build-system)
     (arguments
      (list
@@ -1814,80 +1678,25 @@ DFSDG}.")
               license:gpl3
               license:x11))))
 
-(define-public reform-debian-packages-for-7.1
+(define-public mnt-reform-patches-for-6.18
   (package
-    (name "reform-debian-packages")
-    (version "2023-07-10-688-gc3e9ed6") ;from git describe
+    (name "mnt-reform-patches")
+    (version "6.18.64")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://source.mnt.re/reform/reform-debian-packages.git")
-             (commit "c3e9ed6f2dc3b18221dcbfe251d5724f6be83d09")))
+             (url "https://codeberg.org/vagrantc/mnt-reform-patches.git")
+             (commit "40c9ccb7e25fbc0257d7d36091392a6a0e7f85d3")))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "138a9jz882mia71gvvhhhhza1kb9vwp1xrmh6r9aj16qqfbzhspj"))))
+        (base32 "0f7kprzndpkv132q5bjkxrrwr19mr9wqyvjgi5hglx19sdz341m6"))))
     (build-system copy-build-system)
     (arguments
      (list
       #:install-plan
-      #~'(("linux/patches7.1/" "/patches7.1")
-          ("linux/" "/dts/amlogic"
-           #:include-regexp ("meson.*\\.dts$"))
-          ("linux/" "/dts/freescale"
-           #:include-regexp ("imx8.*\\.dts$"))
-          ("linux/" "/dts/freescale"
-           #:include-regexp ("fsl.*\\.dts$"))
-          ("linux/" "/dts/rockchip"
-           #:include-regexp ("rk3588.*\\.dts$"))
-          ("linux/" "/dts/qcom"
-           #:include-regexp ("qcs.*\\.dts$"))
-          ("linux/" "/dts/qcom"
-           #:include-regexp ("qcs.*\\.dtsi$"))
-          ("linux/config" "config"))))
-    (home-page "https://source.mnt.re/reform/reform-debian-packages")
-    (synopsis
-     "Linux kernel patches and device-trees used for MNT Reform systems")
-    (description
-     "Linux kernel patches and device-trees used for the MNT Reform systems")
-    (license (list
-              (license:fsf-free "file://filter-output"
-                                "https://www.gnu.org/prep/maintain/html_node/License-Notices-for-Other-Files.html")
-              license:bsd-2
-              license:expat
-              license:gpl2
-              license:gpl2+
-              license:gpl3
-              license:x11))))
-
-(define-public reform-debian-packages-for-6.18
-  (package
-    (name "reform-debian-packages")
-    (version "2023-07-10-525-g7e8a95c") ;from git describe
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://source.mnt.re/reform/reform-debian-packages.git")
-             (commit "7e8a95c7babd9e1f4b307b6d146e0846c65fc9b8")))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0g7lm7bfsjn6y77i1gk6wgpmghd36s3axqdqr1ahl9vhzw03cx0g"))))
-    (build-system copy-build-system)
-    (arguments
-     (list
-      #:install-plan
-      #~'(("linux/patches6.18/" "/patches6.18")
-          ("linux/" "/dts/amlogic"
-           #:include-regexp ("meson.*\\.dts$"))
-          ("linux/" "/dts/freescale"
-           #:include-regexp ("imx8.*\\.dts$"))
-          ("linux/" "/dts/freescale"
-           #:include-regexp ("fsl.*\\.dts$"))
-          ("linux/" "/dts/rockchip"
-           #:include-regexp ("rk3588.*\\.dts$"))
-          ("linux/config" "config"))))
-    (home-page "https://source.mnt.re/reform/reform-debian-packages")
+      #~'(("patches" ""))))
+    (home-page "https://codeberg.org/vagrantc/mnt-reform-patches")
     (synopsis
      "Linux kernel patches and device-trees used for MNT Reform systems")
     (description
@@ -2135,275 +1944,102 @@ DFSDG}.")
                              "0007-ti-sn65dsi86-use-HS-clock-of-samsung-dsim-host-direc.patch"
                              "0008-lcdif-don-t-exceed-desired-pixel-clock.patch"
                              "0009-imx8mq-mnt-reform2.dts-multiple-fixes-for-display-wi.patch"
-                             "0010-nwl-dsi-fixup-mode-only-for-LCDIF-input-not-DCSS.patch"
-                             "0011-Revert-drm-bridge-nwl-dsi-Use-vsync-hsync-polarity-f.patch"
-                             "0012-lcdif-fix-pcie-interference.patch"
-                             "0013-mnt4002-imx-gpcv2-wake-smccc.patch.patch"
-                             "0014-pci-imx6-add-support-for-internal-refclk-on-imx8mq.patch"
-                             "0015-imx8mq-import-HDMI-driver-and-make-DCSS-compatible-w.patch"
-                             "0016-dtsi-add-hdptx.patch"
-                             "0017-a311d-viu-fifo-lines-config.patch"
-                             "0018-a311d-viu-fifo-lines-config-header.patch"
-                             "0019-tlv320aic31xx-add-12.288MHz-mclk-support-and-fix-for.patch"
-                             "0020-Revert-drm-bridge-synopsys-dw-mipi-dsi-enable-EoTp-b.patch"
-                             "0021-meson-g12b-bananapi-cm4-mnt-reform2.dts-fix-audio-an.patch"
-                             "0022-dw-mipi-dsi-phy-stop-wait-time.patch"
-                             "0023-innolux-n125hce-gn1-timing-tweaks.patch"
-                             "0024-meson-viu-hold-fifo-lines.patch"
-                             "0025-meson-venc-sync.patch.patch"
-                             "0026-meson-dw-mipi-dsi-sync-invert.patch"
-                             "0027-sn65dsi86-burst-mode-support.patch"
-                             "0028-sn65dsi86-never-turn-off.patch"
-                             "0029-LOCAL-ALSA-Assign-internal-PCM-chmap-ELD-IEC958-kctl.patch"
-                             "0030-HACK-of-partial-revert-of-fdt.c-changes.patch"
-                             "0031-add-bt-and-eth-resets.patch"
-                             "0032-sdio-improve-wifi-speed.patch"
-                             "0033-sdio-improve-wifi-speed.patch"
-                             "0034-WORKAROUND-meson_plane-disable-AFBC-32x8-support.patch"
-                             "0035-3001-casey-aux-bridge-defer.patch.patch"
-                             "0036-3003-casey-lpass-sc7280-audio-hacks.patch.patch"
-                             "0037-tlv320aic31xx-default-to-12.288MHz-sysclk-if-not-set.patch"
-                             "0038-math.h-add-DIV_ROUND_UP_NO_OVERFLOW.patch"
-                             "0039-clk-divider-Fix-divisor-masking-on-64-bit-platforms.patch"
-                             "0040-clk-composite-replace-open-coded-abs_diff.patch"
-                             "0041-PCI-dw-rockchip-Restore-vpcie3v3-regulator-handle.patch"
-                             "0042-mfd-rk8xx-Fix-shutdown-handler.patch"
-                             "0043-dt-bindings-display-vop2-Add-VP-clock-resets.patch"
-                             "0044-drm-rockchip-vop2-Add-clock-resets-support.patch"
-                             "0045-arm64-dts-rockchip-Add-VOP-clock-resets-for-rk3588s.patch"
-                             "0046-drm-rockchip-vop2-Add-core-reset-support.patch"
-                             "0047-PCI-dw-rockchip-Move-devm_phy_get-out-of-phy_init.patch"
-                             "0048-PCI-dw-rockchip-Add-helper-function-for-enhanced-LTS.patch"
-                             "0049-PCI-dw-rockchip-Add-helper-function-for-controller-m.patch"
-                             "0050-PCI-dw-rockchip-Add-helper-function-for-DDL-indicato.patch"
-                             "0051-PCI-dw-rockchip-Add-pme_turn_off-support.patch"
-                             "0052-PCI-dw-rockchip-Add-system-PM-support.patch"
-                             "0053-PCI-dw-rockchip-Fix-LTSSM-set-functions.patch"
-                             "0054-PCI-dw-rockchip-Clear-debug-buffer-before-entering-L.patch"
-                             "0055-DEBUG-phy-rockchip-samsung-hdptx-Add-verbose-logging.patch"
-                             "0056-drm-rockchip-dw_hdmi_qp-Restrict-HPD-event-to-the-af.patch"
-                             "0057-drm-bridge-connector-Use-cached-connector-status-in-.patch"
-                             "0058-drm-bridge-Add-detect_ctx-hook-and-drm_bridge_detect.patch"
-                             "0059-drm-bridge-connector-Switch-to-.detect_ctx-for-conne.patch"
-                             "0060-drm-bridge-dw-hdmi-qp-Add-HDMI-2.0-SCDC-scrambling-a.patch"
-                             "0061-dt-bindings-phy-rockchip-usbdp-add-improved-ports-sc.patch"
-                             "0062-drm-bridge-dw-hdmi-qp-Return-0-in-audio-prepare-when.patch"
-                             "0063-drm-bridge-synopsys-Do-not-warn-about-audio-params-c.patch"
-                             "0064-drm-rockchip-Set-dma-mask-to-64-bit.patch"
-                             "0065-classic-reform-panel-edp-timing-loosen-up-the-htotal.patch"
-                             "0066-rk3588-analogix-edp-ignore-panel-bridge-lookup-error.patch"
-                             "0067-rk3588-vop2-work-around-cluster-esmart-config-bugs-w.patch"
-                             "0068-drivers-firmware-mnt-sc-add-to-kernel-tree.patch"
-                             "0069-mnt-sc-strip-vendor-prefix-in-spi_device_id-table.patch"
-                             "0070-mnt-sc-fix-inverted-err-response-check.patch"
-                             "0071-mnt-sc-fix-store_uart-stack-buffer-overflow.patch"
-                             "0072-mnt-sc-fix-show_firmware-writing-every-reply-into-st.patch"
-                             "0073-fsl-ls1028a-mnt-reform2.dts.patch"
-                             "0074-imx8mq-mnt-reform2-hdmi.dts.patch"
-                             "0075-imx8mp-mnt-.dts.patch"
-                             "0076-meson-g12b-bananapi-cm4-mnt-pocket-reform.dts.patch"
-                             "0077-rk3588-mnt-.dts.patch"
-                             "0078-rk3588-mnt-reform-next.dts.patch"
-                             "0079-qcs6490-.dts.patch"
-                             "0080-qcs8550-mnt-.dts.patch"
-                             "0081-rk3588-analogix_dp-changes-to-make-usb-c-dp-alt-mode.patch"
-                             "0082-rk3588-analogix_dp-fixups.patch"
-                             "0083-rk3588-analogix_dp-messing-with-a-connector-is-no-lo.patch"
-                             "0084-dts-update-rk3588-mnt-reform-next.dts-to-fix-interna.patch"
-                             "0085-qcs8550-mnt-reform-next.dts-audio-and-mntsc-fixes.patch"
-                             "0086-dts-rk3588-mnt-reform-next-change-vp0-vp1-vp2-assign.patch"
-                             "0087-dts-rk3588-mnt-pocket-reform-clean-up-commented-out-.patch"
-                             "0088-qcs8550-qcs6490-and-cq8750s-device-tree-updates-for-.patch"
-                             "0089-dts-qcs8550-mnt-reform-next-disable-cpu0-idle-fix-gp.patch"
-                             "0090-dts-qcs8550-mnt-pocket-reform-sort-nodes.patch"
-                             "0091-dts-add-chassis-type-laptop-to-qcs8550-mnt-reform-ne.patch"
-                             "0092-drm-msm-a8xx-Add-support-for-Adreno-830-GPU.patch"
-                             "0093-dt-bindings-display-msm-Document-Adreno-830-GPU-GMU.patch"
-                             "0094-arm64-dts-qcom-sm8750-Add-GPU-and-GMU-nodes.patch"
-                             "0095-arm64-dts-qcom-sm8750-Add-GPU-cooling.patch"
-                             "0096-arm64-dts-qcom-sm8750-mtp-Enable-Adreno-830-GPU.patch"
-                             "0097-arm64-dts-qcom-sm8750-qrd-Enable-Adreno-830-GPU.patch"
-                             "0098-drm-msm-dpu-add-the-missing-GC-block-to-the-SM8750-D.patch"
-                             "0099-arm64-dts-qcom-sm8750-Add-GPU-clock-IOMMU-nodes.patch"
-                             "0100-misc-fastrpc-fix-NULL-rpdev-dereference-when-session.patch"
-                             "0101-dts-cq8750s-mnt-quasar.dtsi-fix-memory-regions-i2c-g.patch"
-                             "0102-ufs-qcom-add-qcom-sm8750-ufshc-compat.patch"
-                             "0103-drm-msm-a6xx-Fix-RPMH-dependency-votes.patch"
-                             "0104-drm-msm-a6xx-Fix-secondary-rail-vote-in-ARC-votes.patch"
-                             "0105-drm-msm-a6xx-Honor-perfmode_bw-threshold-on-A8x.patch"
-                             "0106-dts-mnt-quasar-update-clean-all-qcs6490-and-cq8750s-.patch"
-                             "0107-dts-sm8750.dtsi-remove-duplicate-opp-607000000.patch"
-                             "0108-dts-qcs6490-mnt-quasar.dtsi-fixup-remove-mntsc-inclu.patch")))))))))))
+                             "0010-lcdif-fix-pcie-interference.patch"
+                             "0011-mnt4002-imx-gpcv2-wake-smccc.patch.patch"
+                             "0012-pci-imx6-add-support-for-internal-refclk-on-imx8mq.patch"
+                             "0013-imx8mq-import-HDMI-driver-and-make-DCSS-compatible-w.patch"
+                             "0014-dtsi-add-hdptx.patch"
+                             "0015-a311d-viu-fifo-lines-config.patch"
+                             "0016-a311d-viu-fifo-lines-config-header.patch"
+                             "0017-tlv320aic31xx-add-12.288MHz-mclk-support-and-fix-for.patch"
+                             "0018-Revert-drm-bridge-synopsys-dw-mipi-dsi-enable-EoTp-b.patch"
+                             "0019-meson-g12b-bananapi-cm4-mnt-reform2.dts-fix-audio-an.patch"
+                             "0020-dw-mipi-dsi-phy-stop-wait-time.patch"
+                             "0021-innolux-n125hce-gn1-timing-tweaks.patch"
+                             "0022-meson-viu-hold-fifo-lines.patch"
+                             "0023-meson-venc-sync.patch.patch"
+                             "0024-meson-dw-mipi-dsi-sync-invert.patch"
+                             "0025-sn65dsi86-burst-mode-support.patch"
+                             "0026-sn65dsi86-never-turn-off.patch"
+                             "0027-LOCAL-ALSA-Assign-internal-PCM-chmap-ELD-IEC958-kctl.patch"
+                             "0028-HACK-of-partial-revert-of-fdt.c-changes.patch"
+                             "0029-add-bt-and-eth-resets.patch"
+                             "0030-sdio-improve-wifi-speed.patch"
+                             "0031-sdio-improve-wifi-speed.patch"
+                             "0032-WORKAROUND-meson_plane-disable-AFBC-32x8-support.patch"
+                             "0033-3001-casey-aux-bridge-defer.patch.patch"
+                             "0034-3003-casey-lpass-sc7280-audio-hacks.patch.patch"
+                             "0035-tlv320aic31xx-default-to-12.288MHz-sysclk-if-not-set.patch"
+                             "0036-math.h-add-DIV_ROUND_UP_NO_OVERFLOW.patch"
+                             "0037-clk-divider-Fix-divisor-masking-on-64-bit-platforms.patch"
+                             "0038-clk-composite-replace-open-coded-abs_diff.patch"
+                             "0039-PCI-dw-rockchip-Restore-vpcie3v3-regulator-handle.patch"
+                             "0040-dt-bindings-display-vop2-Add-VP-clock-resets.patch"
+                             "0041-drm-rockchip-vop2-Add-clock-resets-support.patch"
+                             "0042-arm64-dts-rockchip-Add-VOP-clock-resets-for-rk3588s.patch"
+                             "0043-drm-rockchip-vop2-Add-core-reset-support.patch"
+                             "0044-PCI-dw-rockchip-Move-devm_phy_get-out-of-phy_init.patch"
+                             "0045-PCI-dw-rockchip-Add-helper-function-for-enhanced-LTS.patch"
+                             "0046-PCI-dw-rockchip-Add-helper-function-for-controller-m.patch"
+                             "0047-PCI-dw-rockchip-Add-helper-function-for-DDL-indicato.patch"
+                             "0048-PCI-dw-rockchip-Add-pme_turn_off-support.patch"
+                             "0049-PCI-dw-rockchip-Add-system-PM-support.patch"
+                             "0050-PCI-dw-rockchip-Fix-LTSSM-set-functions.patch"
+                             "0051-PCI-dw-rockchip-Clear-debug-buffer-before-entering-L.patch"
+                             "0052-DEBUG-phy-rockchip-samsung-hdptx-Add-verbose-logging.patch"
+                             "0053-drm-rockchip-dw_hdmi_qp-Restrict-HPD-event-to-the-af.patch"
+                             "0054-drm-bridge-connector-Use-cached-connector-status-in-.patch"
+                             "0055-drm-bridge-Add-detect_ctx-hook-and-drm_bridge_detect.patch"
+                             "0056-drm-bridge-connector-Switch-to-.detect_ctx-for-conne.patch"
+                             "0057-drm-bridge-dw-hdmi-qp-Add-HDMI-2.0-SCDC-scrambling-a.patch"
+                             "0058-dt-bindings-phy-rockchip-usbdp-add-improved-ports-sc.patch"
+                             "0059-drm-bridge-dw-hdmi-qp-Return-0-in-audio-prepare-when.patch"
+                             "0060-drm-bridge-synopsys-Do-not-warn-about-audio-params-c.patch"
+                             "0061-drm-rockchip-Set-dma-mask-to-64-bit.patch"
+                             "0062-classic-reform-panel-edp-timing-loosen-up-the-htotal.patch"
+                             "0063-rk3588-analogix-edp-ignore-panel-bridge-lookup-error.patch"
+                             "0064-rk3588-vop2-work-around-cluster-esmart-config-bugs-w.patch"
+                             "0065-drivers-firmware-mnt-sc-add-to-kernel-tree.patch"
+                             "0066-mnt-sc-strip-vendor-prefix-in-spi_device_id-table.patch"
+                             "0067-mnt-sc-fix-inverted-err-response-check.patch"
+                             "0068-mnt-sc-fix-store_uart-stack-buffer-overflow.patch"
+                             "0069-mnt-sc-fix-show_firmware-writing-every-reply-into-st.patch"
+                             "0070-fsl-ls1028a-mnt-reform2.dts.patch"
+                             "0071-imx8mq-mnt-reform2-hdmi.dts.patch"
+                             "0072-imx8mp-mnt-.dts.patch"
+                             "0073-meson-g12b-bananapi-cm4-mnt-pocket-reform.dts.patch"
+                             "0074-rk3588-mnt-.dts.patch"
+                             "0075-rk3588-mnt-reform-next.dts.patch"
+                             "0076-qcs6490-.dts.patch"
+                             "0077-qcs8550-mnt-.dts.patch"
+                             "0078-rk3588-analogix_dp-changes-to-make-usb-c-dp-alt-mode.patch"
+                             "0079-rk3588-analogix_dp-fixups.patch"
+                             "0080-rk3588-analogix_dp-messing-with-a-connector-is-no-lo.patch"
+                             "0081-dts-update-rk3588-mnt-reform-next.dts-to-fix-interna.patch"
+                             "0082-qcs8550-mnt-reform-next.dts-audio-and-mntsc-fixes.patch"
+                             "0083-dts-rk3588-mnt-reform-next-change-vp0-vp1-vp2-assign.patch"
+                             "0084-dts-rk3588-mnt-pocket-reform-clean-up-commented-out-.patch"
+                             "0085-qcs8550-qcs6490-and-cq8750s-device-tree-updates-for-.patch"
+                             "0086-dts-qcs8550-mnt-reform-next-disable-cpu0-idle-fix-gp.patch"
+                             "0087-dts-qcs8550-mnt-pocket-reform-sort-nodes.patch"
+                             "0088-dts-add-chassis-type-laptop-to-qcs8550-mnt-reform-ne.patch"
+                             "0089-drm-msm-a8xx-Add-support-for-Adreno-830-GPU.patch"
+                             "0090-dt-bindings-display-msm-Document-Adreno-830-GPU-GMU.patch"
+                             "0091-arm64-dts-qcom-sm8750-Add-GPU-and-GMU-nodes.patch"
+                             "0092-arm64-dts-qcom-sm8750-Add-GPU-cooling.patch"
+                             "0093-arm64-dts-qcom-sm8750-mtp-Enable-Adreno-830-GPU.patch"
+                             "0094-arm64-dts-qcom-sm8750-qrd-Enable-Adreno-830-GPU.patch"
+                             "0095-drm-msm-dpu-add-the-missing-GC-block-to-the-SM8750-D.patch"
+                             "0096-arm64-dts-qcom-sm8750-Add-GPU-clock-IOMMU-nodes.patch"
+                             "0097-misc-fastrpc-fix-NULL-rpdev-dereference-when-session.patch"
+                             "0098-dts-cq8750s-mnt-quasar.dtsi-fix-memory-regions-i2c-g.patch"
+                             "0099-ufs-qcom-add-qcom-sm8750-ufshc-compat.patch"
+                             "0100-dts-mnt-quasar-update-clean-all-qcs6490-and-cq8750s-.patch"
+                             "0101-dts-sm8750.dtsi-remove-duplicate-opp-607000000.patch"
+                             "0102-dts-qcs6490-mnt-quasar.dtsi-fixup-remove-mntsc-inclu.patch"
+                             "0103-imx8mp-revert-pixel-clock-speed-change-for-media_dis.patch")))))))))))
 
 (define-public linux-libre-arm64-mnt-reform linux-libre-arm64-mnt-reform-7.3)
-
-(define-public linux-libre-arm64-mnt-reform-7.1
-  ;; Kernel for use on the MNT/Reform systems
-  ;; https://mntre.com/reform.html
-  (let ((base (make-linux-libre* linux-libre-7.1-version
-                                 linux-libre-7.1-gnu-revision
-                                 linux-libre-7.1-source
-                                 '("aarch64-linux")
-                                 #:extra-version "arm64-mnt-reform"
-                                 #:extra-options
-                                 ;; https://source.mnt.re/reform/reform-debian-packages/-/blob/main/linux/config
-                                 (append (mnt-reform-kernel-options
-                                          linux-libre-7.1-version)
-                                         (default-extra-linux-options
-                                          linux-libre-7.1-version)))))
-    (package
-      (inherit base)
-      (inputs (list reform-debian-packages-for-7.1))
-      (synopsis (string-append (package-synopsis base)
-                               " for MNT/Reform systems"))
-      (description (string-append (package-description base)
-                    "  Configuration options and patches have been applied for use with MNT/Reform systems."))
-      (arguments
-       (substitute-keyword-arguments (package-arguments base)
-         ((#:phases phases)
-          #~(modify-phases #$phases
-              (add-after 'unpack 'apply-reform-patches
-                (lambda* (#:key inputs #:allow-other-keys)
-                  (for-each (lambda (patch)
-                              (invoke "patch" "-p1" "-i"
-                                      (search-input-file inputs
-                                                         (string-append
-                                                          "patches7.1/" patch))))
-                            (list
-                             "imx8mp-mnt-pocket-reform/2ghz/0001-imx8mp-2ghz-clk.patch"
-                             "imx8mp-mnt-pocket-reform/2ghz/0002-imx8mp-2ghz-opp.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0001-sdhci-add-no-sd-uhs-sdr104-devicetree-property.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0002-During-the-card-init-the-host-side-sometimes-may-nee.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0003-USDHC-IP-has-one-limitation-the-tuning-circuit-can-t.patch"
-                             "imx8mp-mnt-pocket-reform/pocket-panel/0001-v5-add-multi-display-panel-driver.patch"
-                             "imx8mp-mnt-reform2/0001-sn65dsi86-use-hs-clock-of-samsung-dsim-host-directly.patch"
-                             "imx8mp-mnt-reform2/0002-lcdif-dont-exceed-desired-pixel-clock.patch"
-                             "imx8mq-mnt-reform2/0001-imx8mq-mnt-reform2.dts-multiple-fixes-for-display-wi.patch"
-                             "imx8mq-mnt-reform2/0001-nwl-dsi-fixup-mode-only-for-LCDIF-input-not-DCSS.patch"
-                             "imx8mq-mnt-reform2/0002-Revert-drm-bridge-nwl-dsi-Use-vsync-hsync-polarity-f.patch"
-                             "imx8mq-mnt-reform2/0003-lcdif-fix-pcie-interference.patch"
-                             "imx8mq-mnt-reform2/0004-mnt4002-imx-gpcv2-wake-smccc.patch.patch"
-                             "imx8mq-mnt-reform2/0005-pci-imx6-add-support-for-internal-refclk-imx8mq.patch"
-                             "imx8mq-mnt-reform2/0006-imx8mq-import-HDMI-driver-and-make-DCSS-compatible-w.patch"
-                             "ls1028a-mnt-reform2/0000-dtsi-add-hdptx.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0001-a311d-viu-fifo-lines-config.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0002-a311d-viu-fifo-lines-config-header.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0003-tlv320aic31xx-add-1228800hz-support.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0001-Revert-drm-bridge-synopsys-dw-mipi-dsi-enable-EoTp-b.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0001-meson-g12b-bananapi-cm4-mnt-reform2.dts-fix-audio-an.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0011-dw-mipi-dsi-phy-stop-wait-time.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0012-innolux-n125hce-gn1-timing-tweaks.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0013-meson-viu-hold-fifo-lines.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0014-meson-venc-sync.patch.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0015-meson-dw-mipi-dsi-sync-invert.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0016-sn65dsi86-burst-mode-support.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0018-sn65dsi86-never-turn-off.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0020-LOCAL-ALSA-Assign-internal-PCM-chmap-ELD-IEC958-kctl.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0021-HACK-of-partial-revert-of-fdt.c-changes.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0022-add-bt-and-eth-resets.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0023-sdio-pullups.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0024-sdio-improve-wifi-speed.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0030-WORKAROUND-meson-plane-disable-afbc-32x8.patch"
-                             "qcom-mnt-reform2/3001-casey-aux-bridge-defer.patch"
-                             "qcom-mnt-reform2/3003-casey-lpass-sc7280-audio-hacks.patch"
-                             "qcom-mnt-reform2/4000-qcom-pci-d3cold.patch"
-                             "qcom-mnt-reform2/4001-qcom-pci-d3cold-2.patch"
-                             "qcom-mnt-reform2/4002-qcom-pci-get-ltssm.patch"
-                             "qcom-mnt-reform2/4003-qcom-pci-power-down-phy-via-parf.patch"
-                             "qcom-mnt-reform2/4004-qcom-pci-add-d3cold.patch"
-                             "qcom-mnt-reform2/5000-tlv320aic31xx-mclk-fallback.patch"
-                             "qcom-mnt-reform2/5010-asoc_qcom_qdsp6_q6prm_add_the_missing_mclk_clock_ids.patch"
-                             "qcom-mnt-reform2/5011-sc8280xp-add-support-for-I2S-clocks.patch"
-                             "rk3588-mnt-reform2/0024-math.h-add-DIV_ROUND_UP_NO_OVERFLOW.patch"
-                             "rk3588-mnt-reform2/0025-clk-divider-Fix-divisor-masking-on-64-bit-platforms.patch"
-                             "rk3588-mnt-reform2/0026-clk-composite-replace-open-coded-abs_diff.patch"
-                             "rk3588-mnt-reform2/0029-PCI-dw-rockchip-Restore-vpcie3v3-regulator-handle.patch"
-                             "rk3588-mnt-reform2/0030-mfd-rk8xx-Fix-shutdown-handler.patch"
-                             "rk3588-mnt-reform2/0031-dt-bindings-display-vop2-Add-VP-clock-resets.patch"
-                             "rk3588-mnt-reform2/0032-drm-rockchip-vop2-Add-clock-resets-support.patch"
-                             "rk3588-mnt-reform2/0033-arm64-dts-rockchip-Add-VOP-clock-resets-for-rk3588s.patch"
-                             "rk3588-mnt-reform2/0035-drm-rockchip-vop2-Add-core-reset-support.patch"
-                             "rk3588-mnt-reform2/0062-PCI-dw-rockchip-Move-devm_phy_get-out-of-phy_init.patch"
-                             "rk3588-mnt-reform2/0063-PCI-dw-rockchip-Add-helper-function-for-enhanced-LTS.patch"
-                             "rk3588-mnt-reform2/0064-PCI-dw-rockchip-Add-helper-function-for-controller-m.patch"
-                             "rk3588-mnt-reform2/0065-PCI-dw-rockchip-Add-helper-function-for-DDL-indicato.patch"
-                             "rk3588-mnt-reform2/0066-PCI-dw-rockchip-Add-pme_turn_off-support.patch"
-                             "rk3588-mnt-reform2/0067-PCI-dw-rockchip-Add-system-PM-support.patch"
-                             "rk3588-mnt-reform2/0078-PCI-dw-rockchip-Fix-LTSSM-set-functions.patch"
-                             "rk3588-mnt-reform2/0079-RFC-PCI-dw-rockchip-port-some-suspend-code-from-vend.patch"
-                             "rk3588-mnt-reform2/0089-DEBUG-phy-rockchip-samsung-hdptx-Add-verbose-logging.patch"
-                             "rk3588-mnt-reform2/0092-drm-rockchip-dw_hdmi_qp-Restrict-HPD-event-to-the-af.patch"
-                             "rk3588-mnt-reform2/0094-drm-bridge-connector-Use-cached-connector-status-in-.patch"
-                             "rk3588-mnt-reform2/0095-drm-bridge-Add-detect_ctx-hook-and-drm_bridge_detect.patch"
-                             "rk3588-mnt-reform2/0096-drm-bridge-connector-Switch-to-.detect_ctx-for-conne.patch"
-                             "rk3588-mnt-reform2/0097-drm-bridge-dw-hdmi-qp-Add-HDMI-2.0-SCDC-scrambling-a.patch"
-                             "rk3588-mnt-reform2/0108-dt-bindings-phy-rockchip-usbdp-add-improved-ports-sc.patch"
-                             "rk3588-mnt-reform2/2001-drm-bridge-dw-hdmi-qp-Return-0-in-audio-prepare-when.patch"
-                             "rk3588-mnt-reform2/2003-drm-bridge-synopsys-Do-not-warn-about-audio-params-c.patch"
-                             "rk3588-mnt-reform2/5200-drm-rockchip-Set-dma-mask-to-64-bit.patch"
-                             "rk3588-mnt-reform2/6000-loosen-mnt-reform2-edp-panel-timing.patch"
-                             "rk3588-mnt-reform2/7000-mnt-analogix-dp-changes-for-usb-c-alt-mode.patch"
-                             "sc/1000-mnt-sc-driver.patch"))))
-              (add-after 'apply-reform-patches 'copy-reform-dts-files
-                (lambda* (#:key inputs #:allow-other-keys)
-                  (for-each (lambda (dts)
-                              (copy-file (search-input-file inputs
-                                                            (string-append
-                                                             "/dts/" dts))
-                                         (string-append "arch/arm64/boot/dts/"
-                                          dts)))
-                            (list
-                             "amlogic/meson-g12b-bananapi-cm4-mnt-pocket-reform.dts"
-                             "freescale/fsl-ls1028a-mnt-reform2.dts"
-                             "freescale/imx8mp-mnt-pocket-reform.dts"
-                             "freescale/imx8mp-mnt-reform2.dts"
-                             "freescale/imx8mq-mnt-reform2-hdmi.dts"
-                             "rockchip/rk3588-mnt-station.dts"
-                             "rockchip/rk3588-mnt-pocket-reform.dts"
-                             "rockchip/rk3588-mnt-reform-next.dts"
-                             "rockchip/rk3588-mnt-reform2.dts"
-                             "rockchip/rk3588-mnt-reform2-dsi.dts"
-                             "qcom/qcs6490-mnt-quasar.dtsi"
-                             "qcom/qcs6490-mnt-reform2.dts"
-                             "qcom/qcs6490-mnt-pocket-reform.dts"
-                             "qcom/qcs6490-mnt-reform-next.dts"
-                             "qcom/qcs8550-mnt-reform2.dts"
-                             "qcom/qcs8550-mnt-pocket-reform.dts"
-                             "qcom/qcs8550-mnt-reform-next.dts"))))
-              (add-after 'apply-reform-patches 'adjust-makefiles-with-new-dtb
-                (lambda _
-                  (substitute* "arch/arm64/boot/dts/amlogic/Makefile"
-                    (("meson-g12b-bananapi-cm4-mnt-reform2.dtb")
-                     "meson-g12b-bananapi-cm4-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MESON) += meson-g12b-bananapi-cm4-mnt-pocket-reform.dtb"))
-                  (substitute* "arch/arm64/boot/dts/freescale/Makefile"
-                    (("fsl-ls1028a-rdb.dtb")
-                     "fsl-ls1028a-rdb.dtb
-dtb-$(CONFIG_ARCH_LAYERSCAPE) += fsl-ls1028a-mnt-reform2.dtb"))
-                  (substitute* "arch/arm64/boot/dts/freescale/Makefile"
-                    (("imx8mq-mnt-reform2.dtb")
-                     "imx8mq-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mp-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mp-mnt-pocket-reform.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mq-mnt-reform2-hdmi.dtb"))
-                  (substitute* "arch/arm64/boot/dts/rockchip/Makefile"
-                    (("rk3588-mnt-reform2.dtb")
-                     "rk3588-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-station.dts
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-reform2-dsi.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-reform-next.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-pocket-reform.dtb"))
-                  (substitute* "arch/arm64/boot/dts/qcom/Makefile"
-                    (("= qcs6490-rb3gen2-vision-mezzanine.dtb")
-                     "= qcs6490-rb3gen2-vision-mezzanine.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs6490-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs6490-mnt-pocket-reform.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs6490-mnt-reform-next.dtb")
-                    (("qcs8550-aim300-aiot.dtb")
-                     "qcs8550-aim300-aiot.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs8550-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs8550-mnt-pocket-reform.dtb
-dtb-$(CONFIG_ARCH_QCOM) += qcs8550-mnt-reform-next.dtb")))))))))))
 
 (define-public linux-libre-arm64-mnt-reform-6.18
   ;; Kernel for use on the MNT/Reform systems
@@ -2421,7 +2057,7 @@ dtb-$(CONFIG_ARCH_QCOM) += qcs8550-mnt-reform-next.dtb")))))))))))
                                           linux-libre-6.18-version)))))
     (package
       (inherit base)
-      (inputs (list reform-debian-packages-for-6.18))
+      (inputs (list mnt-reform-patches-for-6.18))
       (synopsis (string-append (package-synopsis base)
                                " for MNT/Reform systems"))
       (description (string-append (package-description base)
@@ -2436,148 +2072,104 @@ dtb-$(CONFIG_ARCH_QCOM) += qcs8550-mnt-reform-next.dtb")))))))))))
                               (invoke "patch" "-p1" "-i"
                                       (search-input-file inputs
                                                          (string-append
-                                                          "patches6.18/" patch))))
+                                                          "patches/" patch))))
                             (list
-                             "imx8mp-mnt-pocket-reform/2ghz/0001-imx8mp-2ghz-clk.patch"
-                             "imx8mp-mnt-pocket-reform/2ghz/0002-imx8mp-2ghz-opp.patch"
-                             "imx8mp-mnt-pocket-reform/audio/0000-revert-crashy-audiomix-pm-support.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0001-sdhci-add-no-sd-uhs-sdr104-devicetree-property.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0002-During-the-card-init-the-host-side-sometimes-may-nee.patch"
-                             "imx8mp-mnt-pocket-reform/mmc-sdio/0003-USDHC-IP-has-one-limitation-the-tuning-circuit-can-t.patch"
-                             "imx8mp-mnt-pocket-reform/pocket-panel/0001-v5-add-multi-display-panel-driver.patch"
-                             "imx8mp-mnt-pocket-reform/pocket-panel/0002-pocket-panel-fix-sleep-add-orientation.patch"
-                             "imx8mp-mnt-reform2/0001-sn65dsi86-use-hs-clock-of-samsung-dsim-host-directly.patch"
-                             "imx8mp-mnt-reform2/0002-lcdif-dont-exceed-desired-pixel-clock.patch"
-                             "imx8mq-mnt-reform2/0001-imx8mq-mnt-reform2.dts-multiple-fixes-for-display-wi.patch"
-                             "imx8mq-mnt-reform2/0001-nwl-dsi-fixup-mode-only-for-LCDIF-input-not-DCSS.patch"
-                             "imx8mq-mnt-reform2/0002-Revert-drm-bridge-nwl-dsi-Use-vsync-hsync-polarity-f.patch"
-                             "imx8mq-mnt-reform2/0003-lcdif-fix-pcie-interference.patch"
-                             "imx8mq-mnt-reform2/0004-mnt4002-imx-gpcv2-wake-smccc.patch.patch"
-                             "imx8mq-mnt-reform2/0005-pci-imx6-add-support-for-internal-refclk-imx8mq.patch"
-                             "imx8mq-mnt-reform2/0006-imx8mq-import-HDMI-driver-and-make-DCSS-compatible-w.patch"
-                             "ls1028a-mnt-reform2/0000-dtsi-add-hdptx.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0001-a311d-viu-fifo-lines-config.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0002-a311d-viu-fifo-lines-config-header.patch"
-                             "meson-g12b-bananapi-cm4-mnt-pocket-reform/0003-tlv320aic31xx-add-1228800hz-support.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0001-meson-g12b-bananapi-cm4-mnt-reform2.dts-fix-audio-an.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0001-Revert-drm-bridge-synopsys-dw-mipi-dsi-enable-EoTp-b.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0011-dw-mipi-dsi-phy-stop-wait-time.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0012-innolux-n125hce-gn1-timing-tweaks.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0013-meson-viu-hold-fifo-lines.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0014-meson-venc-sync.patch.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0015-meson-dw-mipi-dsi-sync-invert.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0016-sn65dsi86-burst-mode-support.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0018-sn65dsi86-never-turn-off.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0020-LOCAL-ALSA-Assign-internal-PCM-chmap-ELD-IEC958-kctl.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0021-HACK-of-partial-revert-of-fdt.c-changes.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0022-add-bt-and-eth-resets.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0023-sdio-pullups.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0024-sdio-improve-wifi-speed.patch"
-                             "meson-g12b-bananapi-cm4-mnt-reform2/0030-WORKAROUND-meson-plane-disable-afbc-32x8.patch"
-                             "rk3588-mnt-reform2/0001-MERGED-drm-bridge-Pass-down-connector-to-drm-bridge-.patch"
-                             "rk3588-mnt-reform2/0024-math.h-add-DIV_ROUND_UP_NO_OVERFLOW.patch"
-                             "rk3588-mnt-reform2/0025-clk-divider-Fix-divisor-masking-on-64-bit-platforms.patch"
-                             "rk3588-mnt-reform2/0026-clk-composite-replace-open-coded-abs_diff.patch"
-                             "rk3588-mnt-reform2/0030-mfd-rk8xx-Fix-shutdown-handler.patch"
-                             "rk3588-mnt-reform2/0031-dt-bindings-display-vop2-Add-VP-clock-resets.patch"
-                             "rk3588-mnt-reform2/0032-drm-rockchip-vop2-Add-clock-resets-support.patch"
-                             "rk3588-mnt-reform2/0033-arm64-dts-rockchip-Add-VOP-clock-resets-for-rk3588s.patch"
-                             "rk3588-mnt-reform2/0035-drm-rockchip-vop2-Add-core-reset-support.patch"
-                             "rk3588-mnt-reform2/0046-arm64-defconfig-Enable-Rockchip-RK3588-DisplayPort-C.patch"
-                             "rk3588-mnt-reform2/0055-phy-rockchip-usbdp-move-orientation-handling-further.patch"
-                             "rk3588-mnt-reform2/0056-phy-rockchip-usbdp-reset-USB3-and-reinit-on-orientat.patch"
-                             ;; "rk3588-mnt-reform2/0060-PCI-dw-rockchip-Rename-rockchip_pcie_get_ltssm-funct.patch"
-                             ;; "rk3588-mnt-reform2/0061-PCI-dw-rockchip-Support-get_ltssm-operation.patch"
-                             ;; "rk3588-mnt-reform2/0062-PCI-dw-rockchip-Move-devm_phy_get-out-of-phy_init.patch"
-                             ;; "rk3588-mnt-reform2/0063-PCI-dw-rockchip-Add-helper-function-for-enhanced-LTS.patch"
-                             ;; "rk3588-mnt-reform2/0064-PCI-dw-rockchip-Add-helper-function-for-controller-m.patch"
-                             ;; "rk3588-mnt-reform2/0065-PCI-dw-rockchip-Add-helper-function-for-DDL-indicato.patch"
-                             ;; "rk3588-mnt-reform2/0066-PCI-dw-rockchip-Add-pme_turn_off-support.patch"
-                             ;; "rk3588-mnt-reform2/0067-PCI-dw-rockchip-Add-system-PM-support.patch"
-                             "rk3588-mnt-reform2/0068-drm-bridge-dw-hdmi-qp-Add-CEC-support.patch"
-                             "rk3588-mnt-reform2/0069-drm-bridge-dw-hdmi-qp-Fixup-timer-base-setup.patch"
-                             "rk3588-mnt-reform2/0070-drm-rockchip-dw_hdmi_qp-Improve-error-handling-with-.patch"
-                             "rk3588-mnt-reform2/0071-drm-rockchip-dw_hdmi_qp-Provide-CEC-IRQ-in-dw_hdmi_q.patch"
-                             "rk3588-mnt-reform2/0072-drm-rockchip-dw_hdmi_qp-Provide-ref-clock-rate-in-dw.patch"
-                             "rk3588-mnt-reform2/0073-arm64-defconfig-Enable-DW-HDMI-QP-CEC-support.patch"
-                             "rk3588-mnt-reform2/0075-phy-hdmi-Add-HDMI-2.1-FRL-configuration-options.patch"
-                             "rk3588-mnt-reform2/0079-phy-rockchip-samsung-hdptx-Use-usleep_range-instead-.patch"
-                             "rk3588-mnt-reform2/0080-phy-rockchip-samsung-hdptx-Fix-coding-style-alignmen.patch"
-                             "rk3588-mnt-reform2/0081-phy-rockchip-samsung-hdptx-Consistently-use-rk_-hdpt.patch"
-                             "rk3588-mnt-reform2/0082-phy-rockchip-samsung-hdptx-Enable-lane-output-in-com.patch"
-                             "rk3588-mnt-reform2/0083-phy-rockchip-samsung-hdptx-Cleanup-_cmn_init_seq-lis.patch"
-                             "rk3588-mnt-reform2/0084-phy-rockchip-samsung-hdptx-Compute-clk-rate-from-PLL.patch"
-                             "rk3588-mnt-reform2/0085-phy-rockchip-samsung-hdptx-Drop-hw_rate-driver-data.patch"
-                             "rk3588-mnt-reform2/0086-phy-rockchip-samsung-hdptx-Switch-to-driver-specific.patch"
-                             "rk3588-mnt-reform2/0087-phy-rockchip-samsung-hdptx-Extend-rk_hdptx_phy_verif.patch"
-                             "rk3588-mnt-reform2/0088-phy-rockchip-samsung-hdptx-Add-HDMI-2.1-FRL-support.patch"
-                             "rk3588-mnt-reform2/0089-drm-rockchip-vop2-Check-bpc-before-switching-DCLK-so.patch"
-                             "rk3588-mnt-reform2/0090-drm-bridge-dw-hdmi-qp-Handle-platform-supported-form.patch"
-                             "rk3588-mnt-reform2/0091-drm-rockchip-dw_hdmi_qp-Switch-to-phy_configure.patch"
-                             "rk3588-mnt-reform2/0092-drm-rockchip-dw_hdmi_qp-Use-bit-macros-for-RK3576-re.patch"
-                             "rk3588-mnt-reform2/0093-drm-rockchip-dw_hdmi_qp-Add-high-color-depth-support.patch"
-                             "rk3588-mnt-reform2/0094-DEBUG-phy-rockchip-samsung-hdptx-Add-verbose-logging.patch"
-                             "rk3588-mnt-reform2/0095-WIP-SCRAMB-drm-bridge-Add-detect_ctx-hook.patch"
-                             "rk3588-mnt-reform2/0096-WIP-SCRAMB-drm-bridge-connector-Switch-from-detect-t.patch"
-                             "rk3588-mnt-reform2/0097-WIP-SCRAMB-drm-bridge-dw-hdmi-qp-Add-high-TMDS-clock.patch"
-                             "rk3588-mnt-reform2/0098-WIP-YUV420-drm-rockchip-vop2-Add-YUV420-output-forma.patch"
-                             "rk3588-mnt-reform2/0099-WIP-YUV420-drm-rockchip-dw_hdmi_qp-Add-YUV420-output.patch"
-                             "rk3588-mnt-reform2/0100-WIP-FRL-dt-bindings-display-rockchip-Add-tmds-enable.patch"
-                             "rk3588-mnt-reform2/0101-WIP-FRL-drm-rockchip-dw_hdmi_qp-Fixup-usage-of-enabl.patch"
-                             "rk3588-mnt-reform2/0103-WIP-FRL-arm64-dts-rockchip-Assign-ACLK_VOP-to-750-MH.patch"
-                             "rk3588-mnt-reform2/0104-WIP-FRL-drm-connector-hdmi-Handle-FRL-in-hdmi_clock_.patch"
-                             "rk3588-mnt-reform2/0105-WIP-FRL-drm-bridge-dw-hdmi-qp-Add-HDMI-2.1-FRL-suppo.patch"
-                             "rk3588-mnt-reform2/0106-WIP-FRL-drm-rockchip-dw_hdmi_qp-Add-HDMI-2.1-FRL-sup.patch"
-                             "rk3588-mnt-reform2/0107-WIP-FRL-drm-rockchip-vop2-Add-HDMI-2.1-FRL-support.patch"
-                             "rk3588-mnt-reform2/0108-dt-bindings-phy-rockchip-usbdp-add-improved-ports-sc.patch"
-                             "rk3588-mnt-reform2/0114-media-dt-bindings-video-interfaces-add-defines-for-s.patch"
-                             "rk3588-mnt-reform2/2001-drm-bridge-dw-hdmi-qp-Return-0-in-audio-prepare-when.patch"
-                             "rk3588-mnt-reform2/2003-drm-bridge-synopsys-Do-not-warn-about-audio-params-c.patch"
-                             "rk3588-mnt-reform2/5200-drm-rockchip-Set-dma-mask-to-64-bit.patch"
-                             "rk3588-mnt-reform2/7001-PCI-dw-rockchip-Disable-root-port-BARs.patch"))))
-              (add-after 'apply-reform-patches 'copy-reform-dts-files
-                (lambda* (#:key inputs #:allow-other-keys)
-                  (for-each (lambda (dts)
-                              (copy-file (search-input-file inputs
-                                                            (string-append
-                                                             "/dts/" dts))
-                                         (string-append "arch/arm64/boot/dts/"
-                                          dts)))
-                            (list
-                             "amlogic/meson-g12b-bananapi-cm4-mnt-pocket-reform.dts"
-                             "freescale/fsl-ls1028a-mnt-reform2.dts"
-                             "freescale/imx8mp-mnt-pocket-reform.dts"
-                             "freescale/imx8mp-mnt-reform2.dts"
-                             "freescale/imx8mq-mnt-reform2-hdmi.dts"
-                             "rockchip/rk3588-mnt-desktop-reform.dts"
-                             "rockchip/rk3588-mnt-pocket-reform.dts"
-                             "rockchip/rk3588-mnt-reform-next.dts"
-                             "rockchip/rk3588-mnt-reform2.dts"
-                             "rockchip/rk3588-mnt-reform2-dsi.dts"
-                             ))))
-              (add-after 'apply-reform-patches 'adjust-makefiles-with-new-dtb
-                (lambda _
-                  (substitute* "arch/arm64/boot/dts/amlogic/Makefile"
-                    (("meson-g12b-bananapi-cm4-mnt-reform2.dtb")
-                     "meson-g12b-bananapi-cm4-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MESON) += meson-g12b-bananapi-cm4-mnt-pocket-reform.dtb"))
-                  (substitute* "arch/arm64/boot/dts/freescale/Makefile"
-                    (("fsl-ls1028a-rdb.dtb")
-                     "fsl-ls1028a-rdb.dtb
-dtb-$(CONFIG_ARCH_LAYERSCAPE) += fsl-ls1028a-mnt-reform2.dtb"))
-                  (substitute* "arch/arm64/boot/dts/freescale/Makefile"
-                    (("imx8mq-mnt-reform2.dtb")
-                     "imx8mq-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mp-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mp-mnt-pocket-reform.dtb
-dtb-$(CONFIG_ARCH_MXC) += imx8mq-mnt-reform2-hdmi.dtb"))
-                  (substitute* "arch/arm64/boot/dts/rockchip/Makefile"
-                    (("rk3588-mnt-reform2.dtb")
-                     "rk3588-mnt-reform2.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-desktop-reform.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-reform2-dsi.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-reform-next.dtb
-dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3588-mnt-pocket-reform.dtb")))))))))))
+                             "0001-imx8mp-2ghz-clk.patch"
+                             "0002-imx8mp-2ghz-opp.patch"
+                             "0003-revert-crashy-audiomix-pm-support.patch"
+                             "0004-sdhci-add-no-sd-uhs-sdr104-devicetree-property.patch"
+                             "0005-During-the-card-init-the-host-side-sometimes-may-nee.patch"
+                             "0006-USDHC-IP-has-one-limitation-the-tuning-circuit-can-t.patch"
+                             "0007-add-multi-display-panel-driver.patch"
+                             "0008-pocket-panel-sleep-fix-v3.patch"
+                             "0009-sn65dsi86-use-hs-clock-of-samsung-dsim-host-directly.patch"
+                             "0010-lcdif-dont-exceed-desired-pixel-clock.patch"
+                             "0011-imx8mq-mnt-reform2.dts-multiple-fixes-for-display-wi.patch"
+                             "0012-nwl-dsi-fixup-mode-only-for-LCDIF-input-not-DCSS.patch"
+                             "0013-Revert-drm-bridge-nwl-dsi-Use-vsync-hsync-polarity-f.patch"
+                             "0014-lcdif-fix-pcie-interference.patch"
+                             "0015-mnt4002-imx-gpcv2-wake-smccc.patch.patch"
+                             "0016-pci-imx6-add-support-for-internal-refclk-on-imx8mq.patch"
+                             "0017-imx8mq-import-HDMI-driver-and-make-DCSS-compatible-w.patch"
+                             "0018-dtsi-add-hdptx.patch"
+                             "0019-a311d-viu-fifo-lines-config.patch"
+                             "0020-a311d-viu-fifo-lines-config-header.patch"
+                             "0021-tlv320aic31xx-add-12.288MHz-mclk-support-and-fix-for.patch"
+                             "0022-Revert-drm-bridge-synopsys-dw-mipi-dsi-enable-EoTp-b.patch"
+                             "0023-meson-g12b-bananapi-cm4-mnt-reform2.dts-fix-audio-an.patch"
+                             "0024-dw-mipi-dsi-phy-stop-wait-time.patch"
+                             "0025-innolux-n125hce-gn1-timing-tweaks.patch"
+                             "0026-meson-viu-hold-fifo-lines.patch"
+                             "0027-meson-venc-sync.patch.patch"
+                             "0028-meson-dw-mipi-dsi-sync-invert.patch"
+                             "0029-sn65dsi86-burst-mode-support.patch"
+                             "0030-sn65dsi86-never-turn-off.patch"
+                             "0031-LOCAL-ALSA-Assign-internal-PCM-chmap-ELD-IEC958-kctl.patch"
+                             "0032-HACK-of-partial-revert-of-fdt.c-changes.patch"
+                             "0033-add-bt-and-eth-resets.patch"
+                             "0034-sdio-improve-wifi-speed.patch"
+                             "0035-sdio-improve-wifi-speed.patch"
+                             "0036-WORKAROUND-meson-plane-disable-afbc-32x8.patch"
+                             "0037-drm-bridge-Pass-down-connector-to-drm-bridge-detect-.patch"
+                             "0038-math.h-add-DIV_ROUND_UP_NO_OVERFLOW.patch"
+                             "0039-clk-divider-Fix-divisor-masking-on-64-bit-platforms.patch"
+                             "0040-clk-composite-replace-open-coded-abs_diff.patch"
+                             ;; Applied upstream in 6.18.67
+                             ;; "0041-mfd-rk8xx-Fix-shutdown-handler.patch"
+                             "0042-dt-bindings-display-vop2-Add-VP-clock-resets.patch"
+                             "0043-drm-rockchip-vop2-Add-clock-resets-support.patch"
+                             "0044-arm64-dts-rockchip-Add-VOP-clock-resets-for-rk3588s.patch"
+                             "0045-drm-rockchip-vop2-Add-core-reset-support.patch"
+                             "0046-arm64-defconfig-Enable-Rockchip-RK3588-DisplayPort-C.patch"
+                             "0047-phy-rockchip-usbdp-move-orientation-handling-further.patch"
+                             "0048-phy-rockchip-usbdp-reset-USB3-and-reinit-on-orientat.patch"
+                             "0057-drm-bridge-dw-hdmi-qp-Add-CEC-support.patch"
+                             "0058-drm-bridge-dw-hdmi-qp-Fixup-timer-base-setup.patch"
+                             "0059-drm-rockchip-dw_hdmi_qp-Improve-error-handling-with-.patch"
+                             "0060-drm-rockchip-dw_hdmi_qp-Provide-CEC-IRQ-in-dw_hdmi_q.patch"
+                             "0061-drm-rockchip-dw_hdmi_qp-Provide-ref-clock-rate-in-dw.patch"
+                             "0062-arm64-defconfig-Enable-DW-HDMI-QP-CEC-support.patch"
+                             "0063-phy-hdmi-Add-HDMI-2.1-FRL-configuration-options.patch"
+                             "0064-phy-rockchip-samsung-hdptx-Use-usleep_range-instead-.patch"
+                             "0065-phy-rockchip-samsung-hdptx-Fix-coding-style-alignmen.patch"
+                             "0066-phy-rockchip-samsung-hdptx-Consistently-use-rk_-hdpt.patch"
+                             "0067-phy-rockchip-samsung-hdptx-Enable-lane-output-in-com.patch"
+                             "0068-phy-rockchip-samsung-hdptx-Cleanup-_cmn_init_seq-lis.patch"
+                             "0069-phy-rockchip-samsung-hdptx-Compute-clk-rate-from-PLL.patch"
+                             "0070-phy-rockchip-samsung-hdptx-Drop-hw_rate-driver-data.patch"
+                             "0071-phy-rockchip-samsung-hdptx-Switch-to-driver-specific.patch"
+                             "0072-phy-rockchip-samsung-hdptx-Extend-rk_hdptx_phy_verif.patch"
+                             "0073-phy-rockchip-samsung-hdptx-Add-HDMI-2.1-FRL-support.patch"
+                             "0074-drm-rockchip-vop2-Check-bpc-before-switching-DCLK-so.patch"
+                             "0075-drm-bridge-dw-hdmi-qp-Handle-platform-supported-form.patch"
+                             "0076-drm-rockchip-dw_hdmi_qp-Switch-to-phy_configure.patch"
+                             "0077-drm-rockchip-dw_hdmi_qp-Use-bit-macros-for-RK3576-re.patch"
+                             "0078-drm-rockchip-dw_hdmi_qp-Add-high-color-depth-support.patch"
+                             "0079-phy-rockchip-samsung-hdptx-Add-verbose-logging.patch"
+                             "0080-drm-bridge-Add-detect_ctx-hook.patch"
+                             "0081-drm-bridge-connector-Switch-from-detect-to-detect_ct.patch"
+                             "0082-drm-bridge-dw-hdmi-qp-Add-high-TMDS-clock-ratio-and-.patch"
+                             "0083-drm-rockchip-vop2-Add-YUV420-output-format-support.patch"
+                             "0084-drm-rockchip-dw_hdmi_qp-Add-YUV420-output-format-sup.patch"
+                             "0085-dt-bindings-display-rockchip-Add-tmds-enable-gpios-p.patch"
+                             "0086-drm-rockchip-dw_hdmi_qp-Fixup-usage-of-enable_gpio-m.patch"
+                             "0087-arm64-dts-rockchip-Assign-ACLK_VOP-to-750-MHz-on-rk3.patch"
+                             "0088-drm-connector-hdmi-Handle-FRL-in-hdmi_clock_valid.patch"
+                             "0089-drm-bridge-dw-hdmi-qp-Add-HDMI-2.1-FRL-support.patch"
+                             "0090-drm-rockchip-dw_hdmi_qp-Add-HDMI-2.1-FRL-support.patch"
+                             "0091-drm-rockchip-vop2-Add-HDMI-2.1-FRL-support.patch"
+                             "0092-dt-bindings-phy-rockchip-usbdp-add-improved-ports-sc.patch"
+                             "0093-media-dt-bindings-video-interfaces-add-defines-for-s.patch"
+                             "0094-drm-bridge-dw-hdmi-qp-Return-0-in-audio-prepare-when.patch"
+                             "0095-drm-bridge-synopsys-Do-not-warn-about-audio-params-c.patch"
+                             "0096-drm-rockchip-Set-dma-mask-to-64-bit.patch"
+                             "0097-PCI-dw-rockchip-Disable-root-port-BARs.patch"
+                             "0098-fsl-ls1028a-mnt-reform2.dts.patch"
+                             "0099-imx8mq-mnt-reform2-hdmi.dts.patch"
+                             "0100-imx8mp-mnt-.dts.patch"
+                             "0101-meson-g12b-bananapi-cm4-mnt-pocket-reform.dts.patch"
+                             "0102-rk3588-mnt-.dts.patch"
+                             "0103-rk3588-mnt-reform-next.dts.patch")))))))))))
 
 (define-public linux-libre-riscv64-generic
   (make-linux-libre* linux-libre-version
@@ -2793,7 +2385,7 @@ This package provides the @command{corefreqd} data collection daemon, the
 (define-public tuxedo-keyboard
   (package
     (name "tuxedo-keyboard")
-    (version "4.22.2")
+    (version "4.25.0")
     (source
      (origin
        (method git-fetch)
@@ -2802,7 +2394,7 @@ This package provides the @command{corefreqd} data collection daemon, the
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0akjyz8nhhpcr4y4xmhghd4253mndzhhi5qggr2z315vpxfr7rl4"))))
+        (base32 "0av247mi6swk22lm815m9kfyn2b49rbxayam72syk5bpz4j7wi00"))))
     (build-system linux-module-build-system)
     (arguments
      (list #:tests? #f))                ; no test suite
@@ -3587,7 +3179,7 @@ block devices, UUIDs, TTYs, and many other tools.")
 (define-public chimerautils
   (package
     (name "chimerautils")
-    (version "15.0.3")
+    (version "15.1.2")
     (source
      (origin
        (method git-fetch)
@@ -3596,7 +3188,7 @@ block devices, UUIDs, TTYs, and many other tools.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1inagax7gg2rl2a9ymfxxk71xrwd4sngwc45ph61rlk345jhnxpw"))))
+        (base32 "0lghlg9mb4p4maip540hn6fmph64syxmijrxlh4vlcdpapivrm1p"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -3629,7 +3221,7 @@ alternative to the corresponding implementations from the GNU project.")
 (define-public dislocker
   (package
     (name "dislocker")
-    (version "0.7.3")
+    (version "0.7.4")
     (home-page "https://github.com/Aorimn/dislocker")
     (source (origin
               (method git-fetch)
@@ -3639,11 +3231,12 @@ alternative to the corresponding implementations from the GNU project.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1ak68s1v5dwh8y2dy5zjybmrh0pnqralmyqzis67y21m87g47h2k"))))
+                "12nhrf110nzizby116dng0rkpk246xg5dhkcdcnbzg23jbr82gzr"))))
     (build-system cmake-build-system)
     (arguments
      '(#:tests? #f)) ;no test suite
-    (inputs (list fuse-2 mbedtls-lts))
+    (native-inputs (list pkg-config))
+    (inputs (list fuse mbedtls-3))
     (synopsis "FUSE driver to read/write Windows BitLocker drives")
     (description
      "This package provides means to to read BitLocker encrypted
@@ -4126,7 +3719,7 @@ Zerofree requires the file system to be unmounted or mounted read-only.")
 (define-public strace
   (package
     (name "strace")
-    (version "7.0")
+    (version "7.3")
     (source
      (origin
        (method git-fetch)
@@ -4135,7 +3728,7 @@ Zerofree requires the file system to be unmounted or mounted read-only.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1rrcak1kg2w2dc7dbj6vfyp6a3j0ad7b2jrv6wmkw8h9p8zscx02"))
+        (base32 "1cshaccix5zms14ix2q2g31fwg964gzzk634dqhs16wc8mv00mdi"))
        (patches (search-patches "strace-readlink-tests.patch"))))
     (build-system gnu-build-system)
     (arguments
@@ -5333,7 +4926,7 @@ user-space processes.")
 (define-public unionfs-fuse
   (package
     (name "unionfs-fuse")
-    (version "3.3")
+    (version "3.8")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -5342,7 +4935,7 @@ user-space processes.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1wl5m5qnwf3s1792xphr35pb80sx8ybaqi3n3ddi5vvk3qjc4iws"))))
+                "1ndc11y00v201h2afbf94llykcy9w42qdici26xmfbmw8pzz9j8v"))))
     (build-system cmake-build-system)
     (arguments
      (list
@@ -5371,112 +4964,8 @@ space, using the FUSE library.  Mounting a union file system allows you to
 UnionFS-FUSE additionally supports copy-on-write.")
     (license license:bsd-3)))
 
-(define fuse-static
-  (package (inherit fuse)
-    (name "fuse-static")
-    (source
-     (origin
-       (inherit (package-source fuse))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; Normally libfuse invokes mount(8) so that /etc/mtab is updated.
-            ;; Change calls to 'mtab_needs_update' to 0 so that it doesn't do
-            ;; that, allowing us to remove the dependency on util-linux
-            ;; (something that is useful in initrds.)
-            (substitute* "lib/mount_util.c"
-              (("mtab_needs_update[[:blank:]]*\\([a-z_]+\\)") "0")
-              (("/bin/") ""))))))
-    (arguments
-     (substitute-keyword-arguments arguments
-       ((#:configure-flags flags '())
-        #~(cons "-Ddefault_library=static"
-                #$flags))))))
-
-(define-public unionfs-fuse/static
-  (package (inherit unionfs-fuse)
-    (synopsis "User-space union file system (statically linked)")
-    (name (string-append (package-name unionfs-fuse) "-static"))
-    (source
-     (origin
-       (inherit (package-source unionfs-fuse))
-       (modules '((guix build utils)))
-       (snippet
-        #~(begin
-            ;; Add -ldl to the libraries, because libfuse.a needs that.
-            (substitute* "src/CMakeLists.txt"
-              (("target_link_libraries(.*)\\)" _ libs)
-               (string-append "target_link_libraries"
-                              libs " dl)")))))))
-    (arguments
-     (substitute-keyword-arguments arguments
-       ((#:configure-flags flags #~'())
-        #~(cons "-DCMAKE_EXE_LINKER_FLAGS=-static" #$flags))
-       ((#:phases phases #~%standard-phases)
-        #~(modify-phases #$phases
-            (add-after 'install 'post-install
-              (lambda _
-                ;; By default, 'unionfs' keeps references to
-                ;; $glibc/share/locale and similar stuff.  Remove them.
-                (remove-store-references (string-append #$output "/bin/unionfs"))
-                ;; 'unionfsctl' has references to glibc as well.  Since
-                ;; we don't need it, remove it.
-                (delete-file (string-append #$output "/bin/unionfsctl"))))))))
-    (inputs (list fuse-static))))
-
-(define-public sshfs
-  (package
-    (name "sshfs")
-    (version "3.7.6")
-    (source (origin
-              (method url-fetch)
-              (uri (string-append "https://github.com/libfuse/sshfs/releases/"
-                                  "download/sshfs-" version "/sshfs-" version
-                                  ".tar.xz"))
-              (sha256
-               (base32
-                "14sq94g160i56v5sc39wgilxnd6yf661bzxpn6f7w1qa8lqwn6va"))))
-    (build-system meson-build-system)
-    (arguments
-     ;; XXX: tests are skipped: FUSE kernel module does not seem to be loaded
-     '(#:tests? #f))
-    (inputs
-     (list fuse glib))
-    (native-inputs
-     (list pkg-config
-           ;; man page
-           python-docutils))
-    (home-page "https://github.com/libfuse/sshfs")
-    (synopsis "Mount remote file systems over SSH")
-    (description
-     "This is a file system client based on the SSH File Transfer Protocol.
-Since most SSH servers already support this protocol it is very easy to set
-up: on the server side there's nothing to do; on the client side mounting the
-file system is as easy as logging into the server with an SSH client.")
-    (license license:gpl2+)))
-
-(define-public archivemount
-  (package
-    (name "archivemount")
-    (version "0.9.1")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (string-append "https://www.cybernoia.de/software/archivemount/"
-                           "archivemount-" version ".tar.gz"))
-       (sha256
-        (base32 "1cy5b6qril9c3ry6fv7ir87s8iyy5vxxmbyx90dm86fbra0vjaf5"))))
-    (build-system gnu-build-system)
-    (inputs (list fuse-2 libarchive))
-    (native-inputs (list pkg-config))
-    (home-page "https://www.cybernoia.de/software/archivemount.html")
-    (synopsis "Tool for mounting archive files with FUSE")
-    (description "archivemount is a FUSE-based file system for Unix variants,
-including Linux.  Its purpose is to mount archives (i.e. tar, tar.gz, etc.) to a
-mount point where it can be read from or written to as with any other file
-system.  This makes accessing the contents of the archive, which may be
-compressed, transparent to other programs, without decompressing them.")
-    (license license:lgpl2.0+)))
+;; Deprecated on 2026-11-29
+(define-deprecated/public-alias sshfs (@ (gnu packages ssh) sshfs))
 
 (define-public numactl
   (package
@@ -10850,7 +10339,12 @@ high-speed networking devices.")
                   "unmasked_procpid1_readlink_pid1_nomount"
                   "unsafe_open_opath_procpid1_readlink_pid1_nomount"
                   "unsafe_open_openat2_procpid1_readlink_pid1_nomount"
-                  "unsafe_open_procpid1_readlink_pid1_nomount")))
+                  "unsafe_open_procpid1_readlink_pid1_nomount"))
+         ;; They fail on aarch64-linux but I could not skip them
+         ;; conditionally, see: guix/guix#13040.
+         "--skip=resolvers::procfs::tests::procfs_opath_resolver_xdev"
+         "--skip=utils::fd::tests::get_fdinfo_field"
+         "--skip=utils::fd::tests::get_fdinfo_field_proc_rootfd")
       #:phases
       #~(modify-phases %standard-phases
           (replace 'install
@@ -11145,9 +10639,6 @@ file systems.")
      "This package provides a statically linked @command{xfs_repair} taken
 from the xfsprogs package.  It is meant to be used in initrds.")
     (license (package-license xfsprogs/static))))
-
-(define-deprecated-package xfs_repair/static
-  "xfs_repair-static" xfs-repair/static)
 
 (define-public genext2fs
   (package
@@ -11571,7 +11062,7 @@ of Linux application development.")
 (define-public wireplumber
   (package
     (name "wireplumber")
-    (version "0.5.18")
+    (version "0.5.19")
     (source
      (origin
        (method git-fetch)
@@ -11581,7 +11072,7 @@ of Linux application development.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1iqz9ijnjxcfir15n3h49arhlzla1y45wyx6rvwcl9nq57bvb1jl"))))
+        (base32 "1xg2nsj0d3dhcfb1nf5d1gq5pcfdzz536flhrdqkz4d83ddj1rrk"))))
     (build-system meson-build-system)
     (arguments
      `(#:configure-flags '("-Dsystemd=disabled"
@@ -11712,7 +11203,7 @@ persistent over reboots.")
 (define-public libbpf
   (package
     (name "libbpf")
-    (version "1.7.0")
+    (version "1.8.0")
     (source
      (origin
        (method git-fetch)
@@ -11722,7 +11213,7 @@ persistent over reboots.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "1r1ysy8xpdz2nqs0svk4772fbykqh414mqivwylbj5r9v1nf8r02"))))
+         "1ncndd1hddll65yaglg9d17m5f073s13x904bazz1az31kx7wy5r"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -11790,7 +11281,7 @@ headers.")
 (define-public bcc
   (package
     (name "bcc")
-    (version "0.30.0")
+    (version "0.37.0")
     (source
      (origin
        (method git-fetch)
@@ -11800,7 +11291,7 @@ headers.")
        (file-name (git-file-name name version))
        (sha256
         (base32
-         "0b5la0yn6x6ll73drnrm5v5yibbrzkvl86hqivkrmnpgy8cqn0cy"))))
+         "16i8gbx40ipb24a1m22fvi0knz922ja3zjd3nfmxzj7jkslidx1r"))))
     (build-system cmake-build-system)
     (native-inputs
      (list bison
@@ -11808,7 +11299,7 @@ headers.")
            (@ (gnu packages compression) zip)))
     (inputs
      (list bash-minimal                 ;for wrap-program
-           clang-15
+           clang-18
            elfutils
            luajit
            libbpf
@@ -11900,7 +11391,7 @@ modification of BPF objects on the system.")
 (define-public bpftrace
   (package
     (name "bpftrace")
-    (version "0.21.2")
+    (version "0.27.1")
     (source
      (origin
        (method git-fetch)
@@ -11909,11 +11400,13 @@ modification of BPF objects on the system.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0icbhf1wk523a7lcmwqa67zc6hl6h02p5mfg26cizva447kbwsgz"))))
+        (base32 "1q27q9gb31k3pbqnd1v5w35862zjpv902dgjvjq6f7n46fn7yanx"))))
     (build-system cmake-build-system)
     (arguments
      (list
       #:test-exclude "(runtime_tests|tools-parsing-test)"
+      #:configure-flags
+      #~(list "-DUSE_SYSTEM_LIBBPF=ON")
       #:phases
       #~(modify-phases %standard-phases
           ;; This patch also fixes broken compilation due to improper detection
@@ -11947,17 +11440,40 @@ modification of BPF objects on the system.")
                       (string-join
                        (list ; "-" disables all following tests
                              "-ast.probe_name_uprobe"
+                             "ap_probe_expansion.uprobe_wildcard_file"
+                             "ap_probe_expansion.uprobe_multi_wildcard_file"
+                             "ap_probe_expansion.usdt_wildcard"
                              "bpftrace.add_probes_uprobe_wildcard_file"
                              "bpftrace.add_probes_uprobe_wildcard_file_uprobe_multi"
                              "bpftrace.add_probes_usdt_wildcard"
                              "Parser.multiple_attach_points_kprobe"
                              "Parser.uretprobe_offset"
+                             "TypeCheckerTest.type_ctx"
+                             "TypeCheckerTest.for_loop_no_ctx_access"
+                             "TypeCheckerTest.buf_strlen_too_large"
                              "semantic_analyser.builtin_functions"
                              "semantic_analyser.call_func"
                              "semantic_analyser.call_uaddr")
                        ":")))))))
-    (native-inputs (list bison coreutils dwarves flex googletest xxd))
-    (inputs (list bcc clang-15 elfutils libbpf libiberty cereal))
+    (native-inputs
+     (list bison
+           coreutils
+           dwarves
+           flex
+           googletest
+           ruby-asciidoctor
+           xxd
+           (@ (gnu packages compression) zip)))
+    (inputs
+     (list bcc
+           bpftool
+           clang-18
+           elfutils
+           libbpf
+           libffi
+           libpcap
+           libiberty
+           cereal))
     (home-page "https://github.com/bpftrace/bpftrace")
     (synopsis "High-level tracing language for Linux eBPF")
     (description
@@ -12591,7 +12107,7 @@ This tool supports checking Kconfig options and kernel cmdline parameters.")
 (define-public firejail
   (package
     (name "firejail")
-    (version "0.9.80")
+    (version "0.9.82.2")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -12600,7 +12116,7 @@ This tool supports checking Kconfig options and kernel cmdline parameters.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "10s2hqkvw3z1x7cab2z35s3pwrc94akbsy1w2ia2w5qhgwsn23dg"))))
+                "13qr6wj4dfc8pv8b4qkm9k10p19vahsdzwz3kcpnwf96kg1m46n3"))))
     (arguments
      (list #:phases
            #~(modify-phases %standard-phases

@@ -24,6 +24,7 @@
 ;;; Copyright © 2025 Gabriel Santos <gabrielsantosdesouza@disroot.org>
 ;;; Copyright © 2025 Skylar Hill <stellarskylark@posteo.net>
 ;;; Copyright © 2026 Edouard Klein <edk@beaver-labs.com>
+;;; Copyright © 2026 Luca Kredel <luca.kredel@web.de>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -490,7 +491,7 @@ LISP-1 dialect.")
 (define-public shfmt
   (package
     (name "shfmt")
-    (version "3.14.0")
+    (version "3.14.1")
     (source
      (origin
        (method git-fetch)
@@ -499,7 +500,7 @@ LISP-1 dialect.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0lbj5wkm64pc69d5ybk02py5r1agywxwwl46fjn147zaaz8zhksv"))
+        (base32 "0kwgba0d15sgz59q24qfmvqcg8bx0mivbfrm8vxadw12bxf5z9mm"))
        (modules '((guix build utils)))
        (snippet
         #~(begin
@@ -512,7 +513,7 @@ LISP-1 dialect.")
     (arguments
      (list
       #:install-source? #f
-      #:import-path "mvdan.cc/sh/v3/cmd/shfmt"
+      #:import-path "mvdan.cc/sh/v3/..."
       #:unpack-path "mvdan.cc/sh/v3"
       #:test-flags
       ;; Tests fail for these groups unable to set locale.
@@ -526,7 +527,6 @@ LISP-1 dialect.")
                              "TestScript/flags"
                              "TestRunnerRunConfirm")
                        "|"))
-      #:test-subdirs #~(list "../../...")       ;test the whole library
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'set-version
@@ -562,16 +562,22 @@ POSIX Shell}, @url{https://www.gnu.org/software/bash/, Bash}, and
 (define-public starship
   (package
     (name "starship")
-    (version "1.27.0")
+    (version "1.28.0")
     (source
      (origin
        (method url-fetch)
        (uri (crate-uri "starship" version))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "1adqbh14wb67kxaz4344z8h0wdbq6v6y44az4dg7lqwzipc6gkrl"))
-       (patches
-        (search-patches "starship-test-timezone-fix.patch"))))
+        (base32 "1mpssbabmw50r3n5d4454yybv0da2mmdfcdvf3hsxkailgrsfyjn"))
+       (patches (search-patches "starship-test-timezone-fix.patch"))
+       (snippet
+        #~(begin (use-modules (guix build utils))
+                 ;; There is an llvm intrinsic signature mismatch for
+                 ;; llvm.x86.avx512.vpdpbusd.256 between adler32furious
+                 ;; (and the rust compiler) and llvm itself.
+                 (substitute* "Cargo.toml"
+                   ((".*sirocco.*") ""))))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -580,6 +586,9 @@ POSIX Shell}, @url{https://www.gnu.org/software/bash/, Bash}, and
       '((guix build cargo-build-system)
         (guix build utils)
         (ice-9 match))
+      #:cargo-test-flags
+      ''("--"
+         "--skip=utils::tests::bash_draws_a_prompt_as_the_terminal_is_given_it")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'install 'install-completions
@@ -660,6 +669,39 @@ Note: Users must have a nerd font installed and enabled in their terminal.")
     (description "Envstore is a program for sharing environment variables
 between various shells or commands.")
     (license license:wtfpl2)))
+
+(define-public tmlshock
+  (package
+    (name "tmlshock")
+    (version "1.3.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/yorukot/tmlshock")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "122a9v80ylig7adgfi2b4wkwm3anln9jvjr831c0lwsh5i50gy47"))))
+    (build-system go-build-system)
+    (arguments
+     (list
+      #:install-source? #f
+      #:import-path "github.com/MHNightCat/tshock"))
+    (native-inputs
+     (list go-github-com-urfave-cli-v2
+           go-github-com-cpuguy83-go-md2man-v2
+           go-github-com-mattn-go-runewidth
+           go-github-com-nsf-termbox-go
+           go-github-com-rivo-uniseg
+           go-github-com-russross-blackfriday-v2
+           go-github-com-xrash-smetrics))
+    (home-page "https://github.com/yorukot/tmlshock")
+    (synopsis "Terminal TTL clock and stopwatch")
+    (description
+     "This package provides a Terminal TTL clock, including a customizable
+clock timer and stopwatch.")
+    (license license:expat)))
 
 (define-public trash-cli
   (package

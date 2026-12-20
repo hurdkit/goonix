@@ -1,5 +1,5 @@
 ;;; GNU Guix --- Functional package management for GNU
-;;; Copyright © 2013-2025 Ludovic Courtès <ludo@gnu.org>
+;;; Copyright © 2013-2026 Ludovic Courtès <ludo@gnu.org>
 ;;; Copyright © 2015, 2017, 2020, 2021, 2022, 2023 Ricardo Wurmus <rekado@elephly.net>
 ;;; Copyright © 2017 Muriithi Frederick Muriuki <fredmanglis@gmail.com>
 ;;; Copyright © 2017, 2018 Oleg Pykhalov <go.wigust@gmail.com>
@@ -195,8 +195,8 @@
   ;; Note: the 'update-guix-package.scm' script expects this definition to
   ;; start precisely like this.
   (let ((version "1.5.0")
-        (commit "5ceffb60e55b86920fd720817dd24b0e1f900ac1")
-        (revision 7))
+        (commit "da72b1c1c9d2f3eae955bb0e4b3edfa400da66bb")
+        (revision 8))
     (package
       (name "guix")
 
@@ -212,7 +212,7 @@
                        (commit commit)))
                 (sha256
                  (base32
-                  "0nb0xhd2jlg613d3z3br6yl3xj75b4vlyw9y45pwg8zrq02kjajd"))
+                  "0lshf44r5qrakbanfps9p54x8x9sqglc4ggmh59c304pwjnvj89m"))
                 (file-name (string-append "guix-" version "-checkout"))))
       (build-system gnu-build-system)
       (arguments
@@ -678,6 +678,13 @@ the Nix package manager.")
                (inherit guix)
                (source source)
                (build-system channel-build-system)
+               (arguments
+                ;; This is safe to disable authentication here because the
+                ;; commits are either already authenticated or they are user
+                ;; owned and uncommited changes are ran anyway
+                ;; (./pre-inst-env)
+                (ensure-keyword-arguments arguments
+                                          '(#:authenticate? #f)))
                (inputs '())
                (native-inputs '())
                (propagated-inputs '())))
@@ -769,6 +776,47 @@ backgrounds for different components of the GNU system like login managers and
 desktop environments.  The backgrounds are available in different aspect ratios
 which are indicated in the file name.")
     (license (list license:public-domain license:cc-by-sa4.0))))
+
+(define-public guix-bisect
+  (package
+    (name "guix-bisect")
+    (version "0.0.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://codeberg.org/guix-extensions/bisect")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "163fmcjqsjran07fb0d901abqgz81042sr5zpmvpclgfi3mw4wcg"))))
+    (build-system guile-build-system)
+    (arguments
+     (list
+      #:scheme-file-regexp
+      #~(lambda (file stat)
+          (and ((file-name-predicate #$default-scheme-file-regexp)
+                file stat)
+               (not ((file-name-predicate "^(guix|channels|manifest)\\.scm$")
+                     file stat))))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'build 'move-to-extension-directory
+            (lambda _
+              (with-directory-excursion #$output
+                (mkdir-p "share/guix/extensions/1.5/guix/extensions")
+                (rename-file (string-append "share/guile/site/"
+                                            (target-guile-effective-version)
+                                            "/guix/extensions/bisect.scm")
+                             "share/guix/extensions/1.5/guix/extensions/bisect.scm")))))))
+    (native-inputs (list guix))
+    (inputs (list (lookup-package-input guix "guile")))
+    (home-page "https://codeberg.org/guix-extensions/bisect")
+    (synopsis "Bisect Guix channels to find problematic commits")
+    (description "This extension provides the @command{guix bisect} command,
+which allows you to find problematic commits in a channel by leveraging
+@command{guix time-machine}.")
+    (license license:lgpl3+)))
 
 (define-public guix-contain
   (package
@@ -1303,7 +1351,8 @@ by using a Xapian cache.")
      (list
       #:builder
       #~(mkdir #$output)))
-    (propagated-inputs (list guix-compose
+    (propagated-inputs (list guix-bisect
+                             guix-compose
                              guix-contain
                              guix-diff-channels
                              guix-diff-drv
@@ -1430,7 +1479,7 @@ managers simultaneously.  Output formats include tables, JSON, and CSV.")
                    curl
                    editline
                    libarchive
-                   libblake3
+                   blake3
                    libgc
                    libgit2
                    libseccomp
@@ -1609,8 +1658,8 @@ transactions from C or Python.")
     (license license:gpl2+)))
 
 (define-public bffe
-  (let ((commit "9258bb952fa58917d748dc773881b946ef187caf")
-        (revision "23"))
+  (let ((commit "acf2b80c4925ae26fbc52c6a1d0c33b7e6fae307")
+        (revision "24"))
     (package
       (name "bffe")
       (version (git-version "0" revision commit))
@@ -1621,7 +1670,7 @@ transactions from C or Python.")
                       (commit commit)))
                 (sha256
                  (base32
-                  "1zfvz4df961l2wdg3ixwvifgbwq35249j10yf98rfk3vw5dbhxrs"))
+                  "0ahp0gj4qkw4l07q7x0fjpsxlrh0ig3dvcb9pqhyx53yr73gdzv2"))
                 (file-name (string-append name "-" version "-checkout"))))
       (build-system gnu-build-system)
       (native-inputs
@@ -1729,7 +1778,7 @@ the @code{(bffe)} module as the entry point.")
            python-tomlkit
            python-userpath
            python-virtualenv
-           uv))
+           (@ (gnu packages build-tools) uv)))
     (home-page "https://hatch.pypa.io/latest/")
     (synopsis "Python project management")
     (description "Hatch is a modern, extensible Python project manager.
@@ -1811,7 +1860,7 @@ Features
            python-platformdirs
            python-userpath
            ;; [optional]
-           uv))
+           (@ (gnu packages build-tools) uv)))
     (home-page "https://pipx.pypa.io")
     (synopsis "Install and run Python applications in isolated environments")
     (description
@@ -2816,8 +2865,8 @@ environments.")
                   "153bgcjqw6jp0yl0vj0k67k9c8lw82vac6b0cnacrjrcb24lcpdq")))))))
 
 (define-public guix-build-coordinator
-  (let ((commit "22988c0ae967e78de408d5160bda895caf5d8fee")
-        (revision "145"))
+  (let ((commit "e37ae163f135cae1c8d3672a3bebbf4800050553")
+        (revision "146"))
     (package
       (name "guix-build-coordinator")
       (version (git-version "0" revision commit))
@@ -2828,7 +2877,7 @@ environments.")
                       (commit commit)))
                 (sha256
                  (base32
-                  "11in6xc4s992yh7jyp72kpk1ls2ydll29zwz3ja6135gqwrj3f6x"))
+                  "1jka7v3cm81lyp3rkqka9an4p31j5mr7p2sjjfi5x7wmzf1r3ky0"))
                 (file-name (string-append name "-" version "-checkout"))))
       (build-system gnu-build-system)
       (arguments
@@ -2840,6 +2889,11 @@ environments.")
                              ,@%default-gnu-imported-modules)
         #:phases
         #~(modify-phases %standard-phases
+            (add-before 'bootstrap 'set-VERSION
+              (lambda _
+                (call-with-output-file "VERSION"
+                  (lambda (port)
+                    (simple-format port "~A~%" #$version)))))
             (add-before 'build 'set-GUILE_AUTO_COMPILE
               (lambda _
                 ;; To avoid warnings relating to 'guild'.
@@ -3071,8 +3125,8 @@ in an isolated environment, in separate namespaces.")
     (license license:gpl3+)))
 
 (define-public nar-herder
-  (let ((commit "fdc9268ea1e0593ee93abb99d22125d69663ae3c")
-        (revision "59"))
+  (let ((commit "b51eb4a9978ab27286a515e288b021fed86a7cbf")
+        (revision "60"))
     (package
       (name "nar-herder")
       (version (git-version "0" revision commit))
@@ -3083,7 +3137,7 @@ in an isolated environment, in separate namespaces.")
                       (commit commit)))
                 (sha256
                  (base32
-                  "1y11mrsc679mxryz92iz0ypgykz9kjxljj2nj8lxqqsbxlbv71na"))
+                  "1wk7fk5zq4gwgl86kzk8pf8s81j9vs8bf5nj6gin4zky8ck299zs"))
                 (file-name (string-append name "-" version "-checkout"))))
       (build-system gnu-build-system)
       (arguments
@@ -3283,7 +3337,7 @@ for packaging and deployment of cross-compiled Windows applications.")
     (native-inputs
      (list attr ; for tests
            bison
-           `(,glib "bin") ; for 'glib-mkenums'
+           (list glib "bin") ; for 'glib-mkenums'
            gobject-introspection
            pkg-config
            libxslt))
@@ -3292,7 +3346,7 @@ for packaging and deployment of cross-compiled Windows applications.")
            docbook-xml
            docbook-xsl
            e2fsprogs
-           fuse-2
+           fuse
            glib
            gpgme
            libarchive

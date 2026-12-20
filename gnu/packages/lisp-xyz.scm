@@ -3072,6 +3072,42 @@ purpose of financial calculations.")
 (define-public ecl-cambl
   (sbcl-package->ecl-package sbcl-cambl))
 
+(define-public sbcl-cl-cancel
+  (package
+    (name "sbcl-cl-cancel")
+    (version "0.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/atgreen/cl-cancel")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name "cl-cancel" version))
+       (sha256
+        (base32
+         "1qjh94wrbmypziwayhzh1nbr9319pwdi722i95lc8qcrvvb1brrk"))))
+    (build-system asdf-build-system/sbcl)
+    (native-inputs
+     (list sbcl-fiveam))
+    (inputs
+     (list sbcl-atomics
+           sbcl-bordeaux-threads
+           sbcl-precise-time))
+    (synopsis "Cancellation propagation library for Common Lisp with deadlines
+and timeouts")
+    (description
+     "This library provides hierarchical cancellation with deadlines and
+timeouts for Common Lisp applications.  When a parent operation is cancelled,
+all child operations are automatically cancelled too.")
+    (home-page "https://github.com/atgreen/cl-cancel")
+    (license license:expat)))
+
+(define-public cl-cancel
+  (sbcl-package->cl-source-package sbcl-cl-cancel))
+
+(define-public ecl-cl-cancel
+  (sbcl-package->ecl-package sbcl-cl-cancel))
+
 (define-public sbcl-canonicalized-initargs
   (package
     (name "sbcl-canonicalized-initargs")
@@ -6990,9 +7026,6 @@ Introspection, in the cl-gtk4 ASDF system.")
 
 (define-public cl-gtk4
   (sbcl-package->cl-source-package sbcl-cl-gtk4))
-
-(define-public ecl-cl-gtk4
-  (sbcl-package->ecl-package sbcl-cl-gtk4))
 
 (define-public sbcl-cl-hamt
   ;; No release
@@ -11583,6 +11616,56 @@ libyaml.")
 (define-public ecl-cl-yaml
   (sbcl-package->ecl-package sbcl-cl-yaml))
 
+(define-public sbcl-cl-z3
+  (let ((commit "3c28ac78c5b320c1b7a9fa6c7fd8257e6b2841b8")
+        (revision "0"))
+    (package
+      (name "sbcl-cl-z3")
+      (version (git-version "0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+                (url "https://github.com/mister-walter/cl-z3")
+                (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "0gmva8aa3spyg9z6klax21g8qmpfyk80h5vif5pph3b9wrnk6vs3"))))
+      (build-system asdf-build-system/sbcl)
+      (arguments
+       (list
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-after 'unpack 'patch-z3-library-path
+              (lambda* (#:key inputs #:allow-other-keys)
+                (substitute* "src/ffi/z3-c.lisp"
+                  (("libz3\\.so")
+                   (search-input-file inputs "/lib/libz3.so"))))))))
+      (native-inputs
+       (list sbcl-parachute))
+      (inputs
+       (list sbcl-cffi
+             sbcl-trivia
+             sbcl-flexi-streams
+             sbcl-trivial-garbage
+             sbcl-parse-float
+             z3))
+      (synopsis "Common Lisp bindings for the Z3 SMT solver")
+      (description
+       "This library provides an interface through which one can use the Z3
+Satisfiability Modulo Theories (SMT) solver from inside of Common Lisp.  In
+short, this interface allows one to leverage Z3's ability to solve constraints
+involving variables over numbers, strings, bitvectors, uninterpreted
+functions, and more, including optimization problems.")
+      (home-page "https://github.com/mister-walter/cl-z3")
+      (license license:expat))))
+
+(define-public cl-z3
+  (sbcl-package->cl-source-package sbcl-cl-z3))
+
+(define-public ecl-cl-z3
+  (sbcl-package->ecl-package sbcl-cl-z3))
+
 (define-public sbcl-cl-z85
   (let ((commit "85b3951a9cfa2603acb6aee15567684f9a108098")
         (revision "1"))
@@ -13103,8 +13186,8 @@ score.  When evaluated, the musical score is rendered to an image.")
   (sbcl-package->ecl-package sbcl-cmn))
 
 (define-public sbcl-coalton
-  (let ((commit "0b5c10fa14058a9460ee38e69634afa5c5bd10db")
-        (revision "7"))
+  (let ((commit "285da224e01b957c527c5832156705134724be60")
+        (revision "8"))
     (package
       (name "sbcl-coalton")
       (version (git-version "0.0.1" revision commit))
@@ -13116,7 +13199,7 @@ score.  When evaluated, the musical score is rendered to an image.")
                (commit commit)))
          (file-name (git-file-name "cl-coalton" version))
          (sha256
-          (base32 "1zasyxz74n32iildpccg11b6xzn9py212v82185vihwv7kg2cl76"))))
+          (base32 "1as940m33ympb7gad09spl5jirk4nxjna17b7phd8lc2vikir01x"))))
       (build-system asdf-build-system/sbcl)
       (arguments
        '(#:phases
@@ -14938,7 +15021,7 @@ replacement, which is called @code{*let}).")
        "This is a system to help you easily and quickly deploy standalone
 common lisp applications as binaries.  Specifically it is geared towards
 applications with foreign library dependencies that run some kind of GUI.")
-      (license license:artistic2.0))))
+      (license license:zlib))))
 
 (define-public cl-deploy
   (sbcl-package->cl-source-package sbcl-deploy))
@@ -17784,9 +17867,17 @@ of the files and the line numbers where they were found.")
            sbcl-jzon
            sbcl-misc-extensions
            sbcl-mt19937
-           sbcl-named-readtables))
+           sbcl-named-readtables
+           sbcl-slime-swank))
     (arguments
-     '(#:asd-systems '("fset" "fset/iterate" "fset/jzon")))
+     '(#:asd-systems '("fset" "fset/iterate" "fset/jzon")
+       #:phases (modify-phases %standard-phases
+                  (add-after 'unpack 'enable-swank-support
+                    (lambda _
+                      (substitute* "fset.asd"
+                        ((":named-readtables :alexandria" str)
+                         (string-append str " :swank"))
+                        (("#\\+swank") "")))))))
     (synopsis "Functional set-theoretic collections library")
     (description
      "FSet is a functional set-theoretic collections library for Common Lisp.
@@ -27059,6 +27150,42 @@ corresponding OS system functions are called.")
 (define-public cl-ppath
   (sbcl-package->cl-source-package sbcl-ppath))
 
+(define-public sbcl-precise-time
+  (let ((commit "93ea6aea74aa2ea8860e8581e67997636320e841")
+        (revision "0"))
+    (package
+      (name "sbcl-precise-time")
+      (version (git-version "1.0.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://codeberg.org/shinmera/precise-time")
+               (commit commit)))
+         (file-name (git-file-name "precise-time" version))
+         (sha256
+          (base32
+           "0gj98hvmzvay27rbdjnz65izcs0dr0rq1g11aac04c0w12xp1rq5"))))
+      (build-system asdf-build-system/sbcl)
+      (native-inputs
+       (list sbcl-parachute))
+      (inputs
+       (list sbcl-cffi
+             sbcl-trivial-features))
+      (synopsis "Precise time measurement library for Common Lisp")
+      (description
+       "This is a small library hooking into the operating system to give more
+precise timing information than Common Lisp implementations usually provide
+via @code{get-universal-time} or @code{get-internal-real-time}.")
+      (home-page "https://codeberg.org/shinmera/precise-time")
+      (license license:zlib))))
+
+(define-public cl-precise-time
+  (sbcl-package->cl-source-package sbcl-precise-time))
+
+(define-public ecl-precise-time
+  (sbcl-package->ecl-package sbcl-precise-time))
+
 (define-public sbcl-print-licenses
   (let ((commit "3949663318fb736f4ee660e3aa810875187d531c")
         (revision "0"))
@@ -29655,7 +29782,7 @@ running into parallelism problems when having to change directory.")
 (define-public sbcl-simple-matrix
   (package
     (name "sbcl-simple-matrix")
-    (version "3.20")
+    (version "3.21")
     (source
      (origin
        (method git-fetch)
@@ -29664,7 +29791,7 @@ running into parallelism problems when having to change directory.")
              (commit (string-append "v" version))))
        (file-name (git-file-name "cl-simple-matrix" version))
        (sha256
-        (base32 "1z916wv7x2lasi9w9flmdylh1giyx7r3cjsmk2mqbzqal169r8vq"))))
+        (base32 "0fa15dc084b39vm9qp4phmvpp1fx356wjjwc8jys61ji4w9ihyrl"))))
     (build-system asdf-build-system/sbcl)
     (native-inputs (list sbcl-fiveam))
     (synopsis "Matrix library for Common Lisp")
@@ -30213,8 +30340,8 @@ editor.")
 
 (define-public sbcl-slynk
   ;; Update together with emacs-sly.
-  (let ((commit "9c43bf65b967e12cef1996f1af5f0671d8aecbf4")
-        (revision "9"))
+  (let ((commit "70350623eecd1f41837c9e57cbb6d5c06678a60d")
+        (revision "10"))
     (package
       (name "sbcl-slynk")
       (version (git-version "1.0.43" revision commit))
@@ -30226,7 +30353,7 @@ editor.")
            (url "https://github.com/joaotavora/sly")
            (commit commit)))
          (sha256
-          (base32 "15nyr02ykkws4q79jcmxcawddg8sgq9v5l8k7jv7gg3hnpzxjlb2"))
+          (base32 "145w8n0vg0szqfa0rdl3a8w837ip58hdbckss89lixcag33lp591"))
          (file-name (git-file-name "cl-slynk" version))))
       (build-system asdf-build-system/sbcl)
       (outputs '("out" "image"))
@@ -35604,41 +35731,39 @@ This library aims to provide developers with more options.")
   (sbcl-package->clasp-package sbcl-zsort))
 
 (define-public sbcl-zstd
-  (let ((commit "134f058eee11512cf772a8d5b64364acf56a10b8")
-        (revision "1"))
-    (package
-      (name "sbcl-zstd")
-      (version (git-version "2.0" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://codeberg.org/glv/cl-zstd")
-               (commit commit)))
-         (file-name (git-file-name "cl-zstd" version))
-         (sha256
-          (base32 "1iqpi5v6fdm6xxc9l8zhk6kcgl8hgxiwk1ki2yx2j3j4kfvqv8j9"))))
-      (build-system asdf-build-system/sbcl)
-      (native-inputs
-       (list sbcl-fiveam))
-      (inputs
-       (list sbcl-cffi
-             sbcl-cl-octet-streams
-             (list zstd "lib")))
-      (arguments
-       (list #:phases
-             #~(modify-phases %standard-phases
-                 (add-after 'unpack 'fix-paths
-                   (lambda* (#:key inputs #:allow-other-keys)
-                     (substitute* "src/libzstd.lisp"
-                       (("libzstd\\.so")
-                        (search-input-file inputs "/lib/libzstd.so"))))))))
-      (synopsis "Common Lisp library for Zstandard (de)compression")
-      (description
-       "This Common Lisp library provides functions for Zstandard
+  (package
+    (name "sbcl-zstd")
+    (version "2.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://codeberg.org/glv/cl-zstd")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name "cl-zstd" version))
+       (sha256
+        (base32 "08h77q2ckzdapsv4h0fldhsvmndgzcxzrwrrbgdq8wkw08k1334n"))))
+    (build-system asdf-build-system/sbcl)
+    (native-inputs
+     (list sbcl-fiveam))
+    (inputs
+     (list sbcl-cffi
+           sbcl-cl-octet-streams
+           (list zstd "lib")))
+    (arguments
+     (list #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'unpack 'fix-paths
+                 (lambda* (#:key inputs #:allow-other-keys)
+                   (substitute* "src/libzstd.lisp"
+                     (("libzstd\\.so")
+                      (search-input-file inputs "/lib/libzstd.so"))))))))
+    (synopsis "Common Lisp library for Zstandard (de)compression")
+    (description
+     "This Common Lisp library provides functions for Zstandard
 compression/decompression using bindings to the libzstd C library.")
-      (home-page "https://codeberg.org/glv/cl-zstd")
-      (license license:gpl3+))))
+    (home-page "https://codeberg.org/glv/cl-zstd")
+    (license license:gpl3+)))
 
 (define-public cl-zstd
   (sbcl-package->cl-source-package sbcl-zstd))

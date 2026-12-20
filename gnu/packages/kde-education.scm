@@ -177,9 +177,6 @@ Currently available boards include:
     (license (list license:silofl1.1    ; bundled fonts
                    license:agpl3+))))
 
-;; 2026-02-15
-(define-deprecated-package gcompris gcompris-qt)
-
 (define-public kalgebra
   (package
     (name "kalgebra")
@@ -444,6 +441,3 @@ becomes a world atlas, while OpenStreetMap takes the user to street level.  It
 supports searching for places of interest, viewing Wikipedia articles,
 creating routes by drag and drop and more.")
     (license license:lgpl2.1+)))
-
-;; 2026-01-07
-(define-deprecated-package marble-qt marble)

@@ -27,8 +27,6 @@
   #:use-module (gnu packages erlang-xyz)
   #:use-module (gnu packages gettext)
   #:use-module (gnu packages)
-  #:use-module (guix build mix-build-system)
-  #:use-module (guix build utils)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system mix)
   #:use-module (guix download)
@@ -277,7 +275,7 @@ implementing a handful of (mostly) arrow macros.")
     (synopsis
      "Writes and updates tests for you")
     (description
-     "This packag provides @{assert_value, an @code{ExUnit} assert
+     "This package provides @code{assert_value}, an @code{ExUnit} assert
 that writes and updates tests for you.")
     (home-page "https://hexdocs.pm/assert_value/")
     (license license:expat)))

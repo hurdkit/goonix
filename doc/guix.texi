@@ -161,6 +161,8 @@ Copyright @copyright{} 2026 Nemin@*
 Copyright @copyright{} 2026 Fredrik Salomonsson@*
 Copyright @copyright{} 2026 Sughosha@*
 Copyright @copyright{} 2026 Igorj Gorjaĉev@*
+Copyright @copyright{} 2026 Nico Rikken@*
+Copyright @copyright{} 2026 stampede@*
 
 Permission is granted to copy, distribute and/or modify this document
 under the terms of the GNU Free Documentation License, Version 1.3 or
@@ -546,12 +548,12 @@ Bootstrapping
 
 @cindex purpose
 GNU Guix@footnote{``Guix'' is pronounced like ``geeks'', or ``ɡiːks''
-using the international phonetic alphabet (IPA).} is a package
-management tool for and distribution of the GNU system.
-Guix makes it easy for unprivileged
-users to install, upgrade, or remove software packages, to roll back to a
-previous package set, to build packages from source, and generally
-assists with the creation and maintenance of software environments.
+using the international phonetic alphabet (IPA).} is three things: a set
+of tools for reproducible software deployment, a large collection of
+software packages, and a standalone operating system distribution.  It
+is also a human endeavor: a project designed to increase the autonomy of
+computer users, built by hundreds of volunteers with a passion for what
+they do; @pxref{Contributing}.
 
 @cindex Guix System
 @cindex GuixSD, now Guix System
@@ -563,7 +565,7 @@ or you can use it as a standalone operating system distribution,
 System Distribution'' or ``GuixSD''.  We now consider it makes more sense to
 group everything under the ``Guix'' banner since, after all, Guix System is
 readily available through the @command{guix system} command, even if you're
-using a different distro underneath!}.  @xref{GNU Distribution}.
+using a different distro underneath!}.  Read on to get an overview!
 
 @menu
 * Managing Software the Guix Way::  What's special.
@@ -574,19 +576,45 @@ using a different distro underneath!}.  @xref{GNU Distribution}.
 @section Managing Software the Guix Way
 
 @cindex user interfaces
-Guix provides a command-line package management interface
-(@pxref{Package Management}), tools to help with software development
-(@pxref{Development}), command-line utilities for more advanced usage
-(@pxref{Utilities}), as well as Scheme programming interfaces
-(@pxref{Programming Interface}).
-@cindex build daemon
-Its @dfn{build daemon} is responsible for building packages on behalf of
-users (@pxref{Setting Up the Daemon}) and for downloading pre-built
-binaries from authorized sources (@pxref{Substitutes}).
+@cindex reproducibility
+Guix is best described as a @dfn{reproducible software deployment
+toolbox}.  It's accurate but it's also a mouthful, so let's see what it
+means.  Software deployment is about making software available on a
+computer.  Guix is a @dfn{toolbox} because it can help you with software
+deployment in different ways:
+
+@itemize
+@item
+It can be used as a ``package manager'', which makes it easy for
+unprivileged users to install, upgrade, and remove software packages,
+and to roll back to a previous package set.  @xref{Getting Started}.
+
+@item
+It can be used to set up environments consisting of a set of software
+packages; @pxref{Invoking guix shell}.
+
+@item
+It can be used to manage your entire work environment, not just the
+applications you use but also their configuration; @pxref{Home
+Configuration}.
+
+@item
+It can create ``application bundles'' such as Docker images for use on
+machines where Guix is not installed; @pxref{Invoking guix pack}.
+
+@item
+It can manage an entire system (@pxref{Getting Started with the System})
+and even a fleet of systems (@pxref{Invoking guix deploy}).
+@end itemize
+
+Finally, the @dfn{reproducible} qualifier means that Guix makes it
+possible to deploy @emph{the exact same software}, bit-for-bit, on
+different machines or at different points in time---something that's
+usually not a given!  @xref{Replicating Guix}, to learn more about it.
 
 @cindex extensibility of the distribution
 @cindex customization, of packages
-Guix includes package definitions for many GNU and non-GNU packages, all
+Guix includes definitions for tens of thousands of packages, all
 of which @uref{https://www.gnu.org/philosophy/free-sw.html, respect the
 user's computing freedom}.  It is @emph{extensible}: users can write
 their own package definitions (@pxref{Defining Packages}) and make them
@@ -618,7 +646,10 @@ system, in a special directory called @dfn{the store} (@pxref{The
 Store}).  Each package is installed in a directory of its own in the
 store---by default under @file{/gnu/store}.  The directory name contains
 a hash of all the inputs used to build that package; thus, changing an
-input yields a different directory name.
+input yields a different directory name.  The @dfn{build daemon} is
+responsible for building packages on behalf of users (@pxref{Setting Up
+the Daemon}) and for downloading pre-built binaries from authorized
+sources (@pxref{Substitutes}).
 
 This approach is the foundation for the salient features of Guix: support
 for transactional package upgrade and rollback, per-user installation, and
@@ -5165,6 +5196,16 @@ the system type of the build host.
 @item --bootstrap
 Use the bootstrap Guile to build the latest Guix.  This option is only
 useful to Guix developers.
+
+@item --full
+Perform a full clone of the repository of each pulled channel.
+
+By default, @command{guix pull} makes a @dfn{sparse checkout} of channel
+repositories, only fetching data that is required.  Consequently,
+contents of additional branches and historical versions of some files
+may be missing.  By passing @option{--full}, you instruct @command{guix
+pull} to perform a full clone with all the branches, all the history,
+and all the file contents.
 @end table
 
 The @dfn{channel} mechanism allows you to instruct @command{guix pull} which
@@ -5370,6 +5411,9 @@ guix time-machine -C <(echo %default-channels) @dots{}
 @itemx -x
 Select or exclude channels that need to be updated.  @xref{pull-select}, for
 more info.
+
+@item --full
+Perform a full clone of the repository of each pulled channel.
 
 @end table
 
@@ -9348,6 +9392,56 @@ of the SQLite repository:
 
 @end deftp
 
+The module @code{(guix oci-download)} defines the
+@code{skopeo-fetch} origin method and @code{oci-reference} data type for
+support of fetching @acronym{Open Container Initiative, OCI} images.
+
+@deffn {Procedure} skopeo-fetch ref hash-algo hash [name]
+Return a fixed-output derivation that fetches @var{ref}, an
+@code{<oci-reference>} object.  The output is expected to have recursive
+hash @var{hash} of type @var{hash-algo} (a symbol).  Use @var{name} as
+the file name, or a generic name if @code{#f}.
+@end deffn
+
+@deftp {Data Type} oci-reference
+This data type represents an OCI reference for @code{skopeo-fetch} to
+retrieve.
+
+@table @asis
+@item @code{name} (type: string)
+A string like @code{myregistry.local:5000/testing/test-image} that names
+the OCI image.
+
+@item @code{tag} (type: string)
+A string representing the OCI image tag.  Note that this field is ignored when
+fetching the image, only the digest and the name matter.  It is used to tag the
+downloaded image before writing it to the store.
+
+@item @code{digest} (type: string)
+The OCI image digest. This can usually be obtained from registries interfaces or
+with:
+
+@example
+skopeo inspect --format "@{@{.Digest@}@}" docker://docker.io/hello-world:latest
+sha256:452a468a4bf985040037cb6d5392410206e47db9bf5b7278d281f94d1c2d0931
+@end example
+
+@end table
+
+The example below denotes the image with digest
+@code{sha256:83749231c3835e390a3144e5e940203e42b9589761f20ef3169c716e734ad505}
+of @code{grafana/grafana} to be fetched:
+
+@lisp
+(oci-reference
+  (name "grafana/grafana")
+  (tag "12.4")
+  (digest
+    "sha256:452a468a4bf985040037cb6d5392410206e47db9bf5b7278d281f94d1c2d0931"))
+@end lisp
+
+@end deftp
+
 @node Defining Package Variants
 @section Defining Package Variants
 
@@ -13283,6 +13377,14 @@ dependencies are added to those of the containing gexp.
 
 If @var{obj} is another kind of object, it is inserted as is.
 
+A special kind of object that can appear inside a gexp is
+@dfn{environment variables}.  Those are produced using the
+`environment-variable` procedure which does two things: define the
+environment variable and its value, and produce code to retrieve its
+value.  The value of an environment variable can be either a file-like
+object (as discussed above) or a gexp.  @xref{environment-variable, the
+@code{environment-variable} reference below}.
+
 @item #$@var{obj}:@var{output}
 @itemx (ungexp @var{obj} @var{output})
 This is like the form above, but referring explicitly to the
@@ -13698,6 +13800,53 @@ There is one difference though: in the @code{file-append} case, the
 resulting script contains the absolute file name as a string, whereas in
 the second case, the resulting script contains a @code{(string-append
 @dots{})} expression to construct the file name @emph{at run time}.
+@end deffn
+
+@anchor{environment-variable}
+@deffn {Procedure} environment-variable name expression
+Return an object representing an environment variable definition and
+reference that retrieves the value of @var{expression} stored in an
+environment variable named @var{name}.
+
+As an example, consider this gexp:
+
+@lisp
+(use-modules (guix gexp) (gnu packages base))
+
+(gexp->script "run-uname"
+              #~(system* #$(environment-variable
+                            "UNAME" (file-append coreutils "/bin/uname"))))
+@end lisp
+
+Expands to:
+
+@lisp
+(run-with-store (open-connection)
+  (gexp->sexp #~(system* #$(environment-variable
+                            "UNAME" (file-append coreutils "/bin/uname")))
+              (%current-system) (%current-target-system)))
+=>
+
+(system* ((@ (guile) call-with-input-string)
+          ((@ (guile) getenv) "UNAME")
+          (@ (guile) read)))
+@end lisp
+
+One can reference a specific output of a package by using a
+@code{gexp-input}.  @xref{gexp-input, the @code{gexp-input} reference
+below}.
+
+For example, one could reference the bin output of @code{libevent} like
+this:
+
+@lisp
+(run-with-store (open-connection)
+  (gexp->script "run-event_rcpgen"
+                #~(system* #$(environment-variable
+                              "LIBEVENT:debug"
+                              (file-append (gexp-input libevent "bin")
+                                           "/bin/event_rpcgen.py")))))
+@end lisp
 @end deffn
 
 @defmac let-system system body@dots{}
@@ -14842,7 +14991,7 @@ To use package transformations at the level of the entire system,
 @pxref{operating-system-transformation, the @code{transformation} field
 of @code{operating-system}}.  @xref{home-environment-transformation, the
 @code{transformation} field of @code{home-environment}}, for how to do
-it at the level of the home environment
+it at the level of the home environment.
 
 @node Additional Build Options
 @subsection Additional Build Options
@@ -21741,7 +21890,7 @@ might want to turn it off for instance in a virtual machine that does
 not need it and where the extra boot time is a problem.
 
 @anchor{guix-configuration-channels}
-@item @code{channels} (default: @code{#f})
+@item @code{channels} (default: @code{'()})
 List of channels to be specified in @file{/etc/guix/channels.scm}, which
 is what @command{guix pull} uses by default (@pxref{Invoking guix
 pull}).
@@ -21851,6 +22000,10 @@ A list of file-like objects where each element contains a public key.
 
 @item @code{substitute-urls} (default: @code{'()})
 A list of strings where each element is a substitute URL.
+
+@item @code{channels} (default: @code{'()})
+List of channels to be specified in @file{/etc/guix/channels.scm}
+(@pxref{Channels}).
 
 @item @code{build-machines} (default: @code{'()})
 A list of gexps that evaluate to @code{build-machine} records or to a list of
@@ -22359,8 +22512,8 @@ The user to use for running the greeter.
 
 @item @code{default-session-command} (default: @code{(greetd-agreety-session)})
 Can be either @code{greetd-agreety-session},
-@code{greetd-wlgreet-sway-session}, @code{greetd-gtkgreet-sway-session}
-or a file-like object to use as greeter.
+@code{greetd-wlgreet-sway-session}, @code{greetd-gtkgreet-sway-session},
+@code{greetd-noctalia-greeter-session} or a file-like object to use as greeter.
 
 @end table
 @end deftp
@@ -22655,6 +22808,28 @@ associated to their values.
 
 
 @c %end of fragment
+
+
+@deftp {Data Type} greetd-noctalia-greeter-session
+Configuration record for the Noctalia greetd greeter. Note that the
+@code{noctalia-greeter-service-type} is needed for being able to sync the theme
+with Noctalia, and for managing its configuration file.
+
+@table @asis
+@item @code{package} (default: @code{noctalia-greeter})
+The package providing the @command{noctalia-greeter} command.
+
+@item @code{environment-variables} (default: @code{'()})
+List of environment variables to pass to the greeter.
+
+@item @code{extra-args} (default: @code{'()})
+List of extra arguments to pass to @code{noctalia-greeter-session}
+command.  For example, @code{'("--user" "alice" "--sesssion" "niri")}.
+See @url{https://docs.noctalia.dev/greeter/configuration/} for more
+information.
+
+@end table
+@end deftp
 
 @node Scheduled Job Execution
 @subsection Scheduled Job Execution
@@ -23251,7 +23426,7 @@ addresses go to @file{/etc/resolv.conf}.
 If true, this should be a list of symbols for the Shepherd service
 corresponding to this network configuration.
 
-@item @code{requirement} (default @code{'()})
+@item @code{requirement} (default: @code{'()})
 The list of Shepherd services depended on.
 @end table
 @end deftp
@@ -23519,7 +23694,17 @@ will depend on.
 This is the service type for the
 @uref{https://wiki.gnome.org/Projects/NetworkManager, NetworkManager}
 service. The value for this service type is a
-@code{network-manager-configuration} record.
+@code{network-manager-configuration} record.  This service can be
+extended with additional connection profiles, as in this example:
+
+@lisp
+(simple-service 'my-extra-network-manager-connection
+                network-manager-service-type
+                `(("static-connection.nmconnection" .
+                   ,(string-append "[connection]\n"
+                                   "id=static-connection\n"
+                                   "type=ethernet\n"))))
+@end lisp
 
 This service is part of @code{%desktop-services} (@pxref{Desktop
 Services}).
@@ -23619,6 +23804,40 @@ DNS processing mode, NetworkManager will read configuration from
 this directory when it starts @code{dnsmasq}.  The configuration files
 specify command line arguments without the leading @code{--}.  See
 @samp{man 8 dnsmasq} for further details.
+
+@item @code{connections} (default: @code{'()})
+A list of two-element lists; the first element of each list is a file
+name string, and the second is file contents string.  Used to
+declaratively specify connection profiles which will be added to
+@file{/etc/NetworkManager/static-system-connections}.  NetworkManager
+will load connection profiles from this directory.  If the corresponding
+connections are modified with @code{nmcli} or similar, the modified
+connection profile will be written to
+@file{/etc/NetworkManager/system-connections}, which will take precence
+over the original declarative connection.  See @samp{man 5
+nm-settings-keyfile} for further details.
+
+Note that, unlike other configuration file options, the file contents
+are specified as strings instead of file-like objects.  Also note that
+the @file{/etc/NetworkManager/static-system-connections} path that guix
+uses for persistent immutable connections is different from the standard
+NetworkManager path @file{/usr/lib/NetworkManager/system-connections}.
+
+An example configuring an ethernet connection with a static IP address:
+
+@lisp
+(service network-manager-service-type
+         (network-manager-configuration
+           (connections
+            `(("static-connection.nmconnection" .
+               ,(string-append "[connection]\n"
+                               "id=static-connection\n"
+                               "type=ethernet\n"
+                               "[ipv4]\n"
+                               "method=manual\n"
+                               "address=10.0.2.123\n"
+                               "gateway=10.0.2.2\n"))))))
+@end lisp
 
 @end table
 @end deftp
@@ -23760,7 +23979,7 @@ it does not matter whether the previously connected services are in
 that will be kept connected.  A service connected by the user will be
 used until going out of network coverage.  With this setting enabled
 applications will notice more network breaks than normal.  Note this
-options can't be used with VPNs.  Default value is @code{#f}.
+option cannot be used with VPNs.  Default value is @code{#f}.
 
 @item @code{tethering-technologies} (type: maybe-list)
 List of technologies that are allowed to enable tethering.  The default
@@ -24175,7 +24394,7 @@ List of permit and/or deny rules used by OpenDoas. Defaults to @code{(list (open
  Wheter sucessful command execution should be logged.
 
 @item @code{persist?} (default: @code{#f}) (type: boolean)
- When true, ther after the user sucessfully authenticates, do not ask for
+ When true, then after the user sucessfully authenticates, do not ask for
 a password again for some time.
 
 @item @code{keepenv?} (default: @code{#f}) (type: boolean)
@@ -24427,7 +24646,7 @@ List of host names used as the default NTP servers.  These are servers of the
 @end defvar
 
 @deftp {Data Type} ntp-server
-The data type representing the configuration of a NTP server.
+The data type representing the configuration of an NTP server.
 
 @table @asis
 @item @code{type} (default: @code{'server})
@@ -24449,6 +24668,86 @@ to use with the options @option{iburst} and @option{prefer}, as well as
  (address "some.ntp.server.org")
  (options `(iburst (version 3) (maxpoll 16) prefer))))
 @end example
+@end table
+@end deftp
+
+@cindex chronyd
+@defvar chronyd-service-type
+Run the @command{chronyd}, @acronym{Network Time Protocol, NTP} daemon.
+Contrary to other implementations, it is designed to perform well in a wide
+range of unstable conditions (e.g., intermittent network connections).
+
+The following example enables @command{chronyd}, forcing it to step the system
+clock if the adjustment is larger than @code{0.1} seconds, but only in the
+first three clock updates:
+
+@lisp
+(service chronyd-service-type
+ (chronyd-configuration
+  (makestep '(0.1 3))))
+@end lisp
+@end defvar
+
+@deftp {Data Type} chronyd-configuration
+Available @code{chronyd-configuration} fields are:
+
+@table @asis
+@item @code{chrony} (default: @code{chrony}) (type: file-like)
+Chrony package.
+
+@item @code{command-port} (default: @code{0}) (type: maybe-integer)
+Port that is used for run-time monitoring.
+
+@item @code{drift-file} (default: @code{"/var/lib/chronyd/drift"}) (type: maybe-string)
+File where @command{chronyd} stores rate information.
+
+@item @code{makestep} (type: maybe-list-of-numbers)
+Forces chrony to step the system clock if the adjustment is larger than
+a threshold value.
+
+@item @code{synchronize-rtc?} (type: maybe-boolean)
+System time is periodically copied to the @acronym{RTC,Real Time Clock}.
+
+@item @code{server} (default: @code{()}) (type: list-of-chronyd-server)
+NTP servers which should be used as a time source.
+
+@deftp {Data Type} chronyd-server
+Available @code{chronyd-server} fields are:
+
+@table @asis
+@item @code{host-name} (type: string)
+Hostname of the NTP server.
+
+@item @code{network-time-security?} (type: maybe-boolean)
+Whether to enable authentication using the Network Time Security (NTS)
+mechanism.
+
+@item @code{iburst?} (type: maybe-boolean)
+Whether to start with a burst of 4-8 requests in order to make the first
+update of the clock sooner.
+
+@item @code{burst?} (type: maybe-boolean)
+Whether to send a burst of up to 4 requests when chrony cannot get a
+good measurement from the server.
+
+@item @code{minimum-poll-interval} (type: maybe-integer)
+Minimum interval between requests.
+
+@item @code{maximum-poll-interval} (type: maybe-integer)
+Maximum interval between requests.
+
+@item @code{extra-content} (type: maybe-string)
+Raw content to add to the server directive
+
+@end table
+@end deftp
+
+@item @code{pool} (type: list-of-chronyd-server)
+Pool of NTP servers to connect to.
+
+@item @code{extra-content} (type: maybe-string)
+Raw content to add to the configuration file.
+
 @end table
 @end deftp
 
@@ -24887,7 +25186,7 @@ place as when the daemon was run as @code{root}.
 @item @code{gid} (default: @code{"rsyncd"})
 Group name or group ID that will be used when accessing the module.
 
-@item @code{modules} (default: @code{'())})
+@item @code{modules} (default: @code{'()})
 List of ``modules''---i.e., directories exported over rsync.  Each
 element must be a @code{rsync-module} record, as described below.
 @end table
@@ -24999,6 +25298,10 @@ cases, you should move the contents of
 @file{$XDG_CONFIG_HOME/syncthing/} into
 @file{~/.local/state/syncthing/}.
 
+@item @code{shepherd-requirement} (default: @code{'()})
+This option can be used to provide a list of symbols naming Shepherd services
+that this service will depend on.
+
 @end table
 @end deftp
 
@@ -25033,7 +25336,7 @@ daemon.
 The default here is the same as Syncthing's default.  The value should
 be a list of @code{syncthing-folder}s.
 
-@item @code{devices} (default: @code{'()}
+@item @code{devices} (default: @code{'()})
 This should be a list of @code{syncthing-device}s.  Guix will
 automatically add any devices specified in any `folders' to this list.
 There are instances when you want to connect to a device despite not
@@ -25641,36 +25944,36 @@ This data type represents the configuration of an AutoSSH service.
 
 @table @asis
 
-@item @code{user} (default @code{"autossh"})
+@item @code{user} (default: @code{"autossh"})
 The user as which the AutoSSH service is to be run.
 This assumes that the specified user exists.
 
-@item @code{poll} (default @code{600})
+@item @code{poll} (default: @code{600})
 Specifies the connection poll time in seconds.
 
-@item @code{first-poll} (default @code{#f})
+@item @code{first-poll} (default: @code{#f})
 Specifies how many seconds AutoSSH waits before the first connection
 test.  After this first test, polling is resumed at the pace defined in
 @code{poll}.  When set to @code{#f}, the first poll is not treated
 specially and will also use the connection poll specified in
 @code{poll}.
 
-@item @code{gate-time} (default @code{30})
+@item @code{gate-time} (default: @code{30})
 Specifies how many seconds an SSH connection must be active before it is
 considered successful.
 
-@item @code{log-level} (default @code{1})
+@item @code{log-level} (default: @code{1})
 The log level, corresponding to the levels used by syslog---so @code{0}
 is the most silent while @code{7} is the chattiest.
 
-@item @code{max-start} (default @code{#f})
+@item @code{max-start} (default: @code{#f})
 The maximum number of times SSH may be (re)started before AutoSSH exits.
 When set to @code{#f}, no maximum is configured and AutoSSH may restart indefinitely.
 
-@item @code{message} (default @code{""})
+@item @code{message} (default: @code{""})
 The message to append to the echo message sent when testing connections.
 
-@item @code{port} (default @code{"0"})
+@item @code{port} (default: @code{"0"})
 The ports used for monitoring the connection.  When set to @code{"0"},
 monitoring is disabled.  When set to @code{"@var{n}"} where @var{n} is
 a positive integer, ports @var{n} and @var{n}+1 are used for
@@ -25681,12 +25984,12 @@ integers, the ports @var{n} and @var{m} are used for monitoring the
 connection, such that port @var{n} is the base monitoring port and
 @var{m} is the echo port.
 
-@item @code{ssh-options} (default @code{'()})
+@item @code{ssh-options} (default: @code{'()})
 The list of command-line arguments to pass to @command{ssh} when it is
 run.  Options @option{-f} and @option{-M} are reserved for AutoSSH and
 may cause undefined behaviour.
 
-@item @code{auto-start?} (default @code{#t})
+@item @code{auto-start?} (default: @code{#t})
 Whether this service should be started automatically by the Shepherd.  If it
 is @code{#f}, the service has to be started manually with @command{herd start}.
 
@@ -26278,7 +26581,7 @@ When @code{auto-login?} is false, GDM presents a log-in screen.
 When @code{auto-login?} is true, GDM logs in directly as
 @code{default-user}.
 
-@item @code{auto-suspend?} (default @code{#t})
+@item @code{auto-suspend?} (default: @code{#t})
 When true, GDM will automatically suspend to RAM when nobody is
 physically connected.  When a machine is used via remote desktop or SSH,
 this should be set to false to avoid GDM interrupting remote sessions or
@@ -26286,6 +26589,9 @@ rendering the machine unavailable.
 
 @item @code{debug?} (default: @code{#f})
 When true, GDM writes debug messages to its log.
+
+@item @code{gnome-shell} (default: @code{gnome-shell})
+The GNOME Shell package to use.
 
 @item @code{gnome-shell-assets} (default: ...)
 List of GNOME Shell assets needed by GDM: icon theme, fonts, etc.
@@ -26384,13 +26690,13 @@ your user profile.  Failing to do that, if @code{auto-login-session} is
 false, you will be unable to log in.
 @end quotation
 
-@item @code{xorg-configuration} (default @code{(xorg-configuration)})
+@item @code{xorg-configuration} (default: @code{(xorg-configuration)})
 Configuration of the Xorg graphical server.
 
-@item @code{display} (default @code{":0"})
+@item @code{display} (default: @code{":0"})
 The display on which to start the Xorg graphical server.
 
-@item @code{vt} (default @code{"vt7"})
+@item @code{vt} (default: @code{"vt7"})
 The VT on which to start the Xorg graphical server.
 
 @item @code{xauth} (default: @code{xauth})
@@ -26446,10 +26752,10 @@ Select display server to use for the greeter.  Valid values are
 @item @code{numlock} (default: "on")
 Valid values are @samp{"on"}, @samp{"off"} or @samp{"none"}.
 
-@item @code{halt-command} (default @code{#~(string-append #$shepherd "/sbin/halt")})
+@item @code{halt-command} (default: @code{#~(string-append #$shepherd "/sbin/halt")})
 Command to run when halting.
 
-@item @code{reboot-command} (default @code{#~(string-append #$shepherd "/sbin/reboot")})
+@item @code{reboot-command} (default: @code{#~(string-append #$shepherd "/sbin/reboot")})
 Command to run when rebooting.
 
 @item @code{theme} (default "maldives")
@@ -26480,28 +26786,28 @@ Remember last session.
 @item @code{hide-users} (default "")
 Usernames to hide from SDDM greeter.
 
-@item @code{hide-shells} (default @code{#~(string-append #$shadow "/sbin/nologin")})
+@item @code{hide-shells} (default: @code{#~(string-append #$shadow "/sbin/nologin")})
 Users with shells listed will be hidden from the SDDM greeter.
 
-@item @code{session-command} (default @code{#~(string-append #$sddm "/share/sddm/scripts/wayland-session")})
+@item @code{session-command} (default: @code{#~(string-append #$sddm "/share/sddm/scripts/wayland-session")})
 Script to run before starting a wayland session.
 
 @item @code{sessions-directory} (default "/run/current-system/profile/share/wayland-sessions")
 Directory to look for desktop files starting wayland sessions.
 
-@item @code{xorg-configuration} (default @code{(xorg-configuration)})
+@item @code{xorg-configuration} (default: @code{(xorg-configuration)})
 Configuration of the Xorg graphical server.
 
-@item @code{xauth-path} (default @code{#~(string-append #$xauth "/bin/xauth")})
+@item @code{xauth-path} (default: @code{#~(string-append #$xauth "/bin/xauth")})
 Path to xauth.
 
-@item @code{xephyr-path} (default @code{#~(string-append #$xorg-server "/bin/Xephyr")})
+@item @code{xephyr-path} (default: @code{#~(string-append #$xorg-server "/bin/Xephyr")})
 Path to Xephyr.
 
-@item @code{xdisplay-start} (default @code{#~(string-append #$sddm "/share/sddm/scripts/Xsetup")})
+@item @code{xdisplay-start} (default: @code{#~(string-append #$sddm "/share/sddm/scripts/Xsetup")})
 Script to run after starting xorg-server.
 
-@item @code{xdisplay-stop} (default @code{#~(string-append #$sddm "/share/sddm/scripts/Xstop")})
+@item @code{xdisplay-stop} (default: @code{#~(string-append #$sddm "/share/sddm/scripts/Xstop")})
 Script to run before stopping xorg-server.
 
 @item @code{xsession-command} (default: @code{xinitrc})
@@ -27717,7 +28023,7 @@ support (@pxref{Networking Services, @code{modem-manager-service-type}}),
 energy and color management services, the @code{elogind} login and seat
 manager, the Polkit privilege service, the GeoClue location service, the
 AccountsService daemon that allows authorized users change system passwords,
-a NTP client (@pxref{Networking Services}) and the Avahi daemon.
+an NTP client (@pxref{Networking Services}) and the Avahi daemon.
 @end defvar
 
 The @code{%desktop-services} variable can be used as the @code{services}
@@ -29192,6 +29498,73 @@ Package object for RTKit.
 @end table
 @end deftp
 
+@defvar noctalia-greeter-service-type
+This is the type of the service that adds the
+@uref{https://noctalia.dev/greeter, Noctalia Greeter}.  Its value is a
+@code{noctalia-greeter-configuration} object (see below).
+
+This service adds the @code{noctalia-greeter} package to the system profile,
+and sets up the @file{/var/lib/noctalia-greeter} directory to allow for syncing
+theme with Noctalia.  It also adds a Polkit rule to allow for passwordless
+syncing of Noctalia theme, and manages the @file{greeter.toml} configuration
+file.
+
+@end defvar
+
+@deftp {Data Type} noctalia-greeter-configuration
+Configuration record for @code{noctalia-greeter-service-type}. Example:
+
+@lisp
+(service noctalia-greeter-service-type
+         (noctalia-greeter-configuration
+          (cursor (noctalia-greeter-cursor-configuration
+                   (package bibata-cursor-theme)
+                   (theme "Bibata-Modern-Ice")
+                   (size 24)))
+          (passwordless-sync-users '("alice"))
+          ;; Given that the greeter.toml file is in a directory called
+          ;; "files" next to your system configuration file:
+          (config-files (list (local-file "./files/greeter.toml")))))
+@end lisp
+
+@table @asis
+@item @code{package} (default: @code{noctalia-greeter}) (type: file-like)
+The Noctalia Greeter package to use.
+
+@item @code{passwordless-sync-users} (default: @code{'()}) (type: list-of-strings)
+List of users allowed to sync theme with noctalia-greeter without needing
+to input their password for authentication.  The @code{polkit-service-type} is
+required for this to work.
+
+@item @code{cursor} (type: noctalia-greeter-cursor-configuration)
+The @code{[cursor]} section of the @file{greeter.toml} configuration file.
+Its value is a @code{noctalia-greeter-cursor-configuration} object (see below).
+
+@item @code{config-files} (default: @code{'()}) (type: text-config)
+List of Noctalia Greeter TOML configuration files (file-like objects) to
+append to the @file{greeter.toml} configuration file.  See
+@uref{https://docs.noctalia.dev/greeter/configuration/}.
+
+@end table
+@end deftp
+
+@deftp {Data Type} noctalia-greeter-cursor-configuration
+Configuration record for the @code{[cursor]} section of the Noctalia Greeter
+configuration.
+
+@table @asis
+@item @code{package} (type: file-like)
+Package providing the cursor theme.
+
+@item @code{theme} (type: string)
+Name of the cursor theme to use.
+
+@item @code{size} (type: integer)
+Cursor size in pixels.
+
+@end table
+@end deftp
+
 @node Sound Services
 @subsection Sound Services
 
@@ -29518,7 +29891,7 @@ This is the schedule of database updates, expressed as a string in
 traditional cron syntax or as a gexp evaluating to a Shepherd calendar
 event (@pxref{Timers,,, shepherd, The GNU Shepherd Manual}).
 
-@item @code{excluded-directories} (default @code{%default-file-database-excluded-directories})
+@item @code{excluded-directories} (default: @code{%default-file-database-excluded-directories})
 List of regular expressions of directories to ignore when building the
 file database.  By default, this includes @file{/tmp} and @file{/gnu/store};
 the latter should instead be indexed by @command{guix locate} (@pxref{Invoking
@@ -37839,20 +38212,20 @@ Must be one of:
 @item @code{<php-fpm-static-process-manager-configuration>}
 @item @code{<php-fpm-on-demand-process-manager-configuration>}
 @end table
-@item @code{display-errors} (default @code{#f})
+@item @code{display-errors} (default: @code{#f})
 Determines whether php errors and warning should be sent to clients
 and displayed in their browsers.
 This is useful for local php development, but a security risk for public sites,
 as error messages can reveal passwords and personal data.
-@item @code{timezone} (default @code{#f})
+@item @code{timezone} (default: @code{#f})
 Specifies @code{php_admin_value[date.timezone]} parameter.
-@item @code{workers-logfile} (default @code{(string-append "/var/log/php" (version-major (package-version php)) "-fpm.www.log")})
+@item @code{workers-logfile} (default: @code{(string-append "/var/log/php" (version-major (package-version php)) "-fpm.www.log")})
 This file will log the @code{stderr} outputs of php worker processes.
 Can be set to @code{#f} to disable logging.
-@item @code{file} (default @code{#f})
+@item @code{file} (default: @code{#f})
 An optional override of the whole configuration.
 You can use the @code{mixed-text-file} function or an absolute filepath for it.
-@item @code{php-ini-file} (default @code{#f})
+@item @code{php-ini-file} (default: @code{#f})
 An optional override of the default php settings.
 It may be any ``file-like'' object (@pxref{G-Expressions, file-like objects}).
 You can use the @code{mixed-text-file} function or an absolute filepath for it.
@@ -39939,7 +40312,7 @@ The strongSwan package to use for this service.
 The file name of your @file{ipsec.conf}.  If not @code{#f}, then this and
 @code{ipsec-secrets} must both be strings.
 
-@item @code{ipsec-secrets} (default @code{#f})
+@item @code{ipsec-secrets} (default: @code{#f})
 The file name of your @file{ipsec.secrets}.  If not @code{#f}, then this and
 @code{ipsec-conf} must both be strings.
 
@@ -40990,6 +41363,13 @@ Only request builds for the given @var{systems}.
 @item @code{minimum-disk-space} (default: @code{5})
 Minimum disk space (in GiB) that must be available in the store and in
 @file{/tmp} before starting a build.
+
+@item @code{ttl} (default: @code{(* 5 24 3600)})
+``Time to live'' of build results in seconds.
+
+The @command{cuirass remote-worker} process creates garbage collector
+roots for its build results, preventing them from being deleted, and
+periodically removes any root that is older than this value.
 
 @item @code{log-file} (default: @code{"/var/log/cuirass-remote-worker.log"})
 Location of the log file.
@@ -43940,6 +44320,9 @@ with the following non-volatile secrets, unless they already exist:
 /etc/childhurd/etc/ssh/ssh_host_ed25519_key.pub
 /etc/childhurd/etc/ssh/ssh_host_ecdsa_key.pub
 @end example
+
+@item @code{auto-start?} (default: @code{#t})
+Whether or not to start the childhurd when the system boots.
 
 @end table
 @end deftp
@@ -47990,22 +48373,22 @@ This is the data type representing the configuration for the zram-device
 service.
 
 @table @asis
-@item @code{size} (default @code{"1G"})
+@item @code{size} (default: @code{"1G"})
 This is the amount of space you wish to provide for the zram device.  It
 accepts a string and can be a number of bytes or use a suffix, eg.:
 @code{"512M"} or @code{1024000}.
-@item @code{compression-algorithm} (default @code{'lzo})
+@item @code{compression-algorithm} (default: @code{'lzo})
 This is the compression algorithm you wish to use.  It is difficult to
 list all the possible compression options, but common ones supported by
 Guix's Linux Libre Kernel include @code{'lzo}, @code{'lz4} and @code{'zstd}.
-@item @code{memory-limit} (default @code{0})
+@item @code{memory-limit} (default: @code{0})
 This is the maximum amount of memory which the zram device can use.
 Setting it to '0' disables the limit.  While it is generally expected
 that compression will be 2:1, it is possible that uncompressable data
 can be written to swap and this is a method to limit how much memory can
 be used.  It accepts a string and can be a number of bytes or use a
 suffix, eg.: @code{"2G"}.
-@item @code{priority} (default @code{#f})
+@item @code{priority} (default: @code{#f})
 This is the priority of the swap device created from the zram device.
 @xref{Swap Space} for a description of swap priorities.  You might want
 to set a specific priority for the zram device, otherwise it could end
@@ -48028,7 +48411,7 @@ This is the data type representing the configuration for the fwupd
 service.
 
 @table @asis
-@item @code{fwupd} (default @code{fwupd})
+@item @code{fwupd} (default: @code{fwupd})
 The fwupd package that will be installed in the system profile.
 @end table
 
@@ -48427,7 +48810,7 @@ This is the data type representing the configuration of containerd.
 @item @code{containerd} (default: @code{containerd})
 The containerd daemon package to use.
 
-@item @code{debug?} (default @code{#f})
+@item @code{debug?} (default: @code{#f})
 Enable or disable debug output.
 
 @item @code{environment-variables} (default: @code{'()})
@@ -48474,13 +48857,13 @@ This field is deprecated in favor of @code{containerd-service-type} service.
 @item @code{proxy} (default @var{docker-libnetwork-cmd-proxy})
 The Docker user-land networking proxy package to use.
 
-@item @code{enable-proxy?} (default @code{#t})
+@item @code{enable-proxy?} (default: @code{#t})
 Enable or disable the use of the Docker user-land networking proxy.
 
-@item @code{debug?} (default @code{#f})
+@item @code{debug?} (default: @code{#f})
 Enable or disable debug output.
 
-@item @code{enable-iptables?} (default @code{#t})
+@item @code{enable-iptables?} (default: @code{#t})
 Enable or disable the addition of iptables rules.
 
 @item @code{environment-variables} (default: @code{'()})
@@ -48805,6 +49188,11 @@ Overwrite the default command (@code{CMD}) of the image.
 Overwrite the default entrypoint (@code{ENTRYPOINT}) of the image.  It can
 be either a string, or a list of strings.
 
+@item @code{pid-file} (type: maybe-string)
+The name of the file where the container PID process will be written.  This
+field is considered only by the @code{'podman} runtime and defaults to
+@code{/run/service-name/service-name.pid}.
+
 @item @code{host-environment} (default: @code{'()}) (type: list)
 Set environment variables in the host environment where @samp{docker run}
 or @samp{podman run} are invoked.  This is especially useful to pass secrets
@@ -49007,9 +49395,9 @@ the OCI image.
 A string representing the OCI image tag.  Defaults to @code{latest}.
 
 @item @code{value} (type: oci-lowerable-image)
-A @code{manifest} or @code{operating-system} record that will be lowered
-into an OCI compatible tarball.  Otherwise this field's value can be a
-file-like object that evaluates to an OCI compatible tarball.
+A @code{manifest}, @code{origin} or @code{operating-system} record that will
+be lowered into an OCI compatible tarball.  Otherwise this field's value can be
+a file-like object that evaluates to an OCI compatible tarball.
 
 @item @code{pack-options} (default: @code{'()}) (type: list)
 An optional set of keyword arguments that will be passed to the
@@ -49026,8 +49414,8 @@ be used to replicate @command{guix pack} behavior:
                   #:max-layers 2)))
 @end lisp
 
-If the @code{value} field is an @code{operating-system} record, this field's
-value will be ignored.
+This field will be considered only when the @code{value} field is a
+@code{manifest} record.
 
 @item @code{system} (default: @code{""}) (type: string)
 Attempt to build for a given system, e.g.@: "i686-linux"
@@ -49302,7 +49690,7 @@ This is the data type representing the configuration of rshiny.
 @item @code{package} (default: @code{r-shiny})
 The package to use.
 
-@item @code{binary} (default @code{"rshiny"})
+@item @code{binary} (default: @code{"rshiny"})
 The name of the binary or shell script located at @code{package/bin/} to
 run when the service is run.
 
@@ -49359,8 +49747,8 @@ After @command{guix system reconfigure} configure Nix for your user:
 
 @itemize
 @item Add a Nix channel and update it.  See
-@url{https://wiki.nixos.org/wiki/Nix_channels, Nix channels} for more
-information about the available channels.  If you would like to use the
+@url{https://wiki.nixos.org/wiki/Channel_branches, Nix channel branches} for
+more information about the available channels.  If you would like to use the
 unstable Nix channel you can do this by running:
 
 @example
@@ -51583,7 +51971,7 @@ configuration triplets,, autoconf, Autoconf}).
 @item --derivation
 @itemx -d
 Return the derivation file name of the given operating system without
-building anything.
+building it.
 
 @cindex provenance tracking, of the operating system
 @item --save-provenance
@@ -51666,6 +52054,7 @@ Make sure you understand its security implications before using
 @cindex on-error
 @cindex on-error strategy
 @cindex error strategy
+@anchor{on-error strategy}
 @item --on-error=@var{strategy}
 Apply @var{strategy} when an error occurs when reading @var{file}.
 @var{strategy} may be one of the following:
@@ -53008,6 +53397,27 @@ This is a list of @code{shepherd-action} objects (see below) defining
 herd @var{action} @var{service} [@var{arguments}@dots{}]
 @end example
 
+@item @code{settings} (default: @code{'()})
+This is a list of @code{shepherd-setting} records (see below) defining
+@dfn{settings} of the service.  Settings are shown by @command{herd
+status} and can be changed like so:
+
+@example
+herd set @var{service} @var{setting} @var{value}
+@end example
+
+Settings are supported since version 1.1 of the Shepherd.
+@xref{Settings,,, shepherd, The GNU Shepherd Manual}, for more on
+settings.
+
+@quotation Compatibility Note
+When running on Shepherd 1.0, which does not support settings, a valid
+Shepherd configuration is produced even for services specifying
+settings.  In that case, settings are effectively ignored and constructs
+such as @code{latent} and @code{service-setting-value} are replaced by
+stubs to preserve service semantics.
+@end quotation
+
 @item @code{free-form} (default: @code{#f})
 When set, this field replaces the @code{start}, @code{stop}, and
 @code{actions} fields.  It is meant to be used when the service
@@ -53131,6 +53541,47 @@ Hello, friend! arguments: ("a" "b" "c")
 This, as you can see, is a fairly sophisticated way to say hello.
 @xref{Defining Services,,, shepherd, The GNU Shepherd Manual}, for more
 info on actions.
+@end deftp
+
+The other way to make a Shepherd service customizable is by defining a
+set of @dfn{settings} for that service.  Each setting is represented by
+a @code{shepherd-setting} record, as described below.
+
+@cindex settings, for Shepherd services
+@deftp {Data Type} shepherd-setting
+This is the data type that defines a @dfn{setting} for Shepherd service
+(@pxref{Settings,,, shepherd, The GNU Shepherd Manual}, for more on
+settings).  It has the following fields.
+
+@table @code
+@item name
+The name of the setting, as a symbol.
+
+@item type
+The type of the setting, as a gexp referring to one of the types defined
+by the @code{(shepherd settings)} module.
+
+@item default-value
+The setting's default value, as a gexp.
+
+@item documentation
+A short description of the setting, to be displayed when running
+@command{herd status} on the service.
+@end table
+
+The example below defines a hypothetical @code{debug} setting as an
+integer:
+
+@lisp
+(shepherd-setting
+  (name 'debug)
+  (type #~&integer)
+  (default-value 0)
+  (documentation "Debugging level of the service."))
+@end lisp
+
+@xref{Defining Settings,,, shepherd, The GNU Shepherd Manual}, for
+information on how to make good use of settings.
 @end deftp
 
 @cindex configuration file, of Shepherd services
@@ -58437,15 +58888,30 @@ Build Options}).  In addition, @var{options} can contain one of the
 following:
 
 @table @option
-
 @item --expression=@var{expr}
 @itemx -e @var{expr}
 Consider the home-environment @var{expr} evaluates to.
 This is an alternative to specifying a file which evaluates to a home
 environment.
 
+@item --system=@var{system}
+@itemx -s @var{system}
+Attempt to build for @var{system} instead of the host system type.
+This works as per @command{guix build} (@pxref{Invoking guix build}).
+
+@item --target=@var{triplet}
+Cross-build for @var{triplet}, which must be a valid GNU triplet, such
+as @code{"aarch64-linux-gnu"} (@pxref{Specifying target triplets, GNU
+configuration triplets,, autoconf, Autoconf}).
+
+@item --derivation
+@itemx -d
+Return the derivation file name of the given home environment without
+building it.
+
 @item --allow-downgrades
-Instruct @command{guix home reconfigure} to allow system downgrades.
+Instruct @command{guix home reconfigure} to allow home environment
+downgrades.
 
 Just like @command{guix system}, @command{guix home reconfigure}, by
 default, prevents you from downgrading your home to older or unrelated
@@ -58454,6 +58920,9 @@ it---those shown by @command{guix home describe}.  Using
 @option{--allow-downgrades} allows you to bypass that check, at the risk
 of downgrading your home---be careful!
 
+@item --on-error=@var{strategy}
+Apply @var{strategy} when an error occurs when reading @var{file}.
+(@pxref{on-error strategy})
 @end table
 
 @node Documentation
@@ -58880,6 +59349,7 @@ You would then write the following image definition in a
 (use-modules (gnu)
              (gnu image)
              (gnu tests)
+             (gnu packages bootloaders)
              (gnu system image)
              (guix gexp))
 
@@ -58896,7 +59366,8 @@ You would then write the following image definition in a
     (label "GNU-ESP")
     (file-system "vfat")
     (flags '(esp))
-    (initializer (gexp initialize-efi-partition)))
+    (initializer #~(lambda* (root #:key #:allow-other-keys)
+                     (initialize-efi-partition root #:grub-efi #+grub-efi))))
    (partition
     (size (* 50 MiB))
     (label "DATA")
@@ -59015,13 +59486,21 @@ Using the @code{efi-disk-image} we can simplify our previous
                       (lambda (port)
                         (format port "my-data")))))))
 
-(image
- (inherit efi-disk-image)
- (operating-system %simple-os)
- (partitions
-  (match (image-partitions efi-disk-image)
-    ((esp root)
-     (list esp data root)))))
+(let ((os
+       (operating-system
+         (inherit %simple-os)
+         (bootloader
+           (bootloader-configuration
+             (inherit (operating-system-bootloader
+                       %simple-os))
+             (bootloader grub-efi-bootloader))))))
+  (image
+    (inherit efi-disk-image)
+    (operating-system os)
+    (partitions
+     (match (image-partitions efi-disk-image)
+       ((esp root)
+        (list esp data root))))))
 @end lisp
 
 This will give the exact same @code{image} instantiation but the

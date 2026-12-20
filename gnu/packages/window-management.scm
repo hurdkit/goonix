@@ -98,6 +98,7 @@
 ;;; Copyright © 2026 Edouard Klein <edk@beaver-labs.com>
 ;;; Copyright © 2026 Stampede <stampede@tutamail.com>
 ;;; Copyright © 2026 Untrusem <mysticmoksh@riseup.net>
+;;; Copyright © 2026 Cayetano Santos <csantosb@disroot.org>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -389,15 +390,15 @@ Specific Language}.")
                 (copy-recursively src tgt)))))))
     (native-inputs
      (list go-github-com-charmbracelet-bubbles
-	   go-github-com-charmbracelet-bubbletea
-	   go-github-com-charmbracelet-lipgloss
-	   go-github-com-charmbracelet-log
-	   go-github-com-godbus-dbus-v5
-	   go-github-com-spf13-cobra
-	   go-github-com-stretchr-testify
-	   go-github-com-wifx-gonetworkmanager-v2
-	   go-github-com-yaslama-go-wayland-wayland
-	   go-golang-org-x-exp
+           go-github-com-charmbracelet-bubbletea
+           go-github-com-charmbracelet-lipgloss
+           go-github-com-charmbracelet-log
+           go-github-com-godbus-dbus-v5
+           go-github-com-spf13-cobra
+           go-github-com-stretchr-testify
+           go-github-com-wifx-gonetworkmanager-v2
+           go-github-com-yaslama-go-wayland-wayland
+           go-golang-org-x-exp
            go-github-com-go-git-go-git-v6
            go-github-com-spf13-afero))
     (propagated-inputs
@@ -477,7 +478,7 @@ environment.")
 (define-public gtklock
   (package
     (name "gtklock")
-    (version "4.0.0")
+    (version "5.0.1")
     (source
      (origin
        (method git-fetch)
@@ -486,13 +487,13 @@ environment.")
               (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1i6gjzk5ybvl006dvn30kzczbxr37fv4jqdyhk88pj00shk53wkv"))))
+        (base32 "0vn12jwh7xkch4f0ll0nwgzg84l1z2jphach5ahsj0ycz7z09jrs"))))
     (build-system meson-build-system)
     (inputs
      (list gtk+ gtk-session-lock linux-pam))
     (native-inputs
      (list pkg-config scdoc
-	   `(,glib "bin")))
+           `(,glib "bin")))
     (home-page "https://github.com/jovanlanik/gtklock")
     (synopsis "GTK-based lockscreen for Wayland")
     (description
@@ -714,7 +715,7 @@ its looks.")
 (define-public hyprmag
   (package
     (name "hyprmag")
-    (version "2.1.1")
+    (version "2.2.0")
     (source
      (origin
        (method git-fetch)
@@ -723,7 +724,7 @@ its looks.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "00rc5xmddcg5iwganhwr8nyi7falh6jg324ip2r2yidmkpnsqj60"))))
+        (base32 "1m9wznhzfps29gfs97a0cmc6axgq498q14qwl6bpsg4ww10k2xi0"))))
     (build-system cmake-build-system)
     (arguments
      (list #:tests? #f                  ;no tests
@@ -1069,37 +1070,6 @@ sized bar with user-defined buttons activating shell commands.  Features
 include multiple bars and touch screen compatibility.")
     (license license:gpl3+)))
 
-(define-public lambdock
-  (package
-    (name "lambdock")
-    (version "0.10.9")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/lambdock")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0famfys0dlzgy95dxhfp70qpcyfqxyislqbbs3b0xi58977by2hz"))))
-    (build-system meson-build-system)
-    (native-inputs (list (list glib "bin")
-                         gettext-minimal
-                         pkg-config))
-    (inputs (list gtk
-                  gtk4-layer-shell
-                  guile-3.0
-                  wlr-protocols))
-    (home-page "https://codeberg.org/jjba23/lambdock")
-    (synopsis "Wayland desktop dock customizable with GNU Guile Scheme")
-    (description
-     "Lambdock is a Wayland-native desktop dock built with GTK4 and
-@code{gtk4-layer-shell}.  It features dynamic window tracking using the Wayland
-foreign toplevel management protocol, customizable CSS theming, fluid slide-out
-auto-hiding, multi-monitor placement, and an embedded GNU Guile Scheme engine
-for live configuration, extensibility, and REPL interaction.")
-    (license license:gpl3+)))
-
 (define-public obconf
   (package
     (name "obconf")
@@ -1182,7 +1152,7 @@ implementations.")
 (define-public papersway
   (package
     (name "papersway")
-    (version "2.000")
+    (version "4.001")
     (source
      (origin
        (method url-fetch)
@@ -1190,7 +1160,7 @@ implementations.")
              "mirror://cpan/authors/id/S/SP/SPWHITTON/App-papersway-" version
              ".tar.gz"))
        (sha256
-        (base32 "0mphgyi6gq98g4n0jq5qwf66qi76rbrwgipmqqfzsakc3rzbsivh"))))
+        (base32 "0grr43ik5ikicyz668xdj4mszp19gkm7r33pqnggva06mkjdkjcy"))))
     (build-system perl-build-system)
     (arguments
      (list #:phases
@@ -1204,7 +1174,7 @@ implementations.")
                           (,(getenv "PERL5LIB")
                            ,(string-append #$output "/lib/perl5/site_perl")))))
                     '("papersway" "papersway-msg")))))))
-    (inputs (list perl-anyevent perl-anyevent-i3 perl-json))
+    (inputs (list bash-minimal perl-anyevent perl-anyevent-i3 perl-json))
     (home-page "https://spwhitton.name/tech/code/papersway/")
     (synopsis
      "Scrollable tiling window management for Sway and i3 window manager")
@@ -1506,7 +1476,7 @@ tools in a live programming environment.")
 (define-public noctalia-shell
   (package
     (name "noctalia-shell")
-    (version "5.4.1")
+    (version "5.8.0")
     (source
      (origin
        (method git-fetch)
@@ -1515,12 +1485,13 @@ tools in a live programming environment.")
               (commit (string-append "v" version))))
        (file-name (git-file-name "noctalia" version))
        (sha256
-        (base32 "0ih3aizacgi1v5b5qq907p3j6vsx0wjvnf9hc9gqwasb1dqir8cg"))
+        (base32 "09xkksygyp3av2isq04yfl6vdl94zdflhzxxxf09rpw5xjmimsyl"))
        (modules '((guix build utils)))
        (snippet
         #~(begin
             ;; All bundled libraries are provided by package inputs.
-            (delete-file-recursively "third_party")))))
+            (delete-file-recursively "third_party")
+            (delete-file-recursively "lib/third_party")))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -1535,10 +1506,8 @@ tools in a live programming environment.")
           (add-after 'unpack 'patch-shell-paths
             (lambda* (#:key inputs #:allow-other-keys)
               (let ((shell (search-input-file inputs "bin/sh")))
-                (substitute* (cons* "src/capture/screenshot_service.cpp"
-                                    "src/core/process/process.cpp"
-                                    "src/scripting/luau_host.cpp"
-                                    (find-files "tests" "\\.(sh|cpp)$"))
+                (substitute* (append (find-files "src" "\\.(sh|cpp)$")
+                                     (find-files "tests" "\\.(sh|cpp)$"))
                   (("/bin/sh") shell))
                 (substitute* "assets/dev.noctalia.Noctalia.desktop"
                   (("Exec=sh ")
@@ -1553,7 +1522,8 @@ tools in a live programming environment.")
               (setenv "TMPDIR" "/tmp")))
           (add-before 'check 'set-test-assets-directory
             (lambda _
-              (setenv "NOCTALIA_ASSETS_DIR" "../source/assets")))
+              (setenv "NOCTALIA_APP_ASSETS_DIR" "../source/assets")
+              (setenv "NOCTALIA_LIBRARY_ASSETS_DIR" "../source/lib/assets")))
           (add-after 'install 'install-documentation
             (lambda _
               (let ((documentation (string-append #$output
@@ -1591,6 +1561,7 @@ tools in a live programming environment.")
                             "bin/grep"         ;theme hook text processing
                             "bin/pgrep"        ;theme hook process detection
                             "bin/sed"          ;theme hook text processing
+                            "bin/wl-mirror"    ;display mirroring
                             "bin/wlr-randr"    ;fallback display power control
                             "bin/xdg-open")))) ;open links and OAuth pages.
                 (wrap-program (string-append #$output "/bin/noctalia")
@@ -1650,6 +1621,7 @@ tools in a live programming environment.")
       wayland                               ;Wayland client library and scanner
       wayland-protocols                     ;Wayland protocol definitions
       wireplumber-minimal                   ;WirePlumber client library
+      wl-mirror                             ;display mirroring
       wlr-randr                             ;fallback display power control
       xdg-utils))                           ;Open links and OAuth pages.
     (home-page "https://github.com/noctalia-dev/noctalia")
@@ -1972,13 +1944,13 @@ tiled on several screens.")
 (define-public ghc-xmobar
   (package
     (name "ghc-xmobar")
-    (version "0.50")
+    (version "0.51.1")
     (source (origin
               (method url-fetch)
               (uri (hackage-uri "xmobar" version))
               (sha256
                (base32
-                "026s0q718z89vzjgva19vg58dm1l016i67mzi0wbj7kgai89w909"))))
+                "030cp60jqbwbd7g2jcb336pvqzv13gsbqikjgx7qz9ynp2gajy4p"))))
     (build-system haskell-build-system)
     (properties '((upstream-name . "xmobar")))
     (native-inputs
@@ -1998,6 +1970,7 @@ tiled on several screens.")
            ghc-old-locale
            ghc-parsec-numbers
            ghc-regex-compat
+           ghc-regex-tdfa
            ghc-temporary
            ghc-timezone-olson
            ghc-timezone-series
@@ -2007,20 +1980,21 @@ tiled on several screens.")
            ghc-pango
            libxpm))
     (arguments
-     `(#:configure-flags (list "--flags=all_extensions")
-       #:phases
-       (modify-phases %standard-phases
-         (add-after 'install 'remove-binaries
-             (lambda* (#:key outputs #:allow-other-keys)
-               (delete-file-recursively (string-append (assoc-ref outputs "out") "/bin"))))
-         (add-before 'build 'patch-test-shebang
-           (lambda* (#:key inputs #:allow-other-keys)
-             (substitute* "test/Xmobar/Plugins/Monitors/AlsaSpec.hs"
-               (("/bin/bash") (which "bash")))))
-         (add-before 'build 'patch-cairo-path
-           (lambda _
-             (substitute* "src/Xmobar/X11/CairoSurface.hsc"
-               (("cairo/cairo-xlib.h") "cairo-xlib.h")))))))
+     (list
+      #:configure-flags #~(list "--flags=all_extensions")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'remove-binaries
+            (lambda _
+              (delete-file-recursively (string-append #$output "/bin"))))
+          (add-before 'build 'patch-test-shebang
+            (lambda* (#:key inputs #:allow-other-keys)
+              (substitute* "test/Xmobar/Plugins/Monitors/AlsaSpec.hs"
+                (("/bin/bash") (which "bash")))))
+          (add-before 'build 'patch-cairo-path
+            (lambda _
+              (substitute* "src/Xmobar/X11/CairoSurface.hsc"
+                (("cairo/cairo-xlib.h") "cairo-xlib.h")))))))
     (home-page "https://codeberg.org/xmobar/xmobar")
     (synopsis "Haskell library for minimalistic text based status bars")
     (description
@@ -2052,14 +2026,13 @@ Haskell, no knowledge of the language is required to install and use it.")
 (define-public yeganesh
   (package
     (name "yeganesh")
-    (version "2.4")
+    (version "2.5")
     (source
      (origin
-
        (method url-fetch)
        (uri (string-append "http://dmwit.com/yeganesh/yeganesh-" version ".tar.gz"))
        (sha256
-        (base32 "04djfyjab3c5y9z9x8zd0xcx0jyy35zq7cl9ddr4ppf6k5ky6iky"))))
+        (base32 "1bgw5v1g5n06jj0lyxpf48mdpaa2s49g0lbagf3jf9q01rb92bvf"))))
     (build-system haskell-build-system)
     (inputs
      (list ghc-strict ghc-xdg-basedir))
@@ -2626,7 +2599,7 @@ desktop-switching keys with minimal latency.")
 (define-public spectrwm
   (package
     (name "spectrwm")
-    (version "3.6.0")
+    (version "3.7.0")
     (source
      (origin
        (method git-fetch)
@@ -2637,7 +2610,7 @@ desktop-switching keys with minimal latency.")
                              (string-join (string-split version #\.) "_")))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1fh2r870djrxm3my2z6wigp0gswgh5gvfa9vxcyh7q488k7b0ljn"))))
+        (base32 "1b9mq70bcrx46z7mg65xcn37sbxi7b745b11bm6sq4lvm9adjjdd"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -2698,14 +2671,16 @@ It is inspired by Xmonad and dwm.  Its major features include:
 (define-public cwm
   (package
     (name "cwm")
-    (version "7.1")
+    (version "7.9")
     (source
      (origin
-       (method url-fetch)
-       (uri (string-append "https://leahneukirchen.org/releases/cwm-"
-                           version ".tar.gz"))
+       (method git-fetch)
+       (uri (git-reference
+              (url "https://github.com/leahneukirchen/cwm")
+              (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
        (sha256
-        (base32 "145xjwam11194w2irsvs4z0xgn0jdijxfmx67gqd1n0j8g5wan2a"))))
+        (base32 "0ix1aal33qn2knvz3m207iyb3n5z08r6yk7ixiw0c0lghkhv2bv0"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -2828,7 +2803,7 @@ limited size and a few external dependencies.  It is configurable via
 (define-public mangobar
   (package
     (name "mangobar")
-    (version "0.2.2")
+    (version "0.2.3")
     (source
      (origin
        (method git-fetch)
@@ -2837,11 +2812,10 @@ limited size and a few external dependencies.  It is configurable via
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "042a1p5wk030pawnzhkrbnpl8jznqlf62kpx1aw1vxirk2yzrpd2"))))
+        (base32 "0f4pm2jf1lmqd1n9b8ns138fwcw4g06q67qcswfvr75slkzc7qn7"))))
     (build-system meson-build-system)
     (native-inputs
      (list pkg-config
-           python
            wayland))
     (inputs
      (list cairo
@@ -2850,6 +2824,7 @@ limited size and a few external dependencies.  It is configurable via
            eudev
            fcft
            gdk-pixbuf
+           libxkbcommon
            pango
            pixman
            pulseaudio
@@ -2865,7 +2840,7 @@ wlr-layer-shell.")
 (define-public mangowm
   (package
     (name "mangowm")
-    (version "0.18.3")
+    (version "0.19.15")
     (source
      (origin
        (method git-fetch)
@@ -2874,7 +2849,7 @@ wlr-layer-shell.")
               (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "164iwgjrixf52h4s1134bjjs3hf25d1mylm2pgqwpy09w175ga6f"))))
+        (base32 "16f5hmfl7b0q85w2gf9bs386wwqbc350nf2i9lg6vyjjar8sblwm"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -2897,7 +2872,7 @@ wlr-layer-shell.")
                   hwdata
                   libdisplay-info
                   libdrm
-                  libinput
+                  libinput-minimal
                   libliftoff
                   libxcb
                   libxkbcommon
@@ -3285,6 +3260,7 @@ XDG-Output for wlclock to work.")
            eudev
            libdisplay-info
            libinput-minimal
+           libliftoff
            libxkbcommon
            mesa
            pixman
@@ -3557,7 +3533,7 @@ corners, shadows, inactive window dimming, etc.")
 (define-public swayidle
   (package
     (name "swayidle")
-    (version "1.9.0")
+    (version "1.9.1")
     (source
      (origin
        (method git-fetch)
@@ -3566,7 +3542,7 @@ corners, shadows, inactive window dimming, etc.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1yv3y6437xzp8dlr9g78bpqn0bx7sxlwkrcjgbxd0vqpy12z043z"))))
+        (base32 "011nbn92ss3ylvfrs52fyhdhmrmgahkf4zs1xvp262sjkr10ahq6"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -3878,7 +3854,7 @@ compository, supporting the following features:
 (define-public waybar
   (package
     (name "waybar")
-    (version "0.15.0")
+    (version "0.16.0")
     (source
      (origin
        (method git-fetch)
@@ -3887,7 +3863,7 @@ compository, supporting the following features:
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1ify8zywlq6zrmbzp293q72pnzy3czkvrb4zia2xnsvsmy04mmp3"))))
+        (base32 "1ilqic487kcxx8bx92hxr03vnwgw7l2nhvn1nx9dnmxfg935lw4q"))))
     (build-system meson-build-system)
     (arguments
      (list #:configure-flags #~(list "--wrap-mode=nodownload")
@@ -3908,7 +3884,8 @@ compository, supporting the following features:
                    (wrap-program (string-append #$output "/bin/waybar")
                     `("GUIX_GDK_PIXBUF_MODULE_FILES" ":" suffix
                       (,(getenv "GUIX_GDK_PIXBUF_MODULE_FILES")))))))))
-    (inputs (list date
+    (inputs (list bash-minimal
+                  date
                   fmt
                   gtk-layer-shell
                   gtkmm-3
@@ -4125,20 +4102,20 @@ the config file that wayfire reads to update option values.")
 (define-public wlr-randr
   (package
     (name "wlr-randr")
-    (version "0.4.1")
+    (version "0.5.0")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://git.sr.ht/~emersion/wlr-randr")
+             (url "https://gitlab.freedesktop.org/emersion/wlr-randr.git")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1kl5awwclmlfcxfz0jp8gzpg2vffsl9chfilysfsv1mq11a96ifs"))))
+        (base32 "1yy348zwm5xa6s2kik1zcj36908392xjbanl85y78mh8injqcwwl"))))
     (build-system meson-build-system)
     (inputs (list wayland))
-    (native-inputs (list pkg-config))
-    (home-page "https://sr.ht/~emersion/wlr-randr")
+    (native-inputs (list pkg-config scdoc))
+    (home-page "https://gitlab.freedesktop.org/emersion/wlr-randr")
     (synopsis "Utility to manage Wayland compositor outputs")
     (description "wlr-randr is a utility to manage outputs of a Wayland compositor.")
     (license license:expat))) ; MIT license
@@ -4192,7 +4169,7 @@ This allows wlopm to power down outputs when the system is idle.")
 (define-public mako
   (package
     (name "mako")
-    (version "1.10.0")
+    (version "1.11.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -4201,7 +4178,7 @@ This allows wlopm to power down outputs when the system is idle.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0hv083k3gp1gl2gxi91f2xf21hcn33z68j6r5844hzi7g8wwmp9v"))))
+                "0p8pfgmgvgbld5nldljb6z804yvxhlc39f286k86r9v1hn8q1452"))))
     (build-system meson-build-system)
     (inputs (list basu cairo gdk-pixbuf pango wayland))
     (native-inputs (list pkg-config scdoc wayland-protocols))
@@ -4240,7 +4217,7 @@ Wayland compositors supporting the wlr-output-management protocol.")
 (define-public wdisplays
   (package
     (name "wdisplays")
-    (version "1.1.3")
+    (version "1.3.0")
     (source
      (origin
        (method git-fetch)
@@ -4249,7 +4226,7 @@ Wayland compositors supporting the wlr-output-management protocol.")
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0as6xnlla03imgbbwr34z0zjg8317hiwr90msc931qs7c1dxm9i9"))))
+        (base32 "081lgn12g5rc42qhdj37jz14iw6q2z0lyp7im196a6943pfl9jyb"))))
     (build-system meson-build-system)
     (inputs (list gtk+ libepoxy wayland))
     (native-inputs (list `(,glib "bin") pkg-config))
@@ -4957,7 +4934,7 @@ modeline.  It can be displayed in the modeline with %B.")
 (define-public lemonbar
   (package
     (name "lemonbar")
-    (version "1.4")
+    (version "1.5")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -4966,7 +4943,7 @@ modeline.  It can be displayed in the modeline with %B.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0sm1lxxf0y2n87nvc8mz6i6mzb32f4qab80ppb28ibrwfir6jsln"))))
+                "0mdnvbcsbcj39jw6kvraqg5gx0dw2z04ylpmpxirhc9696xn1f1q"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -5032,7 +5009,7 @@ support, for easier unicode usage.")))))
 (define-public xclickroot
   (package
     (name "xclickroot")
-    (version "1.3")
+    (version "1.4.0")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -5041,18 +5018,18 @@ support, for easier unicode usage.")))))
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0wnsfxvh4v02r2jjyh2n6jfkbj2dna2hlm6anl4b36lwji749k2k"))))
+                "1yllf4nqmi9lds9m495adni45lbka6bz6qysyrphg0pjx2dd1q2s"))))
     (build-system gnu-build-system)
     (inputs
      (list libx11))
     (arguments
-     `(#:tests? #f ;no test suite
-       #:make-flags
-       (list ,(string-append "CC=" (cc-for-target))
-             (string-append "PREFIX=" %output))
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure))))
+     (list #:tests? #f ;no test suite
+           #:make-flags
+           #~(list (string-append "CC=" #$(cc-for-target))
+                   (string-append "PREFIX=" #$output))
+           #:phases
+           #~(modify-phases %standard-phases
+               (delete 'configure))))
     (home-page "https://github.com/phillbush/xclickroot")
     (synopsis "Run a command when a mouse button is pressed on the root window")
     (description "@code{xclickroot} runs a command every time a given mouse
@@ -5103,7 +5080,7 @@ manager.")
 (define-public xmenu
   (package
     (name "xmenu")
-    (version "4.5.5")
+    (version "4.6.1")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -5112,21 +5089,22 @@ manager.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "0qgxkrv9jnnnf3px7zh0paf8xsr4bcpf0f2nq9zy012m214223hs"))))
+                "1dkkkgc26rhwkj1a5r7wnw6kdw4d9h3ynjsx94ri7sn7qklwna54"))))
     (build-system gnu-build-system)
     (inputs
      (list libx11 libxinerama libxft freetype imlib2))
     (arguments
-     `(#:tests? #f ;no test suite
-       #:make-flags
-       (list (string-append "CC=" ,(cc-for-target))
-             (string-append "PREFIX=" %output)
-             (string-append "CFLAGS="
-                            "-I" (assoc-ref %build-inputs "freetype")
-                            "/include/freetype2"))
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure))))
+     (list
+      #:tests? #f ;no test suite
+      #:make-flags
+      #~(list (string-append "CC=" #$(cc-for-target))
+              (string-append "PREFIX=" #$output)
+              (string-append "CFLAGS="
+                             "-I" #$(this-package-input "freetype")
+                             "/include/freetype2"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (delete 'configure))))
     (home-page "https://github.com/phillbush/xmenu")
     (synopsis "Menu utility for X")
     (description "@code{xmenu} receives a menu specification in stdin, shows
@@ -5189,7 +5167,7 @@ start-up.")
 (define-public xnotify
   (package
     (name "xnotify")
-    (version "0.8.1")
+    (version "0.9.3")
     (source (origin
               (method git-fetch)
               (uri (git-reference
@@ -5198,21 +5176,21 @@ start-up.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1jxms4md2mwfjgm2pgg3vakpp33800jbn9hnl0j4jyfc9f1ckbsv"))))
+                "05x8c9cp6lr8qydgdfk8l3f8k7i1qd9wkv7acs8glk05064fdya5"))))
     (build-system gnu-build-system)
     (inputs
-     (list libx11 libxft libxinerama imlib2))
+     (list libx11 libxinerama libxft freetype imlib2))
     (arguments
-     `(#:make-flags
-       (list (string-append "CC=" ,(cc-for-target))
-             (string-append "PREFIX=" %output)
-             (string-append "CFLAGS="
-                            "-I" (assoc-ref %build-inputs "freetype")
-                            "/include/freetype2"))
-       #:tests? #f ;no test suite
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure))))
+     (list #:make-flags
+           #~(list (string-append "CC=" #$(cc-for-target))
+                   (string-append "PREFIX=" #$output)
+                   (string-append "CFLAGS="
+                                  "-I" #$(this-package-input "freetype")
+                                  "/include/freetype2"))
+           #:tests? #f ;no test suite
+           #:phases
+           #~(modify-phases %standard-phases
+               (delete 'configure))))
     (home-page "https://github.com/phillbush/xnotify")
     (synopsis "Displays a notification on the screen")
     (description "XNotify receives a notification specification in stdin and
@@ -5302,7 +5280,7 @@ Well-tested and fuzzed.
 (define-public libucl
   (package
     (name "libucl")
-    (version "0.9.4")
+    (version "0.10.0")
     (source
      (origin
        (method git-fetch)
@@ -5311,7 +5289,7 @@ Well-tested and fuzzed.
              (commit version)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "149iapbqa8xwcwx27q4ydi71bjdwvbnxmkwkxs9sz6saafs539cv"))))
+        (base32 "01qvy9zvyzbdj6cw5616la7pqbkwa0p1cgmb1q3qifswv7fv73k3"))))
     (native-inputs
      (list autoconf-2.72 automake pkg-config libtool))
     (build-system gnu-build-system)
@@ -5472,7 +5450,7 @@ systems.")
 (define-public mjwm
   (package
     (name "mjwm")
-    (version "4.1.0")
+    (version "5.1.0")
     (source
      (origin
        (method git-fetch)
@@ -5481,7 +5459,7 @@ systems.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0lgfp2xidhvmbj4zqvzz9g8zwbn6mz0pgacc57b43ha523vamsjq"))))
+        (base32 "1p8qyny3npr01vs04zj949cf5xcxmzgp3qkh9h6wpfkirc6gkp4x"))))
     (build-system gnu-build-system)
     (arguments
      (list

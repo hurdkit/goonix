@@ -14,6 +14,7 @@
 ;;; Copyright © 2024 Remco van 't Veer <remco@remworks.net>
 ;;; Copyright © 2024 Janneke Nieuwenhuizen <janneke@gnu.org>
 ;;; Copyright © 2026 Noé Lopez <noelopez@free.fr>
+;;; Copyright © 2026 Igorj Gorjaĉev <igor@goryachev.org>
 ;;;
 ;;; This file is part of GNU Guix.
 ;;;
@@ -440,7 +441,7 @@ the GStreamer multimedia framework.")
 (define-public gstreamer
   (package
     (name "gstreamer")
-    (version "1.28.1")
+    (version "1.28.9")
     (source
      (origin
        (method url-fetch)
@@ -449,7 +450,7 @@ the GStreamer multimedia framework.")
              version ".tar.xz"))
        (sha256
         (base32
-         "0125cqbm5a2bhi37bzs6hgj89r057py3zhkmrfc8ggxx6px2ypmn"))))
+         "0f7vspcdcgq4m5w07q0cm2dnlxj37201wr6c8m4a6c9ib17p9gvd"))))
     (build-system meson-build-system)
     (arguments
      (list #:disallowed-references (list (this-package-native-input "python"))
@@ -521,7 +522,7 @@ This package provides the core library and elements.")
 (define-public gst-plugins-base
   (package
     (name "gst-plugins-base")
-    (version "1.28.1")
+    (version "1.28.9")
     (source
      (origin
       (method url-fetch)
@@ -529,8 +530,7 @@ This package provides the core library and elements.")
                           name "-" version ".tar.xz"))
       (sha256
        (base32
-        "15r42ff1mwkj5p3z0dij6d9isi1q02gmjnp8i26xgx9gm71a8ihl"))
-      (patches (search-patches "gst-plugins-base-null-pointer.patch"))))
+        "1hfxgf29wklvqq08nbijrqmyb7rc0cn9dsy0cgvsxri0nmladzf1"))))
     (build-system meson-build-system)
     (propagated-inputs
      (list glib                     ;required by gstreamer-sdp-1.0.pc
@@ -633,7 +633,7 @@ for the GStreamer multimedia library.")
 (define-public gst-plugins-good
   (package
     (name "gst-plugins-good")
-    (version "1.28.1")
+    (version "1.28.9")
     (source
      (origin
        (method url-fetch)
@@ -642,7 +642,8 @@ for the GStreamer multimedia library.")
          "https://gstreamer.freedesktop.org/src/" name "/"
          name "-" version ".tar.xz"))
        (sha256
-        (base32 "139n8in88003dbx4kv6i69zhl4bs07f1mf201q2n4yhvwjp2d3kk"))))
+        (base32
+         "1x57khx9qwfybdpsywvnbrpyqgfj48m32q2yx59a41ip92bws675"))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -759,14 +760,14 @@ model to base your own plug-in on, here it is.")
 (define-public gst-plugins-bad
   (package
     (name "gst-plugins-bad")
-    (version "1.28.1")
+    (version "1.28.9")
     (source (origin
               (method url-fetch)
               (uri (string-append "https://gstreamer.freedesktop.org/src/"
                                   name "/" name "-" version ".tar.xz"))
               (sha256
                (base32
-                "18hk8gh97r2cwdazl5ikjwsczk3bkvr4z7nmjc45bdgqhwvmkhan"))
+                "1cgn8cybqims6ld4zdx5i2s272d9qdx3l54gqiw871jgz1xhnkja"))
               (modules '((guix build utils)))
               (snippet
                '(begin
@@ -840,7 +841,8 @@ model to base your own plug-in on, here it is.")
                   ;; ( vulkanupload ! vulkancolorconvert ! vulkandownload )':
                   ;; no element "vulkanupload"
                   ((".*elements/vkcolorconvert\\.c.*") "")
-                  ((".*elements/vkupload\\.c.*") "")))))
+                  ((".*elements/vkupload\\.c.*") "")
+                  ((".*elements/vkdownload\\.c.*") "")))))
           (add-before 'check 'pre-check
             (lambda _
               ;; Tests require a running X server.
@@ -1159,7 +1161,7 @@ after their category.")
 (define-public gst-plugins-ugly
   (package
     (name "gst-plugins-ugly")
-    (version "1.28.1")
+    (version "1.28.9")
     (source
      (origin
        (method url-fetch)
@@ -1167,7 +1169,7 @@ after their category.")
         (string-append "https://gstreamer.freedesktop.org/src/"
                        name "/" name "-" version ".tar.xz"))
        (sha256
-        (base32 "0y2sz79ms498mag3rsvkng8q5pmg9f2v0njfq3zw7k1z0v5z70j0"))))
+        (base32 "128i9g5k2v8mhlrjmqxf022g3q0syc45qsz0i1a6y632d59m42jm"))))
     (build-system meson-build-system)
     (arguments
      (list #:glib-or-gtk? #t         ; To wrap binaries and/or compile schemas
@@ -1226,7 +1228,7 @@ think twice about shipping them.")
 (define-public gst-libav
   (package
     (name "gst-libav")
-    (version "1.28.1")
+    (version "1.28.9")
     (source
      (origin
        (method url-fetch)
@@ -1235,9 +1237,9 @@ think twice about shipping them.")
          "https://gstreamer.freedesktop.org/src/" name "/"
          name "-" version ".tar.xz"))
        (sha256
-        (base32 "16zfxw6h865sqi71j47lllr3y7jlnwsrwmfxvjnxh3wdlfn1madz"))))
+        (base32 "0sqqk41j6660g9f58ga8nhyjr9hl5krqqafjj44ahwh9lwgz4gab"))))
     (build-system meson-build-system)
-    (native-inputs (list perl pkg-config python-wrapper ruby))
+    (native-inputs (list perl pkg-config python-wrapper ruby/pinned))
     (inputs (list ffmpeg))
     (propagated-inputs (list gstreamer gst-plugins-base))
     (synopsis "GStreamer plugins and helper libraries")
@@ -1249,7 +1251,7 @@ decoders, muxers, and demuxers provided by FFmpeg.")
 (define-public gst-editing-services
   (package
     (name "gst-editing-services")
-    (version "1.28.1")
+    (version "1.28.9")
     (source (origin
               (method url-fetch)
               (uri (string-append
@@ -1257,7 +1259,7 @@ decoders, muxers, and demuxers provided by FFmpeg.")
                     "gst-editing-services-" version ".tar.xz"))
               (sha256
                (base32
-                "1p0ml4yyqs840l9zlgw41k1lh8z9jvaangap5azfwsrmw75h0q1x"))))
+                "14j614da5zrzfzkxpss7zw2q310m95vs3rr6l8fhjqx0kd1ziji3"))))
     (build-system meson-build-system)
     (arguments
      (list

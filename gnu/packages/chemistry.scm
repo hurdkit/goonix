@@ -27,6 +27,7 @@
 (define-module (gnu packages chemistry)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix build-system cmake)
+  #:use-module (guix build-system copy)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system pyproject)
   #:use-module (guix download)
@@ -83,10 +84,112 @@
 ;;;
 ;;; Code:
 
+(define-public avogadro-molecules
+  (package
+    (name "avogadro-molecules")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/openchemistry/molecules")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "00mfx0bwmqazbiklrvaijjd5n4wa5lp3z73291ihm78q0v9dzhl4"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan
+      #~(list (list "." "molecules"))))
+    (home-page "https://github.com/openchemistry/molecules")
+    (synopsis "Common molecule fragments for visualization in Avogadro")
+    (description
+     "This package provides common molecule fragments used by Avogadro2
+including a variety of organic functional groups from alcohols to thiols.")
+    (license license:bsd-3)))
+
+(define-public avogadro-crystals
+  (package
+    (name "avogadro-crystals")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/openchemistry/crystals")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "11pqc2ppd1lsizxs11ppaih4w3ck9qmgn92rrc4zrdwfssawa72s"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan
+      #~(list (list "." "crystals"))))
+    (home-page "https://github.com/openchemistry/crystals")
+    (synopsis
+     "Crystallographic files for visualization in Avogadro")
+    (description
+     "This package provides crystal structures of over 500 common materials for
+Avogadro2.")
+    (license license:cc0)))
+
+(define-public avogadro-fragments
+  (package
+    (name "avogadro-fragments")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/openchemistry/fragments")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0w654qjx55wg35n1y5l9d9agybypcz0a55mk9d9rxy5ih093fpcw"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan
+      #~(list (list "." "fragments"))))
+    (home-page "https://github.com/openchemistry/fragments")
+    (synopsis
+     "Molecular fragments and inorganic ligands for rapidly building structures")
+    (description
+     "This package provides molecular fragments and inorganic ligands for
+rapidly building structures in Avogadro2.")
+    (license license:bsd-3)))
+
+(define-public avogadrodata
+  (package
+    (name "avogadrodata")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/OpenChemistry/avogadrodata")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "186wf4c0n4hclfccncg5cb7igivv8khy1ap8lr47ry90fp7jycpy"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan
+      #~(list (list "." "avogadrodata"))))
+    (home-page "https://github.com/OpenChemistry/avogadrodata")
+    (synopsis "Support data used by Avogadro 2")
+    (description "This package provides support data used by Avogadro 2 for
+tests including XML test scripts and file format tests both valid and
+invalid.")
+    (license license:bsd-3)))
+
 (define-public avogadrolibs
   (package
     (name "avogadrolibs")
-    (version "1.102.1")
+    (version "2.1.0")
     (source
      (origin
        (method git-fetch)
@@ -94,90 +197,63 @@
              (url "https://github.com/OpenChemistry/avogadrolibs")
              (commit version)))
        (sha256
-        (base32 "026na6np5pfi77vis1wcncs3h7vidibpwra2j00brfdm5is92qa6"))
+        (base32 "1wd4s7q2clr7l243nzqr17684r7jyrf9wifrjncs0b7xyimrrimk"))
        (file-name (git-file-name name version))))
     (build-system cmake-build-system)
     (native-inputs (list eigen
                          googletest
                          pkg-config
                          pybind11
-                         patchelf))
-    (inputs `(("glew" ,glew)
-              ("libarchive" ,libarchive)
-              ("libmsym" ,libmsym)
-              ("python" ,python)
-              ("spglib" ,spglib)
-              ("qtbase" ,qtbase)
-              ("qtsvg" ,qtsvg)
-              ("jkqtplotter" ,jkqtplotter)
-              ("hdf5" ,hdf5)
-              ("avogadro-molecules"
-                ,(origin
-                   (method git-fetch)
-                   (uri
-                     (git-reference
-                       (url "https://github.com/openchemistry/molecules")
-                       (commit "8a37883")))
-                   (file-name
-                     (git-file-name name version))
-                   (sha256
-                     (base32 "00mfx0bwmqazbiklrvaijjd5n4wa5lp3z73291ihm78q0v9dzhl4"))))
-              ("avogadro-crystals"
-                ,(origin
-                 (method git-fetch)
-                 (uri
-                   (git-reference
-                     (url "https://github.com/openchemistry/crystals")
-                     (commit "7adea78")))
-                 (file-name
-                   (git-file-name name version))
-                 (sha256
-                   (base32 "11pqc2ppd1lsizxs11ppaih4w3ck9qmgn92rrc4zrdwfssawa72s"))))
-              ("avogadro-fragments"
-                ,(origin
-                 (method git-fetch)
-                 (uri
-                   (git-reference
-                     (url "https://github.com/openchemistry/fragments")
-                     (commit "43c900d")))
-                 (file-name
-                   (git-file-name name version))
-                 (sha256
-                   (base32 "0ak3sf6vzrzxsqawb56kk4mvfazdi45xad07zvh0021f0mcbi9sb"))))))
+                         patchelf
+                         avogadrodata))
+    (inputs (list glew
+                  libarchive
+                  libmsym
+                  python
+                  spglib
+                  qtbase
+                  qtsvg
+                  jkqtplotter
+                  hdf5
+                  avogadro-molecules
+                  avogadro-crystals
+                  avogadro-fragments))
     (arguments
      (list
       #:configure-flags
       #~(list "-DENABLE_TESTING=ON" "-DQT_VERSION=6" "-DUSE_HDF5=ON"
               "-DUSE_PYTHON=ON")
+      #:test-exclude
+      "(QtGui-PackageManager|Io-Hdf5|QtPlugins-Forcefield|QtGui-JsonWidget)"
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'symlink
+          (add-after 'unpack 'prepare-dependencies
             (lambda _
-              (symlink (assoc-ref %build-inputs "avogadro-molecules")
+              (symlink (search-input-directory %build-inputs "molecules")
                        "../molecules")
-              (symlink (assoc-ref %build-inputs "avogadro-crystals")
+              (symlink (search-input-directory %build-inputs "crystals")
                        "../crystals")
-              (symlink (assoc-ref %build-inputs "avogadro-fragments")
-                       "../fragments")))
+              (symlink (search-input-directory %build-inputs "fragments")
+                       "../fragments")
+              (setenv "AVOGADRO_DATA_ROOT"
+                      (search-input-directory %build-inputs "avogadrodata"))))
+          (replace 'check
+            (lambda* (#:key tests? #:allow-other-keys #:rest args)
+              (when tests?
+                (setenv "XDG_CACHE_HOME" "/tmp")
+                (with-directory-excursion "tests"
+                  (apply (assoc-ref %standard-phases 'check) args)))))
           (add-before 'install 'patch-python-install-path
             (lambda _
               (substitute* "python/cmake_install.cmake"
                 ((#$(this-package-input "python"))
                  #$output))))
           (add-after 'install 'extend-python-rpath
-            ;; The phase is brittle and should be replaced by one that
-            ;; does not hardcode the Python version.
             (lambda _
-              (invoke "patchelf" "--add-rpath"
-                      (string-append #$output "/lib")
-                      (string-append #$output
-                       "/lib/python3.12/site-packages/avogadro/"
-                       "core.cpython-312-x86_64-linux-gnu.so"))
-              (invoke "patchelf" "--add-rpath"
-                      (string-append #$output "/lib")
-                      (string-append #$output
-                       "/lib/python3.12/site-packages/avogadro/"
-                       "io.cpython-312-x86_64-linux-gnu.so")))))))
+              (for-each (lambda (file)
+                          (invoke "patchelf" "--add-rpath"
+                                  (string-append #$output "/lib") file))
+                        (find-files #$output "(core|calc|io).cpython-.*\\.so")))))))
     (home-page "https://www.openchemistry.org/projects/avogadro2/")
     (synopsis "Libraries for chemistry, bioinformatics, and related areas")
     (description
@@ -186,10 +262,34 @@ processing useful in computational chemistry, molecular modeling,
 bioinformatics, materials science, and related areas.")
     (license license:bsd-3)))
 
+(define-public avogadro-i18n
+  (package
+    (name "avogadro-i18n")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/openchemistry/avogadro-i18n")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1072ymkcws43pzgld0b45cv6ifhz76ib6fdivsm9p2hs4dqagkfy"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan
+      #~(list (list "." "avogadro-i18n"))))
+    (home-page "https://github.com/openchemistry/avogadro-i18n")
+    (synopsis "Translations for Avogadro app and libraries")
+    (description "This package provides translations for the Avogadro app and
+libraries.")
+    (license license:bsd-3)))
+
 (define-public avogadro2
   (package
     (name "avogadro2")
-    (version "1.102.1")
+    (version "2.1.0")
     (source
      (origin
        (method git-fetch)
@@ -197,23 +297,10 @@ bioinformatics, materials science, and related areas.")
              (url "https://github.com/OpenChemistry/avogadroapp")
              (commit version)))
        (sha256
-        (base32 "08343y0gbnng1mk18s8ixbl3pzdpsc787zg6sh3gffw91s5hw6cw"))
+        (base32 "1y0gnbz7zp65n9d500aa3dn9847n2vvpk1s4jgrr1gd539i12qp1"))
        (file-name (git-file-name name version))))
     (build-system cmake-build-system)
-    (native-inputs
-      `(("eigen" ,eigen)
-        ("pkg-config" ,pkg-config)
-        ("avogadro-i18n"
-         ,(origin
-            (method git-fetch)
-            (uri
-              (git-reference
-                (url "https://github.com/openchemistry/avogadro-i18n")
-                (commit "f91da38")))
-            (file-name
-            (git-file-name name version))
-            (sha256
-              (base32 "1nymlznpz58a7gwk0g6c1f6ri068n54iq7yd8z6zacia1ihrj1qi"))))))
+    (native-inputs (list eigen pkg-config avogadro-i18n))
     (inputs (list avogadrolibs
                   hdf5
                   jkqtplotter
@@ -226,14 +313,13 @@ bioinformatics, materials science, and related areas.")
     (arguments
      (list
       #:tests? #f
-      ;; RPC is turned off since molequeue doesn't build with Qt 6
       #:configure-flags
-      #~(list "-DQT_VERSION=6" "-DAvogadro_ENABLE_RPC=OFF")
+      #~(list "-DQT_VERSION=6")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'symlink
             (lambda _
-              (symlink (assoc-ref %build-inputs "avogadro-i18n")
+              (symlink (search-input-directory %build-inputs "avogadro-i18n")
                        "../avogadro-i18n")))
           (add-after 'install 'wrap-program
             (lambda _
@@ -242,8 +328,9 @@ bioinformatics, materials science, and related areas.")
                       'suffix
                       (list (string-append #$openbabel "/bin")))
                 (list "QT_PLUGIN_PATH"
-                      'suffix
-                      (list (string-append #$qtsvg "/lib/qt6/plugins")))))))))
+                      '=
+                      (list (string-append #$qtsvg "/lib/qt6/plugins")
+                            (string-append #$qtwayland "/lib/qt6/plugins")))))))))
     (home-page "https://www.openchemistry.org/projects/avogadro2/")
     (synopsis "Advanced molecule editor")
     (description
