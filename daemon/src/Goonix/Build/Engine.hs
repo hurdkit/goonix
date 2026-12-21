@@ -18,6 +18,11 @@ module Goonix.Build.Engine
   , copyLog
   , openLog
   , closeLog
+    -- * Platform contract (exported for test/platform-contract.hs)
+  , daemonSystem
+  , canBuildLocally
+  , willBuildLocally
+  , sameOperatingSystemKernel
   ) where
 
 import Goonix.Build.CaDecision
@@ -939,12 +944,35 @@ acquireHook settings (state, program) = do
 releaseHook :: HookPool -> Hook -> IO ()
 releaseHook (state, _) = writeIORef state . Just
 
+-- | The daemon's own system type: C++ @settings.thisSystem@ (globals.cc,
+-- SYSTEM from the configure run), which Goonix.Config.systemType carries
+-- (the same guix_system the C++ daemon is configured with, in the make
+-- build and the package), unless @--system@ or a trusted client's
+-- setting overrides it.
+daemonSystem :: Settings -> ByteString
+daemonSystem settings = setting "system" (C.pack Config.systemType) settings
+
+-- | C++ @canBuildLocally@ (nix/libstore/build.cc): the daemon's own system
+-- or, on Linux only, its 32-bit system on the kernel that can run it.
+canBuildLocally :: Settings -> ByteString -> Bool
+canBuildLocally settings target =
+  target == system
+#if defined(linux_HOST_OS)
+  || (target == "i686-linux" && system == "x86_64-linux")
+  || (target == "armhf-linux" && system == "aarch64-linux")
+#endif
+  where system = daemonSystem settings
+
+-- | C++ @sameOperatingSystemKernel@ (nix/libstore/build.cc): the part of a
+-- system type from its first hyphen on, which names the kernel.
+sameOperatingSystemKernel :: ByteString -> ByteString -> Bool
+sameOperatingSystemKernel a b = kernel a == kernel b
+  where kernel s = maybe "" (`B.drop` s) (B.elemIndex 45 s)
+
 willBuildLocally :: Settings -> Derivation -> Bool
 willBuildLocally settings drv =
   Map.findWithDefault "" "preferLocalBuild" (environment drv) == "1" &&
-    (platform drv == system || (platform drv == "i686-linux" && system == "x86_64-linux") ||
-      (platform drv == "armhf-linux" && system == "aarch64-linux"))
-  where system = setting "system" "x86_64-linux" settings
+    canBuildLocally settings (platform drv)
 
 offloadProgram :: ServerConfig -> IO (Maybe ByteString)
 offloadProgram config = do
@@ -955,7 +983,7 @@ offloadProgram config = do
     Nothing -> maybe (configGuixProgram config) id configured
 
 startHelper :: Settings -> ByteString -> IO Hook
-startHelper settings = \program -> startOffloadHook program (setting "system" "x86_64-linux" settings)
+startHelper settings = \program -> startOffloadHook program (daemonSystem settings)
   (settingInt "build-max-silent-time" 3600 settings) (printBuildTrace settings) (settingInt "build-timeout" 86400 settings)
 
 offloadFailed :: Settings -> Store -> BuildTrace -> ByteString -> Derivation -> HelperStatus -> IO a
@@ -1501,7 +1529,7 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
       devptsFlag = if hostPtmx && not (Map.member "/dev/pts" inChroot) then sandboxFlagDevpts else 0
       -- C++ startBuilder's persona: PER_LINUX32 for i686-linux on x86_64 and
       -- armhf-linux on aarch64, UNAME26 with --impersonate-linux-2.6.
-      thisSystem = setting "system" "x86_64-linux" settings
+      thisSystem = daemonSystem settings
       hostIs wanted arch = thisSystem == wanted
         || (Unistd.systemName host == "Linux" && Unistd.machine host == arch)
       linux32 = (platform drv == "i686-linux" && hostIs "x86_64-linux" "x86_64")

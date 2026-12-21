@@ -89,6 +89,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run authenticate-busy bash "$here/authenticate-busy.sh" "$root"
   run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
   run dedup-settings bash "$root/daemon/test/dedup-settings.sh" "$root"
+  run platform-contract bash "$root/daemon/test/platform-contract.sh" "$root"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi

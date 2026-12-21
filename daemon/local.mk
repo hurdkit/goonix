@@ -129,6 +129,7 @@ EXTRA_DIST += \
   nix/libstore/rewrite-mode-probe.cc \
   daemon/test/dedup-mode/Main.hs daemon/test/dedup-mode.sh \
   daemon/test/dedup-settings/Main.hs daemon/test/dedup-settings.sh \
+  daemon/test/platform-contract/Main.hs daemon/test/platform-contract.sh \
   nix/libstore/dedup-probe.cc \
   daemon/test/delete-mode/Main.hs daemon/test/delete-mode.sh \
   nix/libstore/delete-probe.cc \
