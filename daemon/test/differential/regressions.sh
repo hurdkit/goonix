@@ -6,6 +6,10 @@
 #     (a clean `nix build .#guix-daemon-hs` would otherwise fail to find it).
 #   - dedup-overflow.sh: the dedup temp-path heap overflow canary AND the dedup
 #     link-count parity harness (two C tests compiled against daemon/cbits/files.c).
+#   - restore-zero-write.sh: goonix_restore_node must turn a zero-return
+#     nonempty write into a deterministic EIO (not a stale errno), keep a
+#     negative return's errno and retry EINTR.  One C test compiled against
+#     daemon/cbits/files.c.
 #   - delete-hardlink.sh: deleteTree must not chmod the file it unlinks.  A
 #     deduplicated store file is hard-linked into .links (one inode, several
 #     paths); the GC deleting one link while a build execs another must not strip
@@ -68,6 +72,7 @@ run() { # name script...
 run cabal-modules bash "$here/cabal-modules.sh" "$root"
 run builder-fd-hygiene bash "$root/daemon/test/builder-fd-hygiene.sh" "$root"
 run dedup-overflow bash "$here/dedup-overflow.sh" "$root/daemon/cbits/files.c"
+run restore-zero-write bash "$here/restore-zero-write.sh" "$root/daemon/cbits/files.c"
 run delete-hardlink bash "$here/delete-hardlink.sh" "$root"
 run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
 # These probes compile daemon modules that import the generated Goonix.Config.

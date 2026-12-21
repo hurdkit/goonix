@@ -19,7 +19,9 @@ int goonix_restore_node(const char *path, int kind, int executable,
     while (done < length) {
       ssize_t n = write(fd, data + done, length - done);
       if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) { int saved = errno; close(fd); errno = saved; return -1; }
+      if (n < 0) { int saved = errno; close(fd); errno = saved; return -1; }
+      /* No progress on a nonempty write.  Only negative returns set errno. */
+      if (n == 0) { close(fd); errno = EIO; return -1; }
       done += n;
     }
     if (close(fd) < 0) return -1;
