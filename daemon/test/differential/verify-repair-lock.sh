@@ -40,7 +40,10 @@
 #               verification and the late client are served, and the daemon
 #               ends once its clients are done.
 # Then the narinfo is served: the verification must end, the path must be
-# back with its hash, the clients served.
+# back with its hash, the clients served.  In the sigterm case the daemon
+# may have closed the client's connections by then (the Haskell one does,
+# measured); the hash check then reads the store registry instead, see
+# verify-repair-lock.scm's header.
 #
 # Usage: verify-repair-lock.sh [DAEMON] [WORK]
 # Runs against DAEMON (default the daemon of this tree), without a chroot;
@@ -68,6 +71,22 @@ cleanup() {
 }
 trap cleanup EXIT
 failed=
+# The controls of the post-SIGTERM check need no daemon: they exercise the
+# fallback rule (only a lost connection falls back, with a correct registry
+# row present an unexpected exception still fails) and the hash compare on
+# a store database of this run.  They run before any daemon starts, so a
+# control failure cannot be blamed on the daemon under test.
+controls_status=0
+GOONIX_TEST_TIMEOUT=240 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
+  "$client" controls "$work/controls" > "$work/controls.log" 2>&1 || controls_status=$?
+sed "s|^|  |" "$work/controls.log" >> "$work/client.log"
+grep -E '^  .*: NO$' "$work/controls.log" || true
+if test "$controls_status" -eq 0 && grep -Fqx 'controls: pass' "$work/controls.log"; then
+  echo "controls: pass"
+else
+  echo "controls: FAIL (status $controls_status)"
+  failed="$failed controls"
+fi
 for name in $cases; do
   fixture=$work/$name
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"

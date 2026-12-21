@@ -14,15 +14,106 @@
 ;;     with the key pair in the directory KEYS; TAG names the store items.
 ;;     CASE is alone, rebuilt, unreferred, idle, concurrent, collector or
 ;;     sigterm.
+;;
+;; The sigterm case sends SIGTERM to the daemon before the post-repair
+;; checks, so those checks cannot count on a daemon connection: the
+;; Haskell daemon closes its listener and every session that holds no
+;; work (the store and verifier connections alike, measured as Broken
+;; pipe; a fresh connection is refused), while the C++ one keeps serving
+;; from its per-client processes.  That check asks the daemon while its
+;; connection answers and, when it is gone, prints the exception and
+;; reads the store database's ValidPaths row -- the registry row that
+;; valid-path? and query-path-info answer from in both daemons.
 (use-modules (guix store) (guix derivations) (guix tests)
-             (guix base32) (guix base64) (guix pki)
+             (guix base16) (guix base32) (guix base64) (guix config) (guix pki)
              ((guix serialization) #:select (write-file))
              (gcrypt hash) (gcrypt pk-crypto)
              (gnu packages bootstrap)
              (web server) (web request) (web response) (web uri)
              (rnrs bytevectors) (rnrs io ports)
-             (ice-9 match) (ice-9 threads)
-             (srfi srfi-1) (srfi srfi-34))
+             (ice-9 exceptions) (ice-9 match) (ice-9 threads)
+             (sqlite3)
+             (srfi srfi-1) (srfi srfi-34) (srfi srfi-35))
+
+;; The errnos that mean the daemon connection is gone: a stopping daemon
+;; closes the socket of an idle session, so the next write or read fails
+;; with one of these (Broken pipe on the store connection after SIGTERM).
+;; Nothing else is a lost connection: a protocol error, a wrong answer or a
+;; bug in the client is not one, and must not be mistaken for one.
+(define %connection-lost-errnos
+  (list EPIPE ECONNRESET ENOTCONN ECONNABORTED ESHUTDOWN))
+
+(define (connection-lost? c)
+  "True when C is the system error of a connection that is gone."
+  (guard (e (#t #f))
+    (and (eq? (exception-kind c) 'system-error)
+         (let ((errno (system-error-errno
+                       (cons 'system-error (exception-args c)))))
+           (and (memv errno %connection-lost-errnos) #t)))))
+
+(define (exception-text c)
+  "The text of the condition or exception C, for a failure message."
+  (guard (e (#t (format #f "~s" c)))
+    (cond ((store-connection-error? c)
+           (format #f "failed to connect to `~a': ~a"
+                   (store-connection-error-file c)
+                   (strerror (store-connection-error-code c))))
+          ((store-protocol-error? c)
+           (format #f "~a (status ~a)"
+                   (store-protocol-error-message c)
+                   (store-protocol-error-status c)))
+          ((eq? (exception-kind c) 'system-error)
+           (match (exception-args c)
+             ((origin message irritants errno)
+              (format #f "~a: ~a (errno ~a)"
+                      origin (apply format #f message irritants) errno))
+             (_ (format #f "~s" c))))
+          (else (format #f "~s" c)))))
+
+;; The post-SIGTERM check: ask the daemon through QUERY, and only when its
+;; connection is gone (connection-lost?) read the store registry through
+;; REGISTRY instead, the row the daemon itself answers from (C++
+;; local-store.cc, query-path-info).  Any other exception -- a protocol
+;; error, a wrong answer, an unrelated bug -- is not a lost connection and
+;; propagates, so the check fails instead of passing through the registry.
+(define* (with-registry-when-connection-lost query registry #:optional notify)
+  (guard (c ((connection-lost? c)
+             (when notify (notify c))
+             (registry)))
+    (query)))
+
+(define* (registered-hash path #:optional (database %store-database-directory))
+  "The hash recorded for PATH in the store database at DATABASE, as
+\"sha256:BASE16\", or #f when PATH is not registered valid.  It is the row
+that valid-path? and query-path-info answer from (C++ local-store.cc,
+query-path-info); a client reads it when no daemon connection is left to
+ask, as after a SIGTERM that ended the daemon."
+  (let ((db (sqlite-open (string-append database "/db.sqlite")
+                         SQLITE_OPEN_READONLY)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (sqlite-exec db "PRAGMA busy_timeout = 30000;")
+        (let ((stmt (sqlite-prepare db
+                                    "SELECT hash FROM ValidPaths WHERE path = :path")))
+          (dynamic-wind
+            (const #t)
+            (lambda ()
+              (sqlite-bind-arguments stmt #:path path)
+              (match (sqlite-step stmt)
+                (#(hash) hash)
+                (_ #f)))
+            (lambda () (sqlite-finalize stmt)))))
+      (lambda () (sqlite-close db)))))
+
+(define* (registry-hash-matches? path expected
+                                 #:optional (database %store-database-directory))
+  "True when the store database at DATABASE records EXPECTED (a NAR hash
+bytevector) for PATH."
+  (let ((recorded (registered-hash path database)))
+    (and recorded
+         (string=? recorded
+                   (string-append "sha256:" (bytevector->base16-string expected))))))
 
 (define (touch file)
   (call-with-output-file file (const #t)))
@@ -98,8 +189,38 @@
   (define (expect what ok)
     (unless ok (set! failures (cons what failures)))
     (format #t "  ~a: ~a~%" what (if ok "yes" "NO")))
+  ;; An expectation whose answer comes from a daemon connection: if the
+  ;; connection is gone the failure says so, with the exception's text,
+  ;; instead of a silent NO.
+  (define (expect-from-daemon what thunk)
+    (guard (c (#t
+               (set! failures (cons what failures))
+               (format #t "  ~a: NO~%" what)
+               (format #t "  ~a: ~a~%" what (exception-text c))
+               #f))
+      (let ((ok (thunk)))
+        (expect what ok)
+        ok)))
   (define (stamp what)
     (format #t "  ~a: ~a~%" what (current-time)))
+
+  ;; The path is registered valid with the hash it had: asked of the daemon
+  ;; while its connection answers, or read from the registry it answers from.
+  (define (valid-with-hash-via-daemon)
+    (and (valid-path? store path)
+         (bytevector=? (path-info-hash (query-path-info store path)) hash)))
+  (define (valid-with-hash-via-registry)
+    (registry-hash-matches? path hash))
+  ;; The hash check of the sigterm case: the daemon's answer while the
+  ;; connection answers, and the registry row only when the connection is
+  ;; gone.  Any other exception propagates: it is not a lost connection.
+  (define (sigterm-valid-with-hash)
+    (with-registry-when-connection-lost
+      valid-with-hash-via-daemon
+      valid-with-hash-via-registry
+      (lambda (c)
+        (format #t "  the store connection is gone after SIGTERM: ~a~%"
+                (exception-text c)))))
 
   (define store (connect #f))
   (%graft? #f)
@@ -241,12 +362,21 @@ Deriver: ~a~%"
                  (and (file-exists? path)
                       (equal? (call-with-input-file path get-string-all)
                               contents)))
-        (expect "the path is valid with its hash"
-                 (guard (c (#t #f))
-                   (and (valid-path? store path)
-                        (bytevector=? (path-info-hash
-                                       (query-path-info store path))
-                                      hash))))
+        ;; The daemon may be gone by now: the sigterm case sent SIGTERM just
+        ;; before, and the Haskell daemon took its listener down and closed
+        ;; every session that holds no work -- the store connection and the
+        ;; verifier alike (measured: Broken pipe; a fresh connection gets
+        ;; ECONNREFUSED).  The C++ daemon answers from its per-client
+        ;; processes.  Ask the daemon while it answers; when its connection
+        ;; is gone, say so with the exception's text and read the registry
+        ;; row it would have answered from (C++ local-store.cc,
+        ;; query-path-info) -- the same row valid-path? asks about.
+        (expect-from-daemon
+         "the path is valid with its hash"
+         (lambda ()
+           (if (string=? name "sigterm")
+               (sigterm-valid-with-hash)
+               (valid-with-hash-via-daemon))))
         ;; C++ verifyPath reports it at the error level, shown at every
         ;; verbosity.
         (expect "the client is told that the path disappeared"
@@ -273,8 +403,83 @@ Deriver: ~a~%"
   (format #t "~a: ~a~%" name (if (null? failures) "pass" "FAIL"))
   (exit (null? failures)))
 
+;; Controls for the post-SIGTERM check, on a store database of this run:
+;; the fallback happens only on a lost connection, never on another
+;; exception, and a registry row that does not match the expected hash
+;; fails.  No daemon is needed.  Usage: verify-repair-lock.scm controls
+;; DIRECTORY
+(define (controls directory)
+  (define failures '())
+  (define (expect what ok)
+    (unless ok (set! failures (cons what failures)))
+    (format #t "  ~a: ~a~%" what (if ok "yes" "NO")))
+  (define database (string-append directory "/ctldb"))
+  (unless (file-exists? directory) (mkdir directory))
+  (unless (file-exists? database) (mkdir database))
+  (define path (string-append directory "/store/control-path"))
+  (define expected (make-bytevector 32 7))
+  (let ((db (sqlite-open (string-append database "/db.sqlite"))))
+    (sqlite-exec db "CREATE TABLE IF NOT EXISTS ValidPaths (id integer primary key autoincrement not null, path text unique not null, hash text not null, registrationTime integer not null, deriver text, narSize integer);")
+    (sqlite-exec db
+      (format #f "INSERT OR REPLACE INTO ValidPaths (path, hash, registrationTime, narSize)
+VALUES (~s, ~s, 1, 1);" path
+              (string-append "sha256:" (bytevector->base16-string expected))))
+    (sqlite-close db))
+
+  ;; The fallback fires on a lost connection and yields the registry answer.
+  (expect "a lost connection falls back to the registry"
+          (eq? 'registry
+               (with-registry-when-connection-lost
+                 (lambda ()
+                   (throw 'system-error "fport_write" "~A"
+                          (list "Broken pipe") (list EPIPE)))
+                 (lambda () 'registry))))
+  ;; An unexpected exception, with a correct registry row present, must
+  ;; propagate: it is not a connection loss and must not be read from the
+  ;; registry (a false pass otherwise).  The outcome is compared explicitly,
+  ;; so a fallback that returned a truthy registry answer still fails.
+  (let ((raised (condition (&store-protocol-error
+                            (message "control: an unexpected protocol error")
+                            (status 1)))))
+    (let ((outcome
+           (guard (c (#t (list 'propagated c)))
+             (list 'fell-back
+                   (with-registry-when-connection-lost
+                     (lambda () (raise raised))
+                     (lambda () (registry-hash-matches? path expected database)))))))
+      (expect "unexpected exception propagates with a correct registry row"
+              (and (pair? outcome)
+                   (eq? (car outcome) 'propagated)
+                   (eq? (cadr outcome) raised)))))
+  (expect "unexpected system error (disk full) propagates"
+          (let ((outcome
+                 (guard (c (#t (list 'propagated c)))
+                   (list 'fell-back
+                         (with-registry-when-connection-lost
+                           (lambda ()
+                             (throw 'system-error "fport_write" "~A"
+                                    (list "No space left on device") (list ENOSPC)))
+                           (lambda () (registry-hash-matches? path expected database)))))))
+            (and (pair? outcome)
+                 (eq? (car outcome) 'propagated)
+                 (eq? (exception-kind (cadr outcome)) 'system-error)
+                 (not (connection-lost? (cadr outcome))))))
+  ;; A registry row that does not match the expected hash fails.
+  (let ((wrong (bytevector-copy expected)))
+    (bytevector-u8-set! wrong 0 0)
+    (expect "a registry row with another hash does not match"
+            (not (registry-hash-matches? path wrong database))))
+  (expect "the registry row matches the hash it records"
+          (registry-hash-matches? path expected database))
+  (expect "an unregistered path has no matching row"
+          (not (registered-hash (string-append path "-absent") database)))
+  (format #t "controls: ~a~%" (if (null? failures) "pass" "FAIL"))
+  (exit (null? failures)))
+
 (match (command-line)
   ((_ "serve" directory port-file gate)
    (serve directory port-file gate))
   ((_ "run" directory url keys gate tag name)
-   (run directory url keys gate tag name)))
+   (run directory url keys gate tag name))
+  ((_ "controls" directory)
+   (controls directory)))
