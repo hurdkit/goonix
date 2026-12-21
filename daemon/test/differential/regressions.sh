@@ -82,6 +82,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
   run sandbox-synthetic-gid bash "$root/daemon/test/sandbox-synthetic-gid.sh"
   run fixed-output-mismatch bash "$root/daemon/test/fixed-output-mismatch.sh"
+  run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
   run offload-idle bash "$here/offload-idle.sh" "$root"
   run offload-eof bash "$here/offload-eof.sh" "$root"

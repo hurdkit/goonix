@@ -258,6 +258,8 @@ EXTRA_DIST += \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
   daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
+  daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
+  daemon/test/platform-mismatch-hook.sh \
   daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \
   daemon/test/sandbox-probe/README.md \
   daemon/test/sandbox-probe/UPSTREAM-REUSE.md \

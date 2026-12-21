@@ -1218,6 +1218,37 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   logPath <- buildLogPath settings store drvPath
   mkdirParents (C.pack (takeDirectory (C.unpack logPath)))
   logHandle <- openLog settings logPath
+  -- C++ execBuilderOrBuiltin (nix/libstore/build.cc): a builder whose
+  -- platform is not the daemon's own and names another operating system
+  -- kernel is never executed (the ELF would look native and crash); the
+  -- exec phase fails with the platform message.  Builtins take the
+  -- builtin branch first and are not checked.  Same-kernel targets are
+  -- still tried, so binfmt_misc emulation works as in C++.
+  let thisSystem = daemonSystem settings
+      platformMessage = "a `" ++ C.unpack (platform drv) ++ "' is required to build `"
+        ++ C.unpack drvPath ++ "', but I am a `" ++ C.unpack thisSystem ++ "'"
+      rejected = not isBuiltin
+        && not (sameOperatingSystemKernel (platform drv) thisSystem)
+        && not (canBuildLocally settings (platform drv))
+  when rejected $ do
+    let unsupported = if printBuildTrace settings
+          then C.pack ("@ unsupported-platform " ++ C.unpack drvPath ++ " " ++ C.unpack (platform drv) ++ "\n")
+          else ""
+        setupMessage = C.pack ("while setting up the child process: in phase exec: " ++ platformMessage ++ "\n")
+        logBytes = unsupported <> setupMessage
+        builderFailure = "builder for `" ++ C.unpack drvPath ++ "' failed with exit code 1"
+    writeLog logHandle logBytes
+    closeLog logHandle
+    -- C++ forwards what the builder writes to the client's build output.
+    traceOutput trace logBytes
+    traceFailed trace drvPath ("1 " ++ builderFailure)
+    when (mode == Normal && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
+      mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
+    -- C++ buildDone: a fixed-output failure is transient (status 1), any
+    -- other one permanent (status 100); neither is a timeout.
+    let exitStatus = if isFixedOutput drv then 1 else 100
+    if keepFailed settings then pure () else removeBuildDirectory work
+    throwIO (StoreError (C.pack ("build of `" ++ C.unpack drvPath ++ "' failed")) exitStatus)
   (readFd, writeFd) <- createPipe
   writeHandle <- fdToHandle writeFd
   readHandle <- fdToHandle readFd
