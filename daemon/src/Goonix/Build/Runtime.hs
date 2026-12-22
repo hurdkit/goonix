@@ -13,6 +13,7 @@ module Goonix.Build.Runtime
   , spawnWorker
   ) where
 
+import Control.Applicative ((<|>))
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
 import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
@@ -67,7 +68,11 @@ runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs ca
 -- repeatedly rescanning every known job for each source completion.
 runScheduledCounted :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
 runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel = do
-  state <- foldM add (initialState (max 0 slots) downloadSlots keepGoing) initialSpecs
+  -- --max-jobs=0 limits builders.  A substituter still runs, one at a time
+  -- (C++ SubstitutionGoal::tryToRun): with no build slots, downloads that have
+  -- no slots of their own get one.
+  let downloadLimit = downloadSlots <|> (if slots <= 0 then Just 1 else Nothing)
+  state <- foldM add (initialState (max 0 slots) downloadLimit keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
     <*> newTVarIO Set.empty

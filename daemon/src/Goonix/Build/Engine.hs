@@ -488,9 +488,11 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
       pure (not (null things) && and flags)
   let effectiveMaxJobs = if maxJobs == 0 && allMustBuildLocally
         then 1 else maxJobs
+  -- Only a derivation can need a builder: plain store paths are substituted.
+  let isDerivation thing = ".drv" `B.isSuffixOf` B.takeWhile (/= 33) thing
   when (maxJobs == 0 && separateDownloads == Nothing &&
       not (settingBool "build-use-build-hook" True settings) &&
-      not allMustBuildLocally && not (null things)) $
+      not allMustBuildLocally && any isDerivation things) $
     throwIO (storeError "unable to start any build; either increase `--max-jobs' or enable distributed builds")
   runScheduledShared shared effectiveMaxJobs separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
