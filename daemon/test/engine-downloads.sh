@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Real download/build event ordering in default and opt-in modes.
-set -euo pipefail
+set -eEuo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
 fixture=${1:-$root/.scratch/hs4-engine-downloads}
@@ -13,7 +13,7 @@ export GUILE_AUTO_COMPILE=0 HS4_SCHEDULER_FIXTURE="$fixture"
 export GUIX_BINARY_SUBSTITUTE_URL="file://$fixture/substituter-data"
 export GUIX_ALLOW_UNAUTHENTICATED_SUBSTITUTES=yes
 export XDG_CACHE_HOME="$fixture/cache"
-pid= scope=
+pid= scope= log=
 cleanup() {
   status=$?
   trap - EXIT
@@ -24,6 +24,15 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
+# set -e ends the script at a failing step: say which, and show what it wrote.
+exec 3>&2  # a failing step's own output may be redirected
+why() {
+  echo "engine-downloads: line $1 failed: $2" >&3
+  for file in $log "$fixture/daemon.log"; do
+    if test -s "$file"; then echo "--- $file" >&3; tail -40 "$file" >&3; fi
+  done
+}
+trap 'why "$LINENO" "$BASH_COMMAND"' ERR
 if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -rf "$fixture"; fi
 "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
 mkdir -p "$fixture/substituter-data" "$fixture/cache"
@@ -35,6 +44,8 @@ for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"
 test -S "$GUIX_DAEMON_SOCKET"
 for mode in default separate; do
   export HS4_DOWNLOAD_MODE=$mode
-  goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/engine-downloads.scm" >"$fixture/$mode.log" 2>&1
-  cat "$fixture/$mode.log"
+  log=$fixture/$mode.log
+  goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/engine-downloads.scm" >"$log" 2>&1
+  cat "$log"
+  log=
 done
