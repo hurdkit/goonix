@@ -52,6 +52,32 @@
   (zero?
    (call-with-container '() (const #t) #:namespaces '(user))))
 
+;; goonix: 'alarm' returns the seconds that were left of the previous one.
+(skip-if-unsupported)
+(test-equal "call-with-container, no alarm left behind"
+  0
+  (begin
+    (call-with-container '() (const #t) #:namespaces '(user))
+    (alarm 0)))
+
+(skip-if-unsupported)
+(test-equal "call-with-container, signal handlers are put back"
+  '(#t #t)
+  (let ((handler (const #t))
+        (initial (map sigaction (list SIGINT SIGTERM))))
+    (dynamic-wind
+      (lambda ()
+        (sigaction SIGINT handler)
+        (sigaction SIGTERM SIG_IGN))
+      (lambda ()
+        (call-with-container '() (const #t) #:namespaces '(user))
+        (list (eq? handler (car (sigaction SIGINT)))
+              (eqv? SIG_IGN (car (sigaction SIGTERM)))))
+      (lambda ()
+        (for-each (lambda (signal old)
+                    (sigaction signal (car old) (cdr old)))
+                  (list SIGINT SIGTERM) initial)))))
+
 (skip-if-unsupported)
 (test-assert "call-with-container, user namespace"
   (zero?
