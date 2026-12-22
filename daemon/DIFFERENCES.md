@@ -33,9 +33,11 @@ socket file is left in place, as it is there. What differs:
   disconnected, and a client that never disconnects keeps it alive. The C++
   listening process is gone at once; what stays there are the clients' own
   processes, under other PIDs.
-- Whoever sends `SIGKILL` after a grace period ends the remaining clients'
-  operations together with the daemon. A signal for the C++ listening
-  process, or for its process group, does not reach the clients' processes.
+- Whoever sends `SIGKILL` after a grace period ends the daemon and its
+  clients' connections with it. The builders, in process groups of their
+  own, are not ended with it and can keep running until they end. A signal
+  for the C++ listening process, or for its process group, does not reach the
+  clients' processes.
 - While it waits, the daemon has said so once on its standard error, with the
   PIDs of the clients it waits for. With no client connected it says nothing.
 - A further `SIGTERM`, `SIGINT` or `SIGHUP` changes nothing while it waits.
