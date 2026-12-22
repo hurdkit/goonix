@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # goonix: integration probe for the real daemon/helper boundary.
 # This is deliberately a probe, not the HS-5 Guix test-suite gate.
-set -eu
+set -eEu
+# set -e ends the script at a failing step: say which, and show what it wrote.
+log= fixture=
+exec 3>&2  # a failing step's own output may be redirected
+why() {
+  echo "offload: line $1 failed: $2" >&3
+  for file in $log ${fixture:+"$fixture/daemon.log"}; do
+    if test -s "$file"; then echo "--- $file" >&3; tail -40 "$file" >&3; fi
+  done
+}
+trap 'why "$LINENO" "$BASH_COMMAND"' ERR
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$root/daemon/test/lib.sh"
 out="$root/.scratch/hs5-offload-fixture"
@@ -52,13 +62,15 @@ run_case() {
     sleep .01
   done
   test -S "$GUIX_DAEMON_SOCKET"
+  log=$fixture/client.log
   goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
     "$root/daemon/test/offload/client.scm" "$name" "$status" \
-    >"$fixture/client.log" 2>&1
+    >"$log" 2>&1
   goonix_stop_capped "$pid" "$daemon_scope"
   wait "$pid" 2>/dev/null || true
   trap - EXIT
-  cat "$fixture/client.log"
+  cat "$log"
+  log=
 }
 
 if test "${GOONIX_REAL_OFFLOAD:-0}" = 1; then
@@ -72,6 +84,8 @@ else
   run_case fail17 accept exit17 1
   run_case fail100 accept exit100 100
   run_case unregistered accept unregistered 1
+  run_case no-jobs accept success 0
+  run_case no-jobs-declined decline unused 1
 fi
 
 if test "${GOONIX_REAL_OFFLOAD:-0}" = 1; then
@@ -80,13 +94,18 @@ if test "${GOONIX_REAL_OFFLOAD:-0}" = 1; then
   exit 0
 fi
 # No local builder may have run in accepted cases, including failures.
-for name in accept accept-twice postpone fail17 fail100 unregistered; do
+for name in accept accept-twice postpone fail17 fail100 unregistered \
+    no-jobs no-jobs-declined; do
   test ! -e "$out/$name/local-builds"
 done
 # An accepted helper exits after the build and cannot be reused by the next
 # derivation on the same connection.
 test "$(grep -c '^args ' "$out/accept-twice/helper.log")" = 2
 test "$(grep -c '^registered ' "$out/accept-twice/helper.log")" = 2
+# The hook is told whether a builder could run here: none with no build jobs.
+grep -q '^request 1 ' "$out/accept/helper.log"
+grep -q '^request 0 ' "$out/no-jobs/helper.log"
+grep -q '^request 0 ' "$out/no-jobs-declined/helper.log"
 # A decline is the one case where a local builder is required.
 test -e "$out/decline/local-builds"
 # An explicit client opt-out must build locally without starting a helper.
