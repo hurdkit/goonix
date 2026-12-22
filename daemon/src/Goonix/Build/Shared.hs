@@ -29,6 +29,7 @@ module Goonix.Build.Shared
   , acquireSubstituterSlot
   , withSlot
   , releaseSlot
+  , noBuildSlots
   , runningJobs
   , goalWorkers
   ) where
@@ -134,8 +135,12 @@ acquireSlotBounded shared admittedAtZero = atomically $ do
   if running < effective
     then writeTVar (sharedRunning shared) (running + 1)
     else if limit == 0 && not admittedAtZero
-      then throwSTM (storeError "unable to start any build; either increase `--max-jobs' or enable distributed builds")
+      then throwSTM (storeError noBuildSlots)
       else retry
+
+-- | The C++ worker's message when no goal can go on with no build slots.
+noBuildSlots :: String
+noBuildSlots = "unable to start any build; either increase `--max-jobs' or enable distributed builds"
 
 -- | Run an action holding one daemon-wide slot, exception-safely.
 -- @bracket_@ masks the acquire, so no async exception can land

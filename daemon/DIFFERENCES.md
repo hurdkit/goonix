@@ -189,6 +189,14 @@ substitutions and builders share `build-max-jobs`, as in the C++ daemon. The
 setting is not enabled in parity comparisons and must not be enabled before
 those comparisons pass and the user asks for it.
 
+With `build-max-jobs` 0 a request that names a derivation runs one job at a
+time, as with 1: substitutions run, the build hook is offered a builder as one
+that cannot run here, a derivation that must be built here is built, and any
+other builder is refused, as in C++. Offloaded builds therefore run one at a
+time, where C++ runs as many as the hook accepts. Without substitutes and the
+build hook, a derivation that need not be built here is refused at once, also
+when its outputs are valid already, where C++ succeeds.
+
 The build scheduler is shared across the clients of one daemon (HS-12;
 DECISIONS.md point 2; inventory 5.1). There is one job limit and one goal per
 derivation across all clients, as in the C++ daemon's single goal loop:

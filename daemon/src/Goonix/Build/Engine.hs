@@ -89,7 +89,7 @@ import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
-import Goonix.Build.Shared (Shared, raiseLimit, withGoal, withSlot)
+import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withGoal, withSlot)
 import Goonix.Build.Offload
 import Goonix.Build.Wait (waitProcessStatusNonBlocking)
 import Goonix.Build.Users (BuildUser (..), UserPool, loadUserPool, withBuildUser)
@@ -457,22 +457,14 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   -- the one shared limit is never tighter than a client's request (the C++
   -- daemon reads the connection's build-max-jobs setting).
   forM_ shared (\s -> raiseLimit s maxJobs)
-  -- At a zero limit the C++ daemon still runs a builder that must
-  -- run here (preferLocalBuild on this platform, or a non-Normal
-  -- mode) when nothing else runs, and refuses a request with
-  -- nothing else to start.  Mirror both: read the requested
-  -- derivations only at zero (the ordinary path stays untouched),
-  -- let an all-must-build-locally request through the refusal, and
-  -- give this connection's scheduler one slot so the job can start;
-  -- the daemon-wide limit stays zero and the take in buildWithHook
-  -- admits the one must-local builder.  A must-local top-level
-  -- derivation whose ordinary input still has to build cannot make
-  -- progress at zero either: the input job's ordinary slot take
-  -- fails with the same "unable to start any build" error, as the
-  -- C++ worker throws once no goal can progress (build.cc).  A
-  -- mixed top-level request at zero still refuses, as it did
-  -- before.  Derivation reads go through the validated store-path
-  -- check: a requested path outside the store is never opened.
+  -- With no build slots (--max-jobs=0) the C++ daemon still substitutes, offers
+  -- a builder to the build hook, and runs one that must run here
+  -- (preferLocalBuild on this platform, or a non-Normal mode); any other is
+  -- refused.  Without substitutes and the hook only the must-build-locally case
+  -- is left for a derivation, so read the requested ones (the ordinary path
+  -- stays untouched) and refuse at once when one of them is not such.
+  -- Derivation reads go through the validated store-path check: a requested
+  -- path outside the store is never opened.
   allMustBuildLocally <- if maxJobs /= 0 || mode /= Normal
     then pure (mode /= Normal)
     else do
@@ -486,15 +478,17 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
               Right bytes -> either (const False) (willBuildLocally settings) (parseDerivation bytes)
           else pure False
       pure (not (null things) && and flags)
-  let effectiveMaxJobs = if maxJobs == 0 && allMustBuildLocally
-        then 1 else maxJobs
   -- Only a derivation can need a builder: plain store paths are substituted.
   let isDerivation thing = ".drv" `B.isSuffixOf` B.takeWhile (/= 33) thing
   when (maxJobs == 0 && separateDownloads == Nothing &&
       not (settingBool "build-use-build-hook" True settings) &&
+      not (settingBool "build-use-substitutes" False settings) &&
       not allMustBuildLocally && any isDerivation things) $
-    throwIO (storeError "unable to start any build; either increase `--max-jobs' or enable distributed builds")
-  runScheduledShared shared effectiveMaxJobs separateDownloads (keepGoing settings) (discover inputMode) specs cancel
+    throwIO (storeError noBuildSlots)
+  -- A derivation job holds one of the request's slots while it finds out what
+  -- it needs, so it gets one at a zero limit; buildWithHook refuses the builder.
+  let jobSlots = if maxJobs == 0 && any isDerivation things then 1 else maxJobs
+  runScheduledShared shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
 -- | C++ LocalStore::ensurePath: a SubstitutionGoal realises the substitute's
 -- references before the path itself.  Use the engine's DownloadJob rather than
@@ -860,14 +854,19 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
   -- worker reaches this code inside its own build, so it owns the
   -- slot for as long as its builder runs.  A builder that must run
   -- here (preferLocalBuild on this platform, or a non-Normal mode)
-  -- is admitted at a zero limit when idle, as in C++.
-  let withSlot' action = case shared of
+  -- is admitted at a zero limit when idle, as in C++; any other is
+  -- refused when the request has no build slots.
+  let mustBuildLocally = mode /= Normal || willBuildLocally settings drv
+      noSlots = settingInt "build-max-jobs" 1 settings == 0
+      withSlot' action = case shared of
         Nothing -> action
-        Just scheduler -> withSlot scheduler (mode /= Normal || willBuildLocally settings drv) action
-      localBuild = withSlot' $ do
-        runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
-        when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
-          runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
+        Just scheduler -> withSlot scheduler mustBuildLocally action
+      localBuild = do
+        when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
+        withSlot' $ do
+          runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
+          when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
+            runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
       withOutputLocks action =
         foldr (\path inner -> traceHolding trace (HeldLock (path <> ".lock")) (withPathLock path inner))
           action (map outputPath (Map.elems (outputs drv)))
@@ -920,8 +919,9 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
       offer currentPool hook = do
         ready <- allOutputsValid store drv
         if ready then releaseHook currentPool hook >> pure BuildLocally else do
-          -- C++ holds the output locks while offering the job to the hook.
-          reply <- requestOffload hook (traceOutput trace) True (platform drv) drvPath
+          -- C++ holds the output locks while offering the job to the hook,
+          -- and says whether it could run the builder itself.
+          reply <- requestOffload hook (traceOutput trace) (not noSlots) (platform drv) drvPath
             (C.words (Map.findWithDefault "" "requiredSystemFeatures" (environment drv)))
           case reply of
             HookDecline -> releaseHook currentPool hook >> pure BuildLocally
