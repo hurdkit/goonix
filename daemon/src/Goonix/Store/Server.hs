@@ -611,8 +611,10 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- does.
     (deleted, freed) <- (withCollectorGCLock (storeGcLockPath config) $ do
       roots <- findRoots store
+      -- Items that running processes use are roots too, as in C++.
+      busy <- Collector.busyItems store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
-        let rootPaths = map snd roots ++ temporary
+        let rootPaths = map snd roots ++ busy ++ temporary
         if action == 3
           then do
             live <- Collector.livePaths rootPaths store

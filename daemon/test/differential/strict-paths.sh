@@ -22,11 +22,13 @@ export XDG_CACHE_HOME="$fixture/cache" GUILE_AUTO_COMPILE=0
 port=$((20000 + RANDOM % 20000))
 while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
 export STRICT_PATHS_REMOTE="guix://127.0.0.1:$port"
-# The substituter answers each query with what the test wrote for it.
+# The substituter answers each query with what the test wrote for it.  The
+# same program is asked which items are in use before a collection: none.
 mkdir -p "$fixture/replies"
 helper=$fixture/substituter
 cat >"$helper" <<HELPER
 #!/usr/bin/env bash
+test "\${1:-} \${2:-}" = "gc --list-busy" && exit 0
 test "\${1:-} \${2:-}" = "substitute --query" || exit 1
 # Until the test writes an answer, nothing is substitutable.
 while read -r command _; do

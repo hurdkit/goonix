@@ -9,6 +9,7 @@ module Goonix.Store.Collector
   , collectPaths
   , deleteSpecificPaths
   , verifyStorePaths
+  , busyItems
   ) where
 
 import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, mask_, throwIO, try)
@@ -23,6 +24,7 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
+import Goonix.Store.GuixProgram (guixProgram)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Files (deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
@@ -31,8 +33,30 @@ import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
 import Goonix.Store.Settings (Settings, settingBool)
+import System.Exit (ExitCode (..))
 import System.IO.Error (isDoesNotExistError)
+import System.Process (CreateProcess (..), StdStream (..), proc, waitForProcess, withCreateProcess)
 import qualified System.Posix.Files.ByteString as Files
+
+-- | The valid store items that running processes use, as 'guix gc --list-busy'
+-- reports them (C++ addAdditionalRoots).  A collection takes them as roots, so
+-- it fails when the program does not end with success.
+busyItems :: Store -> IO [ByteString]
+busyItems store = do
+  program <- C.unpack <$> guixProgram
+  (output, status) <- withCreateProcess
+    (proc program ["gc", "--list-busy"]) { std_out = CreatePipe } $
+    \_ pipe _ process -> do
+      bytes <- maybe (throwIO (storeError "cannot read from the program")) B.hGetContents pipe
+      (,) bytes <$> waitForProcess process
+  case status of
+    ExitSuccess -> filterM (isValidPath store)
+      [ toStorePath store line
+      | line <- C.lines output
+      , B.isPrefixOf (storeDirectory store <> "/") line ]
+    ExitFailure code -> throwIO (storeError ("program `" ++ program ++ "' "
+      ++ if code < 0 then "failed due to signal " ++ show (negate code)
+         else "failed with exit code " ++ show code))
 
 livePaths :: [ByteString] -> Store -> IO [ByteString]
 livePaths roots store = Set.toAscList <$> go Set.empty roots
