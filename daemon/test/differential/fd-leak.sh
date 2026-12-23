@@ -21,7 +21,10 @@ export GUILE_AUTO_COMPILE=0
 rm -f "$GUIX_DAEMON_SOCKET"
 test ! -e "$GUIX_DAEMON_SOCKET"
 # Low descriptor limit on the daemon only; the client keeps the normal limit.
-goonix_start_capped prlimit --nofile=64:64 -- \
+# The Haskell runtime holds a few descriptors for every processor it uses, more
+# than the limit on a machine with many: give it two, so that the limit is about
+# the items written.  The C++ daemon ignores the variable.
+GHCRTS=-N2 goonix_start_capped prlimit --nofile=64:64 -- \
   "$root/pre-inst-env" "$daemon" --disable-chroot --listen="$GUIX_DAEMON_SOCKET" \
   >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID
