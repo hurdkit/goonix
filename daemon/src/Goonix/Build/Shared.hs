@@ -28,6 +28,7 @@ module Goonix.Build.Shared
   , acquireLocalBuildSlot
   , acquireSubstituterSlot
   , withSlot
+  , withDownloadSlot
   , releaseSlot
   , noBuildSlots
   , runningJobs
@@ -59,6 +60,12 @@ data Shared = Shared
   -- last client left is killed and its goal dropped at once, but it still has
   -- its builder to stop and its build directory to remove; this count is how
   -- a daemon that is stopping knows that work is over.
+  , sharedDownloads :: !(TVar Int)
+  -- ^ Substituters running under the download limit of their own
+  -- (build-separate-download-slots); they count nothing against the job limit.
+  , sharedDownloadLimit :: !(TVar Int)
+  -- ^ The daemon-wide build-max-download-jobs, raised by a client as the job
+  -- limit is.
   }
 
 data Goal = Goal
@@ -77,6 +84,7 @@ data GoalResult = GoalSucceeded | GoalFailed SomeException
 
 newShared :: Int -> IO Shared
 newShared limit = Shared <$> newTVarIO 0 <*> newTVarIO (max 0 limit) <*> newTVarIO Map.empty <*> newTVarIO 0
+  <*> newTVarIO 0 <*> newTVarIO 0
 
 -- | The number of daemon-owned workers still running, cleanup included.
 goalWorkers :: Shared -> STM Int
@@ -157,6 +165,21 @@ noBuildSlots = "unable to start any build; either increase `--max-jobs' or enabl
 withSlot :: Shared -> Bool -> IO a -> IO a
 withSlot shared admittedAtZero action =
   bracket_ (acquireSlotBounded shared admittedAtZero) (releaseSlot shared) action
+
+-- | Run a substituter under the daemon-wide download limit, for a request whose
+-- build-max-download-jobs is REQUESTED.  Like the job limit it is raised to
+-- what a client asks and never lowered, and one substituter may always run.
+withDownloadSlot :: Shared -> Int -> IO a -> IO a
+withDownloadSlot shared requested action = do
+  atomically $ modifyTVar' (sharedDownloadLimit shared) (max (max 1 requested))
+  bracket_ acquire release action
+  where
+    acquire = atomically $ do
+      running <- readTVar (sharedDownloads shared)
+      limit <- readTVar (sharedDownloadLimit shared)
+      when (running >= limit) retry
+      writeTVar (sharedDownloads shared) (running + 1)
+    release = atomically $ modifyTVar' (sharedDownloads shared) (subtract 1)
 
 releaseSlot :: Shared -> IO ()
 releaseSlot shared = atomically $

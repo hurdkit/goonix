@@ -89,7 +89,7 @@ import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
-import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withGoal, withSlot)
+import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withDownloadSlot, withGoal, withSlot)
 import Goonix.Build.Offload
 import Goonix.Build.Wait (waitProcessStatusNonBlocking)
 import Goonix.Build.Users (BuildUser (..), UserPool, loadUserPool, withBuildUser)
@@ -1148,10 +1148,15 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
   where
     -- The slot is taken only past the validity recheck, where the
     -- substituter actually starts; waiting on the output lock above
-    -- holds none.  Released on every exit.
+    -- holds none.  Released on every exit.  With
+    -- build-separate-download-slots it is one of the downloads' own, and no
+    -- build slot.
     withSubstituterSlot action = case configSharedScheduler config of
       Nothing -> action
-      Just scheduler -> withSlot scheduler True action
+      Just scheduler
+        | settingBool "build-separate-download-slots" False settings ->
+            withDownloadSlot scheduler (settingInt "build-max-download-jobs" 1 settings) action
+        | otherwise -> withSlot scheduler True action
 
 allOutputsValid :: Store -> Derivation -> IO Bool
 allOutputsValid store drv = and <$> mapM (isValidPath store . outputPath) (Map.elems (outputs drv))
