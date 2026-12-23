@@ -69,6 +69,15 @@ main = do
   releaseMaybe other next
   releaseLease pool held
 
+  -- As C++, the first free user of the group, not the one longest unused.
+  one <- acquireUser pool
+  two <- acquireUser pool
+  releaseLease pool two
+  releaseLease pool one
+  again <- acquireUser pool
+  check "the first free user of the group is taken" (buildUserUid (userLease again) == buildUserUid (userLease one))
+  releaseLease pool again
+
   cleanupStarted <- newEmptyMVar
   cleanupFinished <- newEmptyMVar
   cleanupCalls <- newIORef (0 :: Int)

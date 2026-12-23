@@ -58,7 +58,8 @@ data BuildUser = BuildUser
 -- The lock belongs to the lease, not to a client connection.  It remains held
 -- through the builder, output registration, and the final UID cleanup.
 data UserLease = UserLease !BuildUser !(IO ())
-data UserPool = UserPool !B.ByteString !(TVar [BuildUser])
+-- The users in the order of the group, and those of them that are free here.
+data UserPool = UserPool !B.ByteString ![BuildUser] !(TVar [BuildUser])
 
 -- Unrelated system entries are deliberately ignored.  Only the selected build
 -- group and its members are part of the daemon's contract.
@@ -128,8 +129,12 @@ loadUserPool state group
       in user { buildUserGroups = foldr (\gid rest -> gid : filter (/= gid) rest) [] groups }
 
 createUserPool :: B.ByteString -> [BuildUser] -> IO UserPool
-createUserPool directory users = UserPool directory <$> newTVarIO users
+createUserPool directory users = UserPool directory users <$> newTVarIO users
 
+-- As C++, the first user of the group that is free is taken.  A derivation
+-- that is built again after the daemon was killed then gets the user it ran
+-- under, with one build at a time, so that what is left of its builder is
+-- ended before the new one starts.
 acquireUser :: UserPool -> IO UserLease
 acquireUser pool = mask $ \_ -> acquireSkipping Set.empty
   where
@@ -138,16 +143,14 @@ acquireUser pool = mask $ \_ -> acquireSkipping Set.empty
       euid <- fromIntegral <$> getEffectiveUserID
       candidate <- atomically $ do
         users <- readTVar available
-        case users of
-          [] -> pure Nothing
-          user:rest -> writeTVar available rest >> pure (Just user)
+        case break (\user -> Set.notMember (buildUserUid user) skipped) users of
+          (locked, user:rest) -> writeTVar available (locked ++ rest) >> pure (Just user)
+          (_, []) -> pure Nothing
       case candidate of
         Nothing -> throwIO (storeError "all build users are currently in use; add more users to the build group")
         Just user
           | buildUserUid user == uid || buildUserUid user == euid || buildUserUid user == 0 ->
               releaseUser user >> throwIO (storeError "the build user must differ from the daemon user")
-          | Set.member (buildUserUid user) skipped ->
-              releaseUser user >> throwIO (storeError "all build users are currently in use; add more users to the build group")
           | otherwise -> do
               mkdirParents directory
               let lockPath = directory <> "/" <> C.pack (show (buildUserUid user))
@@ -157,16 +160,16 @@ acquireUser pool = mask $ \_ -> acquireSkipping Set.empty
                 Nothing -> do
                   releaseUser user
                   acquireSkipping (Set.insert (buildUserUid user) skipped)
-    UserPool directory available = pool
-    releaseUser user = atomically $ do
-      users <- readTVar available
-      writeTVar available (users ++ [user])
+    UserPool directory _ available = pool
+    releaseUser = putBack pool
+
+putBack :: UserPool -> BuildUser -> IO ()
+putBack (UserPool _ order available) user = atomically $ do
+  users <- readTVar available
+  writeTVar available [other | other <- order, other == user || other `elem` users]
 
 releaseLease :: UserPool -> UserLease -> IO ()
-releaseLease (UserPool _ available) (UserLease user release) = release `finally` do
-  atomically $ do
-    users <- readTVar available
-    writeTVar available (users ++ [user])
+releaseLease pool (UserLease user release) = release `finally` putBack pool user
 
 userLease :: UserLease -> BuildUser
 userLease (UserLease user _) = user

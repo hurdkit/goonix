@@ -503,6 +503,38 @@ cd \"$out\"\n" deep "exit 1\n")
       (expect "the output is there"
               (and (valid-path? store out)
                    (present? (string-append out "/full")))))))
+ ;; The daemon is killed while a builder runs, and that builder stays: it
+ ;; writes into the store once the derivation is being built again, unless the
+ ;; new daemon has ended it.  Run before the daemon is killed and after the next
+ ;; one is started.
+ ((string=? case-name "restarted")
+  (let* ((state (string-append inputs "/restart/"))
+         (drv (make (string-append "if [ ! -e " state "first ]; then
+  : > " state "first
+  while [ ! -e " state "second ]; do " (wait-on-tick) "; done
+  \"$mkdir\" -p \"$out\"; echo left > \"$out/left\"
+  : > " state "wrote
+  exit 1
+fi
+: > " state "second
+s=$SECONDS
+while [ ! -e " state "wrote ] && [ $((SECONDS - s)) -lt 5 ]; do " (wait-on-tick) "; done
+\"$mkdir\" \"$out\"; echo full > \"$out/full\"\n")))
+         (out (output drv)))
+    (if (equal? (getenv "BUILD_OUTPUTS_PHASE") "before")
+        (begin
+          ;; A build before it: a daemon that gave its users out in turn would
+          ;; run the next one under another than the first.
+          (expect "an earlier build succeeds"
+                  (eq? #t (build (make "printf x > \"$out\"\n"))))
+          (build drv))
+        (begin
+          (expect "the next build succeeds" (eq? #t (build drv)))
+          (expect "it holds what that made"
+                  (equal? (false-if-exception
+                           (scandir out (lambda (name)
+                                          (not (member name '("." ".."))))))
+                          '("full")))))))
  ;; A failed check and a failed build of a missing output leave the valid
  ;; outputs, and nothing else.
  ((string=? case-name "valid")

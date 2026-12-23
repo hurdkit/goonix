@@ -110,8 +110,39 @@ if test "$users" != pool; then
 fi
 make_inputs
 
+start_daemon() {
+  rm -f "$GUIX_DAEMON_SOCKET"
+  GOONIX_TEST_TIMEOUT=1200 goonix_start_capped "$root/pre-inst-env" "$daemon" \
+    --no-substitutes --no-offload --listen="$GUIX_DAEMON_SOCKET" "${options[@]}" \
+    >>"$fixture/daemon.log" 2>&1
+  pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
+  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  test -S "$GUIX_DAEMON_SOCKET"
+}
+
+# The daemon's own process, below what started it.  Only for a process
+# namespace of this script's own, where no other daemon can be found.
+daemon_pid() {
+  local exe entry
+  exe=$(readlink -f "$daemon")
+  for entry in /proc/[0-9]*; do
+    if test "$(readlink "$entry/exe" 2>/dev/null)" = "$exe"; then
+      echo "${entry#/proc/}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+client() { # case phase
+  GOONIX_TEST_TIMEOUT=${BUILD_OUTPUTS_CASE_TIMEOUT:-300} \
+    goonix_run_capped env BUILD_OUTPUTS_PHASE="$2" "$root/pre-inst-env" guile --no-auto-compile \
+    "$here/build-outputs.scm" "$1" "$fixture/inputs" "$users" "$mode" \
+    >"$fixture/client.log" 2>&1
+}
+
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting checked valid ca-check}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -133,18 +164,13 @@ for mode in direct sandbox; do
     chmod 1775 "$fixture/s/store"
     options+=(--build-users-group="$group")
   fi
-  GOONIX_TEST_TIMEOUT=1200 goonix_start_capped "$root/pre-inst-env" "$daemon" \
-    --no-substitutes --no-offload --listen="$GUIX_DAEMON_SOCKET" "${options[@]}" \
-    >>"$fixture/daemon.log" 2>&1
-  pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
-  test -S "$GUIX_DAEMON_SOCKET"
+  start_daemon
   for case in $cases; do
     label="build outputs, $case, $mode, users $users"
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
     sandbox:import | sandbox:new-files | sandbox:killed | sandbox:killed-waiting \
-    | sandbox:checked | sandbox:valid)
+    | sandbox:restarted | sandbox:checked | sandbox:valid)
       echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
     esac
     # What becomes of a kept directory takes a client other than root.
@@ -152,10 +178,33 @@ for mode in direct sandbox; do
       echo "$label: SKIP (run as root)"
       continue
     fi
-    GOONIX_TEST_TIMEOUT=${BUILD_OUTPUTS_CASE_TIMEOUT:-300} \
-      goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
-      "$here/build-outputs.scm" "$case" "$fixture/inputs" "$users" "$mode" \
-      >"$fixture/client.log" 2>&1 || true
+    if test "$users:$case" = none:restarted; then
+      echo "$label: SKIP (nothing ends a builder without build users)"
+      continue
+    fi
+    old= old_scope=
+    if test "$case" = restarted; then
+      # A daemon that has given out no user yet; it is killed while the builder
+      # runs, which leaves that builder and its build directory.
+      goonix_stop_capped "$pid" "$scope"
+      start_daemon
+      rm -rf "$fixture/inputs/restart"
+      mkdir -m 1777 "$fixture/inputs/restart"
+      client "$case" before &
+      waiting=$!
+      for i in $(seq 1 1200); do
+        test -e "$fixture/inputs/restart/first" && break
+        sleep .1
+      done
+      victim=$(daemon_pid)
+      kill -KILL "$victim"
+      wait "$waiting" || true
+      old=$pid old_scope=$scope
+      rm -rf "${GUIX_STATE_DIRECTORY:?}"/build/goonix-*
+      start_daemon
+    fi
+    client "$case" after || true
+    if test -n "$old"; then goonix_stop_capped "$old" "$old_scope"; fi
     left=
     for entry in "$GUIX_STATE_DIRECTORY"/build/goonix-*; do
       test -e "$entry" || test -L "$entry" || continue
