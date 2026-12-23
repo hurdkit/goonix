@@ -15,6 +15,7 @@ module Goonix.Build.Sandbox
   , sandboxFlagStdinFile
   , sandboxFlagClearGroups
   , sandboxFlagNoNewPrivs
+  , sandboxFlagSetupSuccess
   , sandboxFlagRedirectLog
   , sandboxFlagUserNamespace
   , sandboxFlagHostIdentities
@@ -78,7 +79,7 @@ data SandboxPlan = SandboxPlan
 
 sandboxFlagSetIds, sandboxFlagSetSid, sandboxFlagCloseFds,
   sandboxFlagChdir, sandboxFlagStdinFile, sandboxFlagClearGroups,
-  sandboxFlagNoNewPrivs, sandboxFlagRedirectLog,
+  sandboxFlagNoNewPrivs, sandboxFlagSetupSuccess, sandboxFlagRedirectLog,
   sandboxFlagUserNamespace, sandboxFlagHostIdentities, sandboxFlagMountNamespace,
   sandboxFlagNetworkNamespace, sandboxFlagPidNamespace,
   sandboxFlagIpcNamespace, sandboxFlagUtsNamespace, sandboxFlagChroot,
@@ -92,6 +93,7 @@ sandboxFlagChdir = 32
 sandboxFlagStdinFile = 64
 sandboxFlagClearGroups = 256
 sandboxFlagNoNewPrivs = 512
+sandboxFlagSetupSuccess = 1024
 sandboxFlagRedirectLog = 2048
 sandboxFlagUserNamespace = 4096
 sandboxFlagMountNamespace = 8192

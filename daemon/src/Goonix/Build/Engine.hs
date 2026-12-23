@@ -62,7 +62,7 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import System.IO (Handle, hClose, hPutStrLn, stderr)
+import System.IO (Handle, hClose, hFlush, hIsEOF, hPutStrLn, stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (fileOwner, fileGroup, stdFileMode)
@@ -77,16 +77,17 @@ import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isUserError)
 import GHC.IO.Exception (IOErrorType (EOF, IllegalOperation), ioe_type, ioe_errno, ioe_description)
 import Foreign.C.Error (Errno (..), ePIPE)
 import Data.List (isInfixOf)
+import Data.Functor ((<&>))
 import Data.Maybe (isJust, isNothing)
-import Data.Word (Word64)
+import Data.Word (Word8, Word64)
 import System.Posix.Types (Fd (..), CUid (..), CGid (..))
 import Foreign.C.String (CString, peekCString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
-import Foreign.Marshal.Alloc (alloca)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (withArray, withArray0)
 import Foreign.Marshal.Utils (withMany)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
-import Foreign.Storable (peek)
+import Foreign.Storable (peek, pokeByteOff)
 import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (GoalFailure (..), JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
@@ -1284,7 +1285,17 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   let command = if "builtin:" `B.isPrefixOf` builder drv
         then proc guixProgram' ["perform-download", C.unpack drvPath, C.unpack (outputPath (outputs actualDrv Map.! "out"))]
         else proc (C.unpack (builder drv)) (map C.unpack materialisedArgs)
-  (childPid, wait, sandboxRoot, sandboxOutputs) <-
+  -- A child that failed before it could execute anything is the daemon's
+  -- failure, not the build's: C++ throws the line it read as a plain Error,
+  -- with no trace of a build.
+  let setupFailed :: ByteString -> ByteString -> IO a
+      setupFailed message logText = do
+        writeLog logHandle logText
+        closeLog logHandle
+        hClose readHandle
+        unless (keepFailed settings) $ removeBuildDirectory work
+        throwIO (StoreError (C.dropWhileEnd (== '\n') message) 1)
+  (childPid, wait, sandboxRoot, sandboxOutputs, execFailure) <-
     try (mask $ \restore -> do
     spawned <- if sandboxed
       then spawnSandboxedBuilder buildUser settings store work drvPath actualDrv command env writeFd
@@ -1298,14 +1309,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                                  ("_NIX_OPTIONS", C.unpack (packSettings settings))]
               else env
         case cmdspec command of
-          RawCommand executable arguments -> do
-            pid <- spawnDirectBuilder buildUser executable arguments childEnvironment work writeFd
-            pure (pid, waitForSandbox pid, Nothing, [])
+          RawCommand executable arguments ->
+            spawnDirectBuilder buildUser executable arguments childEnvironment work writeFd <&> fmap
+              (\(pid, line) -> (pid, waitForSandbox pid, Nothing, [], line))
           ShellCommand _ -> throwIO (storeError "shell builders are not supported")
-    let (pid, _, _, _) = spawned
+    let handler = either (const (pure ())) (\(pid, _, _, _, _) -> killBuilder pid) spawned
     -- The child exists before this handler is installed only while masked.
     -- Cancellation after this point cannot orphan it in the fork/wait gap.
-    restore (pure spawned) `onException` killBuilder pid)
+    restore (pure spawned) `onException` handler)
     >>= \case
       Left (exception :: IOException) -> do
         -- The daemon's own preparation failed, not the build (C++ SysError in
@@ -1315,9 +1326,28 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         closeLog logHandle
         unless (keepFailed settings) $ removeBuildDirectory work
         throwIO exception
-      Right spawned -> pure spawned
-  traceStarted trace drvPath (platform drv) logPath childPid
+      Right (Left line) -> do
+        hClose writeHandle
+        setupFailed line line
+      Right (Right spawned) -> pure spawned
+  -- The builder that the direct spawn could not execute: C++'s line goes where
+  -- the builder's output would, and the child ends with status 1.
+  unless (B.null execFailure) $ B.hPut writeHandle execFailure >> hFlush writeHandle
   hClose writeHandle
+  -- The sandbox helper says whether its setup succeeded before anything of the
+  -- builder can be read.
+  early <- if isNothing sandboxRoot then pure [] else
+    (awaitSetup readHandle `onException` (killBuilder childPid >> wait)) >>= \case
+      Right warnings -> pure warnings
+      Left (message, logText) -> do
+        killBuilder childPid
+        _ <- wait
+        forM_ sandboxRoot $ \root -> do
+          Files.setFileMode root 0o755
+          deleteTree root
+        setupFailed message logText
+  traceStarted trace drvPath (platform drv) logPath childPid
+  forM_ early $ \line -> writeLog logHandle line >> traceOutput trace line
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
   _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput `finally` putMVar drained ()
@@ -1456,12 +1486,12 @@ foreign import ccall unsafe "string.h strsignal"
 foreign import ccall unsafe "goonix_less_free_than"
   c_less_free_than :: CString -> Word64 -> IO CInt
 
-foreign import ccall unsafe "goonix_spawn_sandbox"
-  c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> IO CInt
+foreign import ccall safe "goonix_spawn_sandbox"
+  c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> CString -> CSize -> IO CInt
 
-foreign import ccall unsafe "goonix_spawn_builtin"
+foreign import ccall safe "goonix_spawn_builtin"
   c_spawn_builtin :: CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
-                  -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> IO CInt
+                  -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> CString -> CSize -> IO CInt
 
 -- | C++ registerOutputs: an output that its group or others can write to,
 -- unless it is a symbolic link, or that is not the build user's, could have
@@ -1533,7 +1563,7 @@ copyFileContents source destination =
             Right chunk -> unless (B.null chunk) (fdWrite dst chunk >> loop)
     loop
 
-spawnSandboxedBuilder :: Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Int, IO ProcessStatus, Maybe RawFilePath, [RawFilePath])
+spawnSandboxedBuilder :: Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Either ByteString (Int, IO ProcessStatus, Maybe RawFilePath, [RawFilePath], ByteString))
 spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd logFd) = do
   helper <- do
     explicit <- getEnv "GUIX_SANDBOX"
@@ -1632,7 +1662,7 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
           -- declared synthetic identity and plan groups as well as a real
           -- build user's; clearGroups alone cannot do so when setgroups is
           -- denied by an unprivileged uid/gid mapping.
-          sandboxFlagSetIds .|. networkFlags
+          sandboxFlagSetIds .|. sandboxFlagSetupSuccess .|. networkFlags
         , planProgram = program, planArguments = arguments', planEnvironment = environment'
         , planWorkingDirectory = sandboxWork, planStdinFile = "/dev/null"
         , planUid = insideUid, planGid = insideGid, planStdinFd = maxBound, planLogFd = maxBound
@@ -1677,11 +1707,43 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
             B.writeFile (C.unpack (root <> "/etc/hosts"))
               (replaceBytes "::1" "fd00::2" (replaceBytes "127.0.0.1" "10.0.2.2" hosts))
   B.writeFile (C.unpack planPath) (encodeSandboxPlan plan)
-  withCString (C.unpack helper) $ \program' -> withCString (C.unpack planPath) $ \path' -> alloca $ \pidPointer -> do
-    result <- c_spawn_sandbox program' path' logFd (maybe (-1) fromIntegral hostKvm) pidPointer
-    if result < 0 then throwIO (storeError "cannot spawn sandbox helper") else do
-      pid <- fromIntegral <$> peek pidPointer
-      pure (pid, waitForSandbox pid, Just root, map outputPath (Map.elems (outputs drv)))
+  withCString (C.unpack helper) $ \program' -> withCString (C.unpack planPath) $ \path' -> alloca $ \pidPointer ->
+    withFailureLine $ \line lineSize -> do
+      result <- c_spawn_sandbox program' path' logFd (maybe (-1) fromIntegral hostKvm) pidPointer line lineSize
+      case result of
+        0 -> do
+          pid <- fromIntegral <$> peek pidPointer
+          pure (Right (pid, waitForSandbox pid, Just root, map outputPath (Map.elems (outputs drv)), B.empty))
+        1 -> do
+          deleteTree root
+          Left <$> B.packCString line
+        _ -> throwIO (storeError "cannot spawn sandbox helper")
+
+-- | A buffer for the line that the C spawn shim words a failed child in.
+withFailureLine :: (CString -> CSize -> IO a) -> IO a
+withFailureLine action = allocaBytes size $ \line -> do
+  pokeByteOff line 0 (0 :: Word8)
+  action line (fromIntegral size)
+  where size = 8192
+
+-- | C++ reads one line of the child before "@ build-started": empty when the
+-- setup succeeded, else why it failed (build.cc).  The sandbox helper may warn
+-- before it does either.  'Left' holds the message and what to log.
+awaitSetup :: Handle -> IO (Either (ByteString, ByteString) [ByteString])
+awaitSetup handle = go []
+  where
+    go seen = do
+      end <- hIsEOF handle
+      if end
+        then pure (Left (if null seen then ("unexpected EOF reading a line", "") else (B.concat (reverse seen), B.concat (reverse seen))))
+        else do
+          line <- C.hGetLine handle
+          let whole = line <> "\n"
+          if B.null line
+            then pure (Right (reverse seen))
+            else if "while setting up the child process" `B.isPrefixOf` line
+              then pure (Left (whole, B.concat (reverse (whole : seen))))
+              else go (whole : seen)
 
 copyEtcFile :: RawFilePath -> RawFilePath -> IO ()
 copyEtcFile root path =
@@ -1785,7 +1847,7 @@ describeStatus status = case status of
 -- ("refusing to run with elevated privileges").  The C shim drops supplementary
 -- groups, gid, then uid (C++ setIDsAction order) between fork and exec; with no
 -- build user the child keeps the daemon's identity (C++ build-users-group empty).
-spawnDirectBuilder :: Maybe BuildUser -> FilePath -> [String] -> [(String, String)] -> RawFilePath -> Fd -> IO Int
+spawnDirectBuilder :: Maybe BuildUser -> FilePath -> [String] -> [(String, String)] -> RawFilePath -> Fd -> IO (Either ByteString (Int, ByteString))
 spawnDirectBuilder buildUser executable arguments environment work (Fd logFd) = do
   let argv = executable : arguments
       envStrings = map (\(name, value) -> name ++ "=" ++ value) environment
@@ -1800,10 +1862,15 @@ spawnDirectBuilder buildUser executable arguments environment work (Fd logFd) = 
     withArray0 nullPtr envPtrs $ \env' ->
     withCString (C.unpack work) $ \work' ->
     withArray groups $ \groups' ->
-    alloca $ \pidPointer -> do
+    alloca $ \pidPointer -> withFailureLine $ \line lineSize -> do
       result <- c_spawn_builtin program' argv' env' work' logFd dropIds uid gid groups'
-        (fromIntegral (length groups)) pidPointer
-      if result < 0 then throwIO (storeError "cannot spawn builder") else fromIntegral <$> peek pidPointer
+        (fromIntegral (length groups)) pidPointer line lineSize
+      case result of
+        0 -> do
+          pid <- fromIntegral <$> peek pidPointer
+          Right . (,) pid <$> B.packCString line
+        1 -> Left <$> B.packCString line
+        _ -> throwIO (storeError "cannot spawn builder")
 
 makeSandboxRoot :: Store -> IO RawFilePath
 makeSandboxRoot store = do

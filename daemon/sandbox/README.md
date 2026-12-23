@@ -116,6 +116,12 @@ external helper rather than in the threaded daemon.
 Source relation and deliberate differences
 ==========================================
 
+A setup that fails is reported in C++'s line, "while setting up the child
+process: in phase PHASE: REASON", on the helper's standard error.  With the
+plan's setup-success flag, the helper writes an empty line just before it
+executes the builder, so that the daemon can tell a failure of the setup from
+one of the builder.
+
 The child setup sequence, system-call checks, map handshake, and error phase
 reporting are derived from committed nix/libutil/spawn.cc at branch base
 6cc37ea5e3f.  The utility routines correspond to util.cc's readFull,

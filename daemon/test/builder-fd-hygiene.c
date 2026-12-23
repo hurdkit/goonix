@@ -16,7 +16,7 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
                          char *const envp[], const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
-                         int *pid_out);
+                         int *pid_out, char *message, size_t message_size);
 
 static void fail(const char *what) {
   fprintf(stderr, "BUILDER_FD_HYGIENE_FAIL: %s: %s\n", what, strerror(errno));
@@ -36,8 +36,10 @@ int main(void) {
     NULL
   };
   pid_t pid;
+  char message[512];
   if (goonix_spawn_builtin("/bin/sh", argv, envp, NULL, logpipe[1], 0,
-                           0, 0, NULL, 0, &pid) < 0) fail("spawn");
+                           0, 0, NULL, 0, &pid, message,
+                           sizeof message) != 0) fail("spawn");
   close(logpipe[1]);
   int status;
   if (waitpid(pid, &status, 0) != pid) fail("waitpid");

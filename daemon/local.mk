@@ -193,6 +193,9 @@ EXTRA_DIST += \
   daemon/test/differential/build-failure.sh \
   daemon/test/differential/build-failure.scm \
   daemon/test/differential/build-failure-hook.sh \
+  daemon/test/differential/child-setup.sh \
+  daemon/test/differential/child-setup.scm \
+  daemon/test/spawn-failure.sh daemon/test/spawn-failure.c \
   daemon/test/differential/substitute-closure.sh \
   daemon/test/differential/substitute-closure.scm \
   daemon/test/differential/keep-valid-outputs.sh \

@@ -828,7 +828,7 @@ void mountIntoSandbox(const Plan & plan, const Bytes & source,
     const Bytes destination = plan.root + target;
     struct stat status;
     if (lstat(source.c_str(), &status) == -1)
-        sysError("getting attributes of mount source " + source);
+        sysError("getting attributes of path `" + source + "'");
     if (S_ISDIR(status.st_mode)) {
         mkdirParents(destination);
     } else if (S_ISLNK(status.st_mode)) {
@@ -1305,8 +1305,13 @@ void execAction(Plan & plan)
         environment = envPointers.data();
     }
     std::vector<char *> arguments = stringPointers(plan.args);
+    /* execBuilderOrBuiltin canonicalises the builder before it executes it,
+       and so words a builder that is not there. */
+    struct stat status;
+    if (stat(plan.program.c_str(), &status) == -1)
+        sysError("getting status of `" + plan.program + "'");
     execvpe(plan.program.c_str(), arguments.data(), environment);
-    sysError("executing " + plan.program);
+    sysError("executing `" + plan.program + "'");
 }
 
 pid_t pidNamespaceChild = -1;
@@ -1402,7 +1407,8 @@ const std::vector<Phase> phases = {
     } catch (const std::exception & error) {
         stopSlirp();
         try {
-            Bytes message = "guix-sandbox: child setup";
+            /* The line of runChildSetup (nix/libutil/spawn.cc). */
+            Bytes message = "while setting up the child process";
             if (plan.phase < phases.size())
                 message += Bytes(": in phase ") + phases[plan.phase].label;
             message += ": ";
