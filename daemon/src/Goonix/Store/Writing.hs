@@ -66,10 +66,12 @@ addNarToStore settings rootFd store name recursive algorithm dump = do
         -- different narHash/narSize for the same input.
         else writeBytes destination contents
       _ <- canonicaliseAndHash store destination
-      when (deduplicateOnRegistration settings) $
-        deduplicateTree (storeDirectory store) destination
+      -- As C++, the hash is of the item as written: deduplication replaces
+      -- files by those of .links, whose contents may no longer be theirs.
       narHash <- if recursive && algorithm == SHA256 then pure (Hash SHA256 digest) else hashNar destination
       narSize <- if recursive then pure (fromIntegral (B.length dump)) else narSizeOf destination
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree (storeDirectory store) destination
       registerPath store destination narHash narSize [] ""
       pure destination
   where
@@ -87,9 +89,9 @@ addTextToStore settings rootFd store name contents references = do
       deleteTree destination
       writeBytes destination contents
       _ <- canonicaliseAndHash store destination
+      (hash, size) <- hashNarSize destination
       when (deduplicateOnRegistration settings) $
         deduplicateTree (storeDirectory store) destination
-      (hash, size) <- hashNarSize destination
       registerPath store destination hash size references ""
       pure destination
 

@@ -1,13 +1,15 @@
 ;; The client side of repair.sh: repairs of damaged and missing store items,
-;; in a daemon that repair.sh started.
+;; and what tells that they are damaged, in a daemon that repair.sh started.
 (use-modules (guix store) (guix derivations) (guix tests)
              ((gcrypt hash) #:prefix gcrypt:)
+             ((guix serialization) #:select (write-file))
              (gnu packages bootstrap)
              ((guix build syscalls) #:select (lock-file unlock-file))
              (ice-9 textual-ports)
              (ice-9 format)
              (rnrs bytevectors)
              (srfi srfi-1)
+             (srfi srfi-11)
              (srfi srfi-34))
 
 (define signal (getenv "REPAIR_SIGNAL"))
@@ -341,5 +343,36 @@
         (expect "the repair then succeeds"
                 (equal? 0 (status:exit-val (cdr (waitpid child)))))
         (expect "restored" (equal? "one\n" (contents out)))))))
+
+(define (nar-hash item)
+  (let-values (((port get) (gcrypt:open-sha256-port)))
+    (write-file item port)
+    (close-port port)
+    (get)))
+
+;; The last case: it leaves damaged items behind, which nothing can rebuild.
+;; What is stored after a file was damaged must not be registered with the
+;; damaged contents' hash, or nothing could tell that it is damaged.
+(define-repair-case (store name) "damaged-link-does-not-hide"
+  (let ((text (string-append name (make-string 10000 #\a)))
+        (reference (file name ".reference")))
+    (call-with-output-file reference (lambda (port) (display text port)))
+    (let ((first (add-text-to-store store (string-append name "-first") text))
+          (expected (nar-hash reference))
+          (drv (make store name #:body "printf '%s' \"$value\" > $out\n")))
+      (define (registered-as-given? item)
+        (bytevector=? expected (path-info-hash (query-path-info store item))))
+      (damage first)
+      (expect "text: its own hash is registered"
+              (registered-as-given?
+               (add-text-to-store store (string-append name "-text") text)))
+      (expect "added file: its own hash is registered"
+              (registered-as-given?
+               (add-to-store store (string-append name "-file") #f "sha256"
+                             reference)))
+      (put name ".value" text)
+      (realise store drv)
+      (expect "build output: its own hash is registered"
+              (registered-as-given? (derivation->output-path drv))))))
 
 (exit (if (zero? failures) 0 1))

@@ -312,9 +312,9 @@ registerImported settings store addRoot nar tree magic path references deriver s
       deleteTree path
       restoreNar path tree
       _ <- canonicaliseAndHash store path
+      narHash <- hashNar path
       when (deduplicateOnRegistration settings) $
         deduplicateTree (storeDirectory store) path
-      narHash <- hashNar path
       registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool

@@ -2322,10 +2322,13 @@ registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
     _ <- canonicaliseAndHash store built
     when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path built
+    -- The hash comes with the references, before the files can be replaced
+    -- by those of .links (C++ registerOutputs: scanForReferences, then
+    -- optimisePath).
+    (found, hash) <- scanReferences built candidates
     when (deduplicateOnRegistration settings) $ do
       when repairing $ dropDamagedLinks (storeDirectory store) built
       deduplicateTree (storeDirectory store) built
-    (found, hash) <- scanReferences built candidates
     let refs = Set.toList found
     enforceReferencePolicy store drv path refs
     size <- narSize built
@@ -2402,10 +2405,10 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       _ <- canonicaliseAndHash store built
       when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path built
+      (refs, hash) <- scanReferences built allPaths
       when (deduplicateOnRegistration settings) $ do
         when repairing $ dropDamagedLinks storeDir built
         deduplicateTree storeDir built
-      (refs, hash) <- scanReferences built allPaths
       enforceReferencePolicy store drv path (Set.toList refs)
       size <- fromIntegral . B.length <$> dumpNar built
       pure [(path, (output, Item path built hash size (Set.toList refs) drvPath))]
