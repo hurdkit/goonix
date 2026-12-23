@@ -6,7 +6,9 @@
 # Usage: build-outputs.sh [DAEMON] [FIXTURE]
 # Runs against DAEMON (default the daemon of this tree) without build users
 # and, where this user has subordinate ids, as root of a user namespace with
-# build users; with and without the sandbox each time.
+# build users; with and without the sandbox each time.  With
+# BUILD_OUTPUTS_REAL_ROOT=1, as root on a machine made for this test, the
+# second half is run as root of the system itself.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
@@ -18,7 +20,11 @@ if test -z "${BUILD_OUTPUTS_USERS:-}"; then
   uid=$(id -u) gid=$(id -g)
   subuid=$(sed -n "s/^$(id -un):\([0-9]*\):.*/\1/p" /etc/subuid 2>/dev/null | head -1)
   subgid=$(sed -n "s/^$(id -un):\([0-9]*\):.*/\1/p" /etc/subgid 2>/dev/null | head -1)
-  if test -n "$subuid" && test -n "$subgid"; then
+  if test "${BUILD_OUTPUTS_REAL_ROOT:-}" = 1; then
+    BUILD_OUTPUTS_OUTER_MNT=$(readlink /proc/self/ns/mnt) BUILD_OUTPUTS_USERS=pool \
+      unshare --mount --pid --fork --kill-child --mount-proc -- \
+      bash "$0" "$daemon" "${2:-}" || status=1
+  elif test -n "$subuid" && test -n "$subgid"; then
     BUILD_OUTPUTS_USERS=pool unshare --user \
       --map-users="0:$uid:1" --map-users="1:$subuid:64" \
       --map-groups="0:$gid:1" --map-groups="1:$subgid:64" \
@@ -37,7 +43,16 @@ users=$BUILD_OUTPUTS_USERS
 # and a group that the system does not have.
 group=goonix-test-build
 if test "$users" = pool; then
-  if test "$$" != 1 || grep -qx ' *0 *0 *4294967295' /proc/self/uid_map; then
+  # Never the system's own processes and mounts: a process namespace of this
+  # script's own, and a user namespace or, as real root, a mount namespace.
+  apart=
+  if test "${BUILD_OUTPUTS_REAL_ROOT:-}" = 1; then
+    test -n "${BUILD_OUTPUTS_OUTER_MNT:-}" &&
+      test "$(readlink /proc/self/ns/mnt)" != "$BUILD_OUTPUTS_OUTER_MNT" && apart=yes
+  else
+    grep -qx ' *0 *0 *4294967295' /proc/self/uid_map || apart=yes
+  fi
+  if test "$$" != 1 || test "$apart" != yes; then
     echo "build outputs: build users are taken in a namespace of this script's own only" >&2
     exit 1
   fi
