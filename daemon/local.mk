@@ -278,6 +278,9 @@ EXTRA_DIST += \
   daemon/sandbox/README.md daemon/sandbox/guix-sandbox.cc \
   daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/seed-restore.scm \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
+  daemon/test/repair.sh daemon/test/repair.scm \
+  daemon/test/replace-item.sh daemon/test/replace-item/Main.hs \
+  daemon/test/deny-renameat2.c \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
   daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
   daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
