@@ -59,7 +59,7 @@ import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuild
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree, withPathLock)
 import System.Posix.IO (closeFd)
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
@@ -835,17 +835,19 @@ repairStorePath config session rootFd store settings emit cancel path = do
             present <- mapM (isValidPath store) references
             if not (and present) then pure False else do
               appendTempRoot rootFd path
-              result <- substitutePath config settings emit path path
-              case result of
-                Left _ -> pure False
-                Right (printedHash, size) -> do
-                  digest <- case C.break (== ':') printedHash of
-                    ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
-                    _ -> throwIO (storeError "unsupported substitute hash")
-                  (actualHash, actualSize) <- canonicaliseAndHash store path
-                  if hashDigest actualHash /= digest
-                    then deleteTree path >> pure False
-                    else registerPath store path actualHash actualSize references deriver >> pure True
+              -- The path lock, as for any other writer of the path.
+              withPathLock path $ do
+                result <- substitutePath config settings emit path path
+                case result of
+                  Left _ -> pure False
+                  Right (printedHash, size) -> do
+                    digest <- case C.break (== ':') printedHash of
+                      ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
+                      _ -> throwIO (storeError "unsupported substitute hash")
+                    (actualHash, actualSize) <- canonicaliseAndHash store path
+                    if hashDigest actualHash /= digest
+                      then deleteTree path >> pure False
+                      else registerPath store path actualHash actualSize references deriver >> pure True
 
 readSetOptions :: Socket -> Word32 -> IO [ByteString]
 readSetOptions client clientVersion = do

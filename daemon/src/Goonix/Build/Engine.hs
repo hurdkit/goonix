@@ -1162,7 +1162,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   mapM_ (appendTempRoot rootFd) outPaths
   inputRoots <- derivationInputs store drvPath drv
   mapM_ (appendTempRoot rootFd) (Set.toList inputRoots)
-  withWritableStore (storeDirectory store) $ mapM_ deleteTree redirected
+  -- A repair rebuilds what is valid; nothing else removes a valid path.
+  withWritableStore (storeDirectory store) $
+    mapM_ (if mode == Repair then deleteTree else deleteUnregistered store) redirected
   -- A build that ends without removing the directory has failed.
   (outer, work) <- mask_ $ do
     directories@(outer, work) <- makeBuildDirectory store sandboxed buildUser
@@ -1253,9 +1255,12 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           exists <- Files.fileExist produced
           unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
           checkOutputAttributes buildUser path produced
-          deleteTree path
-          makeParentsWritable root path
-          copyTree produced path
+          -- Validity is asked again before anything is removed.
+          registered <- if mode == Repair then pure False else isValidPath store path
+          unless registered $ do
+            deleteTree path
+            makeParentsWritable root path
+            copyTree produced path
         -- Without the sandbox the outputs are where the builder left them:
         -- those built here, the redirected ones of a check.
         case sandbox of
@@ -1278,7 +1283,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
                 else registerBuiltOutputs store trace drvPath drv valid
               -- C++ buildDone: delete unused redirected outputs.
-              mapM_ (deleteTree . snd) rewrites
+              mapM_ (deleteUnregistered store . snd) rewrites
       case registration of
         Left (exception :: SomeException) -> do
           -- An output that the registration made valid stays, as in C++,
@@ -1286,9 +1291,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           -- registers it and nothing deletes it afterwards.  This handler
           -- also catches a cancelled request (an asynchronous exception),
           -- which can arrive after an output's transaction.
-          uninterruptibleMask_ $ forM_ redirected $ \path -> do
-            registered <- isValidPath store path
-            unless registered (deleteTree path)
+          uninterruptibleMask_ $ forM_ redirected (deleteUnregistered store)
           let (message, status) = registrationFailure exception
           buildFailed (Just (message, status))
         Right () -> pure ()
@@ -1344,6 +1347,12 @@ checkOutputAttributes buildUser path actual = do
           notTheirs = maybe False ((/= Files.fileOwner status) . fromIntegral . buildUserUid) buildUser
       when (writable || notTheirs) $ throwIO (storeError
         ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+
+-- | Remove what is at PATH unless it is a valid store path.
+deleteUnregistered :: Store -> RawFilePath -> IO ()
+deleteUnregistered store path = do
+  registered <- isValidPath store path
+  unless registered (deleteTree path)
 
 topLevelStorePath :: Store -> RawFilePath -> RawFilePath
 topLevelStorePath store path =

@@ -660,7 +660,8 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         -- so the digest differs and a legitimate reuse reads as a collision.
         same <- sameContent final final token built Map.empty
         unless same (caError ("CA content address collision at `" ++ C.unpack final ++ "': existing item differs"))
-        deleteTree physical
+        physicalValid <- isValidPath store physical
+        unless physicalValid (deleteTree physical)
         (references, nar, size) <- scanAndHash final
         pure (Finalised final references nar size False)
       -- C++ finaliseContentOutput: a final path produced by an earlier output of

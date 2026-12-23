@@ -25,7 +25,7 @@ import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName, va
 import Goonix.Store.ReadOnly
 import Goonix.Store.Wire
 import Goonix.Store.Writing
-import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree)
+import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree, withPathLock)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
@@ -299,14 +299,18 @@ registerImported store nar tree magic path references deriver signature = do
     Left exception -> do
       unless (B.null deriver && contentAddressed store path nar tree references) $
         throwIO (exception :: SomeException)
+  -- As C++ importPath: under the path lock, which whoever is building or
+  -- substituting the path holds, and only if it is still not valid then.
   valid <- isValidPath store path
-  unless valid $ do
-    deleteTree path
-    restoreNar path tree
-    _ <- canonicaliseAndHash store path
-    deduplicateTree (storeDirectory store) path
-    narHash <- hashNar path
-    registerPath store path narHash (fromIntegral (B.length nar)) references deriver
+  unless valid $ withPathLock path $ do
+    validNow <- isValidPath store path
+    unless validNow $ do
+      deleteTree path
+      restoreNar path tree
+      _ <- canonicaliseAndHash store path
+      deduplicateTree (storeDirectory store) path
+      narHash <- hashNar path
+      registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
 contentAddressed store path narBytes nar references =

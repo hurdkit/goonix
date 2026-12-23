@@ -5,7 +5,9 @@
 ;;   directory of the archives the builders unpack, USERS "pool" when the
 ;;   daemon has build users, MODE "sandbox" or "direct".  Prints "CASE: pass".
 (use-modules (guix store) (guix derivations) (guix tests)
+             ((guix hash) #:select (file-hash*))
              (gnu packages bootstrap)
+             (ice-9 binary-ports)
              ((guix build utils) #:select (delete-file-recursively))
              (ice-9 ftw) (ice-9 textual-ports)
              (srfi srfi-1) (srfi srfi-34))
@@ -91,6 +93,23 @@
 
 (define (contents file)
   (call-with-input-file file get-string-all))
+
+;; A process of its own that builds DRV; it exits with 0 when that succeeds.
+(define (client drv)
+  (run-as #f (lambda ()
+               (let ((store (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+                 (set-build-options store #:use-substitutes? #f #:offload? #f)
+                 (eq? #t (build drv store))))))
+
+;; In the direct mode, a builder waits for the file GO.
+(define go (string-append inputs "/go-" case-name))
+(false-if-exception (delete-file go))
+(define (let-go)
+  (call-with-output-file go (const #t))
+  (chmod go #o644))
+
+(define (wait-on-tick)
+  (string-append "read -t 0.05 _ <> " inputs "/tick || true"))
 
 (define failures '())
 (define (expect what ok)
@@ -200,6 +219,64 @@ exit 1\n")
           (expect "closed to others in the sandbox"
                   (= (mode-of outer) (if sandbox? #o700 #o755))))))
     (for-each delete-file-recursively (entries "goonix-build-"))))
+ ;; A path that is imported while it is built: the import waits for the
+ ;; build.
+ ((string=? case-name "import")
+  (let* ((name (string-append "outputs-" case-name))
+         (directory (string-append inputs "/fixed"))
+         (archive (string-append inputs "/" case-name ".nar"))
+         (builder (add-text-to-store
+                   store (string-append name ".sh")
+                   (string-append "\"$mkdir\" \"$out\"; echo partial > \"$out/full\"
+while [ ! -e " go " ]; do " (wait-on-tick) "; done
+echo full > \"$out/full\"\n")))
+         (drv (derivation store name shell (list "-e" builder)
+                          #:hash (file-hash* directory #:recursive? #t)
+                          #:hash-algo 'sha256 #:recursive? #t
+                          #:sources (list shell mkdir builder)
+                          #:env-vars `(("mkdir" . ,mkdir))))
+         (out (output drv)))
+    ;; The same item from a source, exported by a process of its own, whose
+    ;; temporary root ends with it.
+    (expect "the item is exported"
+            (succeeded?
+             (run-as #f (lambda ()
+                          (let* ((store (open-connection
+                                         (getenv "GUIX_DAEMON_SOCKET")))
+                                 (source (add-to-store store name #t "sha256"
+                                                       directory)))
+                            (call-with-output-file archive
+                              (lambda (port)
+                                (export-paths store (list source) port
+                                              #:sign? #f))
+                              #:binary #t)
+                            (string=? source out))))))
+    (delete-paths store (list out))
+    (let ((building (client drv)))
+      (expect "the builder runs"
+              (wait-until
+               (lambda ()
+                 (equal? (false-if-exception
+                          (contents (string-append out "/full")))
+                         "partial\n"))))
+      (let ((importing
+             (run-as #f (lambda ()
+                          (let ((store (open-connection
+                                        (getenv "GUIX_DAEMON_SOCKET"))))
+                            (call-with-input-file archive
+                              (lambda (port) (import-paths store port))
+                              #:binary #t)
+                            #t)))))
+        (sleep 3)
+        (expect "the import waits for the build"
+                (not (valid-path? store out)))
+        (let-go)
+        (expect "the build succeeds" (succeeded? building))
+        (expect "the import succeeds" (succeeded? importing))
+        (expect "the path holds what the build made"
+                (and (valid-path? store out)
+                     (equal? (contents (string-append out "/full"))
+                             "full\n")))))))
  (else (error "no such case" case-name)))
 
 (if (null? failures)

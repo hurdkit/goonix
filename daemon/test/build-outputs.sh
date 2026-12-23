@@ -69,6 +69,10 @@ make_inputs() {
   printf s >"$dir/bits/s"; chmod 4755 "$dir/bits/s"
   printf w >"$dir/bits/w"; chmod 666 "$dir/bits/w"
   tar -C "$dir/bits" -cf "$dir/bits.tar" s w
+  # What a fixed-output derivation has to make, and a fifo to wait on.
+  mkdir -p "$dir/fixed"; echo full >"$dir/fixed/full"
+  mkfifo "$dir/tick"
+  chmod 666 "$dir/tick"
 }
 
 if test "$users" != pool; then
@@ -78,7 +82,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -108,6 +112,10 @@ for mode in direct sandbox; do
   test -S "$GUIX_DAEMON_SOCKET"
   for case in $cases; do
     label="build outputs, $case, $mode, users $users"
+    # This changes what a builder does while it runs, which the sandbox hides.
+    case $mode:$case in
+    sandbox:import) echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
+    esac
     # What becomes of a kept directory takes a client other than root.
     if test "$users:$case" = none:directory && test "$(id -u)" = 0; then
       echo "$label: SKIP (run as root)"
