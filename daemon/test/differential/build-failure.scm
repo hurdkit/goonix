@@ -141,6 +141,17 @@
          (beside (drv "beside" "echo > \"$out\"\n")))
     (check "keep going, failed dependency of fixed-output" 1 (list over beside)
            #:options '(#:keep-going? #t) #:named (list over)))
+  ;; Three derivations wait, one behind the other, for one that fails.
+  (let* ((bottom (drv "chain-bottom" "exit 1\n"))
+         (lower (drv "chain-lower" "echo > \"$out\"\n"
+                     #:inputs (list (list bottom))))
+         (upper (drv "chain-upper" "echo > \"$out\"\n"
+                     #:inputs (list (list lower))))
+         (top (drv "chain-top" "echo > \"$out\"\n"
+                   #:inputs (list (list upper)))))
+    (check "keep going, failed dependency of a chain" 100 (list top)
+           #:options '(#:keep-going? #t)
+           #:output (built bottom "failed with exit code 1")))
   ;; The daemon runs with --cache-failures.
   (let ((again (drv "remembered" "exit 1\n")))
     (check "failure, first time" 100 (list again))

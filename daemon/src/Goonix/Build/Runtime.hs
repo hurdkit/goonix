@@ -53,7 +53,7 @@ instance Exception GoalFailure
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 data Result = Result !ByteString !(Either SomeException (Outcome [Dependency]))
 
-data RuntimeEvent = Cancelled | Finished | Progress Result | Stalled [ByteString]
+data RuntimeEvent = Cancelled | Finished | Progress Result | Blocking | Stalled [ByteString]
 
 data Runtime = Runtime
   { rtSpecs :: !(TVar (Map.Map ByteString JobSpec))
@@ -120,6 +120,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
               queued <- tryReadTQueue (rtQueue runtime)
               case queued of
                 Just result -> pure (Progress result)
+                -- A step blocks only the direct dependants of what failed;
+                -- those of the ones it blocked are for the next step.
+                Nothing | Map.null active, not (null actions) -> pure Blocking
                 Nothing | Map.null active -> pure (Stalled
                   [name | (name, job) <- Map.toList (jobs next),
                     status job == Waiting || status job == Running])
@@ -130,6 +133,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           throwIO (storeError "client disconnected during build")
         Finished -> finish runtime next
         Progress result -> handleResult runtime next result >>= dispatch runtime
+        Blocking -> dispatch runtime next
         Stalled waiting -> throwIO (storeError ("build cannot continue; waiting jobs: " <> C.unpack (C.intercalate ", " waiting)))
 
     finish runtime state = do
