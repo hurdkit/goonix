@@ -2048,6 +2048,14 @@ System: x86_64-linux~%"
                  ;; Delete the corrupt item to leave the store in a clean state.
                  (delete-paths s (list file)))))))))
 
+;; What shows whether ITEM was written to or replaced.
+(define (item-state item)
+  (let ((st (lstat item)))
+    (list (stat:ino st) (stat:mtime st)
+          (gcrypt:sha256
+           (call-with-bytevector-output-port
+            (cut write-file item <>))))))
+
 (test-assert "build-things, check mode"
   (with-store store
     (let* ((drv  (build-expression->derivation
@@ -2064,10 +2072,11 @@ System: x86_64-linux~%"
                   (package-derivation store %bootstrap-guile (%current-system))))
            (file (derivation->output-path drv)))
       (and (build-things store (list (derivation-file-name drv)))
-           (begin
+           (let ((before (item-state file)))
              (guard (c ((store-protocol-error? c)
                         (pk 'determinism-exception c)
                         (and (valid-path? store file) ;must still be valid
+                             (equal? before (item-state file)) ;and as it was
                              (not (zero? (store-protocol-error-status c)))
                              (string-contains (store-protocol-error-message c)
                                               "deterministic"))))
@@ -2117,6 +2126,97 @@ System: x86_64-linux~%"
          (parameterize ((current-build-output-port port))
            (build-derivations %store (list d) (build-mode check))))))
    "@ build-succeeded"))
+
+;; --check and --repair build outputs which are valid already.  Without a
+;; sandbox the builder makes them under other names, which it learns from its
+;; arguments or its environment.
+
+(define (damage item)
+  ;; Replace ITEM, or the file in it, by another one.
+  (let ((file (if (file-is-directory? item)
+                  (string-append item "/file")
+                  item)))
+    (make-file-writable (dirname file))
+    (delete-file file)
+    (call-with-output-file file (cut display "damaged" <>))))
+
+(define (check-and-repair store drv)
+  ;; Build DRV, build it again in check mode, which must leave its output as
+  ;; it is, then damage the output and repair it.
+  (define item (derivation->output-path drv))
+  (set-build-options store #:use-substitutes? #f)
+  (build-derivations store (list drv))
+  (let ((before (item-state item)))
+    (build-derivations store (list drv) (build-mode check))
+    (and (equal? before (item-state item))
+         (begin
+           (damage item)
+           ;; The daemon remembers what it has hashed over a connection.
+           (with-store other
+             (set-build-options other #:use-substitutes? #f)
+             (build-derivations other (list drv) (build-mode repair)))
+           (and (= 1 (stat:mtime (lstat item)))
+                (equal? (third (item-state item)) (third before)))))))
+
+(test-assert "check and repair, output named in the environment only"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "named-in-the-environment" bash
+                             '("-c" "printf %s \"$text\" > \"$out\"")
+                             #:sources (list bash)
+                             #:env-vars `(("text" . ,(random-text))))))
+      (check-and-repair store drv))))
+
+(test-assert "check and repair, output named by an argument only"
+  ;; The name of a fixed output does not depend on the arguments, so they can
+  ;; hold it.
+  (with-store store
+    (let* ((bash  (add-to-store store "bash" #t "sha256"
+                                (search-bootstrap-binary "bash"
+                                                         (%current-system))))
+           (md    (add-to-store store "mkdir" #t "sha256"
+                                (search-bootstrap-binary "mkdir"
+                                                         (%current-system))))
+           (text  (random-text))
+           (code  "\"$1\" \"$3\" && printf %s \"$2\" > \"$3/file\"")
+           (hash  (call-with-temporary-directory
+                   (lambda (directory)
+                     (define tree (string-append directory "/tree"))
+                     (mkdir tree)
+                     (call-with-output-file (string-append tree "/file")
+                       (cut display text <>))
+                     (third (item-state tree)))))
+           (make  (lambda (output)
+                    (derivation store "named-by-an-argument" bash
+                                (list "-c" code "sh" md text output)
+                                #:sources (list bash md)
+                                #:hash hash #:hash-algo 'sha256
+                                #:recursive? #t)))
+           (name  (derivation->output-path (make ""))))
+      (check-and-repair store (make name)))))
+
+(test-assert "build of a missing output beside a valid one"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "one-of-two" bash
+                             '("-c" "printf %s \"$text\" > \"$out\" &&
+printf 'lib %s' \"$text\" > \"$lib\"")
+                             #:sources (list bash)
+                             #:outputs '("out" "lib")
+                             #:env-vars `(("text" . ,(random-text)))))
+           (out  (derivation->output-path drv "out"))
+           (lib  (derivation->output-path drv "lib")))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (let ((before (item-state out)))
+        (delete-paths store (list lib))
+        (build-derivations store (list drv))
+        (and (valid-path? store lib)
+             (equal? before (item-state out)))))))
 
 (test-assert "build multiple times"
   (with-store store

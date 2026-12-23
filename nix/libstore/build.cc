@@ -2666,8 +2666,6 @@ void DerivationGoal::startBuilder()
        getdents returns the inode of the mount point). */
     ctx.env["PWD"] = tmpDirInSandbox;
 
-    // goonix: materialise __files after placeholder resolution.
-    materialiseGoonixFiles(drv, ctx.args, tmpDir, tmpDirInSandbox);
     /* *Only* if this is a fixed-output derivation, propagate the
        values of the environment variables specified in the
        `impureEnvVars' attribute to the builder.  This allows for
@@ -2991,6 +2989,11 @@ void DerivationGoal::startBuilder()
                     redirectedBadOutputs.insert(i);
                 }
     }
+
+    // goonix: the environment and the arguments are complete and so are the
+    // rewrites: give the builder both, and its embedded files, last.
+    prepareGoonixBuilder(drv, ctx.env, ctx.args, tmpDir, tmpDirInSandbox,
+        [&](const string & s) { return rewriteHashes(s, rewritesToTmp); });
 
     replacePhase(ctx.phases, "exec", execBuilderOrBuiltinAction);
 

@@ -1144,9 +1144,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- sandbox the builder writes every output inside it, and only the others
   -- come out.  Without it, the valid outputs are redirected by hash
   -- rewriting, the builder writes them elsewhere, and the others are
-  -- rewritten back before they are registered: C++ addHashRewrite records
-  -- these redirections but never applies them to the builder's environment
-  -- (DIFFERENCES.md).  The same holds for a content-addressed derivation,
+  -- rewritten back before they are registered, as in C++ (addHashRewrite,
+  -- prepareGoonixBuilder).  The same holds for a content-addressed derivation,
   -- whose outputs to build are tokens or paths of its own, and whose valid
   -- selected outputs are kept (C++ finaliseGoonixOutputs works on the
   -- missing paths only).  Repairs and checks keep their own ways.
