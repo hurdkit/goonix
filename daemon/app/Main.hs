@@ -15,6 +15,7 @@ import Foreign.C.Types (CInt (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
+import Goonix.Build.Leftovers (removeStaleSandboxes)
 import qualified Goonix.Config as Config
 import Goonix.Store.Config
 import Goonix.Store.GuixProgram (guixProgram, stateDirectory)
@@ -86,6 +87,7 @@ main = do
                 guix <- guixProgram
                 exitOnStoreError $ do
                         prepareStore store
+                        removeStaleSandboxes state
                         let config = defaultConfig
                               { configStore = store
                               , configDatabase = database

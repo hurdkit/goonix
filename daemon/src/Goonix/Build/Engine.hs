@@ -22,7 +22,7 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.&.), (.|.))
@@ -77,10 +77,11 @@ import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
+import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
 import Goonix.Build.Shared (Shared, raiseLimit, withGoal, withSlot)
 import Goonix.Build.Offload
 import Goonix.Build.Wait (waitProcessStatusNonBlocking)
-import Goonix.Build.Users (BuildUser (..), UserPool, loadUserPool, withBuildUser)
+import Goonix.Build.Users (BuildUser (..), UserPool, killUser, loadUserPool, withBuildUser)
 import Goonix.Build.Seccomp (nativeArchitecture, slirpSeccompFilter)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Posix.Env.ByteString (getEnv)
@@ -1126,7 +1127,7 @@ runBuilder userPool rootFd store settings trace mode originalPath drvPath drv =
       runBuilderWithUser (Just user) rootFd store settings trace mode originalPath drvPath drv
 
 runBuilderWithUser :: Maybe BuildUser -> Fd -> Store -> Settings -> BuildTrace -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
-runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPath drv = do
+runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPath drv = withAtExit $ \atExit -> do
   let isBuiltin = "builtin:" `B.isPrefixOf` builder drv
       isCaResolved = goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
         && resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
@@ -1161,7 +1162,11 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   inputRoots <- derivationInputs store drvPath drv
   mapM_ (appendTempRoot rootFd) (Set.toList inputRoots)
   withWritableStore (storeDirectory store) $ mapM_ deleteTree redirected
-  work <- makeBuildDirectory store
+  -- A build that ends without removing the directory has failed.
+  work <- mask_ $ do
+    directory <- makeBuildDirectory store
+    atExit (unless (keepFailed settings) (removeBuildDirectory directory))
+    pure directory
   forM_ buildUser $ \user ->
     Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
   prepareReferenceGraphs store work drv
@@ -1185,7 +1190,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   (childPid, wait, sandboxRoot, sandboxOutputs) <-
     try (mask $ \restore -> do
     spawned <- if sandboxed
-      then spawnSandboxedBuilder buildUser settings store work drvPath actualDrv command env writeFd
+      then spawnSandboxedBuilder atExit buildUser settings store work drvPath actualDrv command env writeFd
       else do
         -- As in builtins.cc, the downloader inherits the daemon's environment,
         -- plus NIX_STORE (for strip-store-file-name) and _NIX_OPTIONS (the packed
@@ -1218,22 +1223,17 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         traceFailed trace drvPath "builder failed"
         when (mode == Normal && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
           mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-        if keepFailed settings then pure () else removeBuildDirectory work
         throwIO (StoreError (C.pack failure) 100)
       Right spawned -> pure spawned
+  -- A client that is gone fails this; nobody would wait for the builder.
   traceStarted trace drvPath (platform drv) logPath childPid
+    `onException` (killBuilder childPid >> wait)
   hClose writeHandle
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
   _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
-    (waitForBuilder settings childPid wait lastOutput `onException` do
-      killBuilder childPid
-      unless (keepFailed settings) $ do
-        forM_ sandboxRoot $ \root -> do
-          Files.setFileMode root 0o755
-          deleteTree root
-        removeBuildDirectory work)
+    (waitForBuilder settings childPid wait lastOutput `onException` killBuilder childPid)
   takeMVar drained `onException` hClose readHandle
   hClose readHandle
   closeLog logHandle
@@ -1259,9 +1259,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           Nothing -> forM_ (if mode == Check && not caCheck then redirected else [path | path <- outPaths, path `notElem` valid]) $ \path ->
             checkOutputAttributes buildUser path path
           Just _ -> pure ()
-        forM_ sandboxRoot $ \root -> do
-          Files.setFileMode root 0o755
-          deleteTree root
+        -- Not left to the end: the copies take room until then.
+        forM_ sandboxRoot removeSandbox
         if caCheck
           then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv
           else if mode == Check
@@ -1279,14 +1278,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               mapM_ (deleteTree . snd) rewrites
       case registration of
         Left (exception :: SomeException) -> do
-          -- The try block deletes the sandbox root after a successful copy; a
-          -- registration failure after that point must not touch it again
-          -- (setFileMode on a missing root would throw and lose the trace).
-          forM_ sandboxRoot $ \root -> do
-            exists <- Files.fileExist root
-            when exists $ do
-              Files.setFileMode root 0o755
-              deleteTree root
           -- An output that the registration made valid stays, as in C++,
           -- where registerOutputs puts each output in place before it
           -- registers it and nothing deletes it afterwards.  This handler
@@ -1296,15 +1287,11 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             registered <- isValidPath store path
             unless registered (deleteTree path)
           let (message, status) = registrationFailure exception
-          buildFailed work (Just (message, status))
+          buildFailed (Just (message, status))
         Right () -> pure ()
       removeBuildDirectory work
       traceSucceeded trace drvPath
-    _ -> do
-      forM_ sandboxRoot $ \root -> do
-        Files.setFileMode root 0o755
-        deleteTree root
-      buildFailed work ((, 101) <$> timeoutReason)
+    _ -> buildFailed ((, 101) <$> timeoutReason)
   where
     -- Output registration can fail after a successful builder.  It is not a
     -- timeout, and its StoreError status must survive rather than becoming
@@ -1313,7 +1300,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       case fromException exception of
         Just (StoreError message status) -> (C.unpack message, status)
         Nothing -> (show exception, 1)
-    buildFailed work timeoutReason = do
+    buildFailed timeoutReason = do
       let (failure, status) = case timeoutReason of
             Just reason -> reason
             Nothing -> ("builder failed", 1)
@@ -1327,9 +1314,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       traceFailed trace drvPath (if timedOut then "timeout" else "1 " ++ failure)
       when (mode == Normal && not timedOut && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
         mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-      if keepFailed settings
-        then pure ()
-        else removeBuildDirectory work
       throwIO (StoreError (C.pack ("build of " ++ C.unpack drvPath ++ " " ++ reason)) status)
 
 foreign import ccall unsafe "goonix_spawn_sandbox"
@@ -1409,8 +1393,8 @@ copyFileContents source destination =
             Right chunk -> unless (B.null chunk) (fdWrite dst chunk >> loop)
     loop
 
-spawnSandboxedBuilder :: Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Int, IO ExitCode, Maybe RawFilePath, [RawFilePath])
-spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd logFd) = do
+spawnSandboxedBuilder :: (IO () -> IO ()) -> Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Int, IO ExitCode, Maybe RawFilePath, [RawFilePath])
+spawnSandboxedBuilder atExit buildUser settings store work drvPath drv command env (Fd logFd) = do
   helper <- do
     explicit <- getEnv "GUIX_SANDBOX"
     case explicit of
@@ -1418,7 +1402,13 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
       Nothing -> do
         executable <- getExecutablePath
         pure (C.pack (takeDirectory executable) <> "/guix-sandbox")
-  root <- makeSandboxRoot store
+  root <- mask_ $ do
+    directory <- makeSandboxRoot store
+    atExit $ do
+      -- A builder of another user can outlive the helper that was killed.
+      mapM_ killUser buildUser
+      removeSandbox directory
+    pure directory
   mkdirParents (root <> "/tmp")
   Files.setFileMode (root <> "/tmp") 0o1777
   hostUid <- fromIntegral <$> getEffectiveUserID
@@ -1520,7 +1510,7 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
         , planSeccomp = []
         , planSlirpProgram = slirpProgram, planSlirpSeccomp = slirpFilter
         }
-      planPath = root <> ".plan"
+      planPath = planFile root
   mkdirParents (root <> "/etc")
   B.writeFile (C.unpack (root <> "/etc/passwd"))
     (C.pack ("nixbld:x:" ++ show insideUid ++ ":" ++ show insideGid ++ ":Nix build user:/:/noshell\n") <> "nobody:x:65534:65534:Nobody:/:/noshell\n")
@@ -1679,7 +1669,7 @@ makeSandboxRoot store = do
   pid <- getProcessID
   stamp <- getPOSIXTime
   serial <- atomicModifyIORef' buildDirectoryCounter (\n -> (n + 1, n))
-  let path = parent <> "/goonix-sandbox-" <> C.pack (show pid) <> "-" <> C.pack (show (floor stamp :: Integer)) <> "-" <> C.pack (show serial)
+  let path = parent <> "/" <> sandboxName (toInteger pid) (floor stamp) (toInteger serial)
   -- This unique name has never belonged to another builder.  Do not delete a
   -- directory before recreating it: another thread must never lose its root.
   Dir.createDirectory path 0o755
@@ -2130,3 +2120,14 @@ buildDirectoryCounter = unsafePerformIO (newIORef 0)
 
 removeBuildDirectory :: RawFilePath -> IO ()
 removeBuildDirectory path = deleteTree path
+
+-- | Run a build with a way to register what has to be done when it ends,
+-- however it ends; the last registered is done first.  What fails is said and
+-- left: the build's own result stands.
+withAtExit :: ((IO () -> IO ()) -> IO a) -> IO a
+withAtExit build = bracket (newIORef []) finish $ \actions ->
+  build $ \action -> atomicModifyIORef' actions (\registered -> (action : registered, ()))
+  where
+    finish actions = uninterruptibleMask_ $ readIORef actions >>= mapM_ (\action ->
+      action `catch` \(exception :: IOException) ->
+        hPutStrLn stderr ("guix-daemon: after a build: " ++ show exception))
