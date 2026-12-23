@@ -368,12 +368,4 @@ daemons are checked with.  Not taken: argp's hidden debugging options
 every build that reads the repeat count it stored (the count less one,
 wrapped around); this daemon builds once.
 
-Several `--chroot-directory` options add up, as the C++ code means them to.
-The C++ daemon refuses a second one: since its C++20 port (3af52f845fe),
-`parse_opt` reads `build-extra-chroot-dirs` with
-`settings.get("build-extra-chroot-dirs", "")`, which picks the Boolean
-overload of `Settings::get` (a string literal converts to `bool` first).
-The first option stores a byte 1, a space and the directory, and the second
-finds that this is not a Boolean ("configuration option
-`build-extra-chroot-dirs' should be either `true' or `false'").  A defect
-of the C++ daemon, not followed here; daemon-options.cases marks those lines.
+Several `--chroot-directory` options add up, in both daemons.
