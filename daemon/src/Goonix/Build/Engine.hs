@@ -32,7 +32,7 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.|.))
@@ -1520,19 +1520,24 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
                 else registerBuiltOutputs settings store trace drvPath drv valid
       case registration of
-        Left (exception :: SomeException) ->
-          -- What was made and is not valid goes at the end; an output that the
-          -- registration made valid stays, as in C++.
-          if isRejection exception
-            -- C++ BuildError from registerOutputs: OutputRejected, neither
-            -- permanent nor a timeout, and remembered like any failure.
-            then buildFailed (rejection exception) False False True
-            else do
-              -- No failure of the build (C++ SysError, or a cancelled
-              -- request): the error passes through and nothing is remembered.
-              when (isNothing (fromException exception :: Maybe SomeAsyncException)) $
-                traceFailed trace drvPath ("1 " ++ show exception)
-              throwIO exception
+        Left (exception :: SomeException)
+          -- C++ registerOutputs throws a plain Error, not a BuildError, when
+          -- a check build's output differs: the request ends with that
+          -- message, and nothing is remembered.
+          | Just (CheckDiffers difference) <- fromException exception -> throwIO difference
+          | otherwise ->
+            -- What was made and is not valid goes at the end; an output that the
+            -- registration made valid stays, as in C++.
+            if isRejection exception
+              -- C++ BuildError from registerOutputs: OutputRejected, neither
+              -- permanent nor a timeout, and remembered like any failure.
+              then buildFailed (rejection exception) False False True
+              else do
+                -- No failure of the build (C++ SysError, or a cancelled
+                -- request): the error passes through and nothing is remembered.
+                when (isNothing (fromException exception :: Maybe SomeAsyncException)) $
+                  traceFailed trace drvPath ("1 " ++ show exception)
+                throwIO exception
         Right () -> pure ()
       removeBuildDirectory outer
       traceSucceeded trace drvPath
@@ -2001,6 +2006,12 @@ splitBytes separator input = case B.breakSubstring separator input of
   (before, after) | B.null after -> [before]
                   | otherwise -> before : splitBytes separator (B.drop (B.length separator) after)
 
+-- | A check build made something else than what is valid.
+newtype CheckDiffers = CheckDiffers StoreError
+  deriving Show
+
+instance Exception CheckDiffers
+
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
   exists <- Files.fileExist temporary
@@ -2026,7 +2037,8 @@ checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(ori
             deleteTree (original <> "-check")
             Files.rename temporary (original <> "-check")
           unless retain $ deleteTree temporary
-          throwIO (storeError ("derivation `" ++ C.unpack drvPath ++ "' may not be deterministic: output `" ++ C.unpack original ++ "' differs"))
+          throwIO (CheckDiffers (storeError ("derivation `" ++ C.unpack drvPath ++ "' may not be deterministic: output `" ++ C.unpack original ++ "' differs"
+            ++ if retain then " from `" ++ C.unpack original ++ "-check'" else "")))
 
 buildLogPath :: Settings -> Store -> ByteString -> IO RawFilePath
 buildLogPath settings store drvPath = do
