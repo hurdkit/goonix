@@ -21,7 +21,7 @@ module Goonix.Store.CaStore
   , resolvedHashOf
   ) where
 
-import Control.Exception (SomeException, throwIO, try)
+import Control.Exception (throwIO)
 import Control.Monad (foldM, forM, forM_, unless, when)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.ByteString (ByteString)
@@ -280,11 +280,8 @@ importGoonixGraph rootFd store unresolved offered hints = do
     -- actually signed; only that digest is compared to the canonical record.
     authenticateGraphRecord store' record resolvedBytes = do
       rawSignature <- decodeRecordSignature (recordSignature record)
-      verified <- try (verifySignature rawSignature)
-      verifiedHash <- case verified of
-        Left (exception :: SomeException) ->
-          throwIO (StoreError (C.pack ("goonix build record authentication failed: " ++ show exception)) 1)
-        Right value -> pure value
+      -- A refusal is in the words of `guix authenticate', as C++ has it.
+      verifiedHash <- verifySignature rawSignature
       let expected = resolvedHashOfBytes (canonicalBuildRecordPayload record)
       -- The record's path and origin are authenticated fields.  Check that
       -- they name this store before adding the fact; no filesystem mutation.

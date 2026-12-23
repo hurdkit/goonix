@@ -11,7 +11,7 @@ module Goonix.Store.Collector
   , busyItems
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, displayException, fromException, handle, mask_, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, handle, mask_, throwIO, try)
 import Foreign.C.Error (Errno (..), eNOSPC, eXDEV)
 import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
@@ -29,6 +29,7 @@ import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Files (deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
 import Goonix.Store.Settings (Settings, settingBool)
@@ -553,9 +554,7 @@ verifyStorePaths checkContents repair report repairPath store paths = do
       result <- try (repairPath path)
       case result of
         Left (exception :: SomeException) -> do
-          report 0 ("warning: " <> case fromException exception of
-            Just failure -> storeErrorMessage failure
-            Nothing -> C.pack (displayException exception))
+          report 0 ("warning: " <> failureText exception)
           pure False
         Right False -> do
           report 0 ("warning: cannot repair path `" <> path <> "'")

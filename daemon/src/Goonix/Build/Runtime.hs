@@ -19,7 +19,7 @@ import Control.Applicative ((<|>))
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
 import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
-import Control.Exception (Exception, SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
+import Control.Exception (Exception (displayException), SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
@@ -28,6 +28,7 @@ import qualified Data.Set as Set
 import Data.Word (Word32)
 import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
 import Goonix.Build.Shared (Shared)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 
 data JobSpec = JobSpec
@@ -50,7 +51,8 @@ data GoalFailure = GoalFailure
   , goalFailureTimedOut :: !Bool
   } deriving (Eq, Show)
 
-instance Exception GoalFailure
+instance Exception GoalFailure where
+  displayException = C.unpack . goalFailureMessage
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 data Result = Result !ByteString !(Either SomeException (Outcome [Dependency]))
 
@@ -310,7 +312,7 @@ originalError :: SomeException -> StoreError
 originalError exception
   | Just stored <- fromException exception = stored
   | Just goal <- fromException exception = StoreError (goalFailureMessage goal) (exitStatus [goal])
-  | otherwise = StoreError (C.pack (show exception)) 1
+  | otherwise = StoreError (failureText exception) 1
 
 -- | C++ LocalStore::buildPaths: "build of `a', `b' failed", with the goals in
 -- the order of their names.

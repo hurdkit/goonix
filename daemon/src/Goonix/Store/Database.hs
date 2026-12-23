@@ -31,7 +31,7 @@ module Goonix.Store.Database
   , databaseError
   ) where
 
-import Control.Exception (Exception, bracket, bracketOnError, onException, throwIO, try)
+import Control.Exception (Exception (displayException), bracket, bracketOnError, onException, throwIO, try)
 import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
@@ -53,7 +53,8 @@ data Database = Database (Ptr ()) !(TVar (Maybe (ThreadId, Int)))
 data Statement = Statement ByteString (Ptr ()) (TVar (Maybe (ThreadId, Int)))
 
 data DatabaseBusy = DatabaseBusy !String deriving (Show)
-instance Exception DatabaseBusy
+instance Exception DatabaseBusy where
+  displayException (DatabaseBusy message) = message
 
 data Value = Integer !Int64 | Bytes !ByteString | Null
   deriving (Eq, Ord, Show)

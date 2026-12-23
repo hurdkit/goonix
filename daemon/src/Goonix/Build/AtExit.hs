@@ -7,7 +7,9 @@ module Goonix.Build.AtExit
   ) where
 
 import Control.Exception (SomeException, bracket, catch, uninterruptibleMask_)
+import qualified Data.ByteString.Char8 as C
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Goonix.Failure (failureText)
 import System.IO (hPutStrLn, stderr)
 
 -- | Run a build with a way to register what has to be done when it ends,
@@ -20,4 +22,4 @@ withAtExit build = bracket (newIORef []) finish $ \actions ->
   where
     finish actions = uninterruptibleMask_ $ readIORef actions >>= mapM_ (\action ->
       action `catch` \(exception :: SomeException) ->
-        hPutStrLn stderr ("guix-daemon: after a build: " ++ show exception))
+        hPutStrLn stderr ("guix-daemon: after a build: " ++ C.unpack (failureText exception)))

@@ -16,6 +16,7 @@ library
     hs-source-dirs: src
     exposed-modules:
         Goonix.Config
+        Goonix.Failure
         Goonix.Store.Base32
         Goonix.Store.Config
         Goonix.Store.Database

@@ -101,7 +101,7 @@ endif !BUILD_HASKELL_DAEMON
 EXTRA_DIST += \
   daemon/cabal.project daemon/guix-daemon.cabal daemon/local.mk \
   daemon/make-config.scm daemon/app/Main.hs \
-  daemon/src/Goonix/Store/Wire.hs \
+  daemon/src/Goonix/Failure.hs daemon/src/Goonix/Store/Wire.hs \
   daemon/src/Goonix/Store/Base32.hs daemon/src/Goonix/Store/Hash.hs \
   daemon/src/Goonix/Store/Database.hs daemon/src/Goonix/Store/ReadOnly.hs \
   daemon/src/Goonix/Store/Settings.hs daemon/src/Goonix/Store/Server.hs \
@@ -178,6 +178,7 @@ EXTRA_DIST += \
   daemon/test/differential/read-only.sh daemon/test/differential/transports.sh \
   daemon/test/differential/guix-readonly.sh \
   daemon/test/differential/socket-startup.sh \
+  daemon/test/differential/error-text.sh daemon/test/differential/error-text.scm \
   daemon/test/differential/stale-socket.c daemon/test/differential/socket-connect.c \
   daemon/test/differential/socket-query.c \
   daemon/test/differential/builtin-ci.sh daemon/test/differential/builtin-ci.scm \

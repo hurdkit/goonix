@@ -32,7 +32,7 @@ module Goonix.Store.ReadOnly
   , storeError
   ) where
 
-import Control.Exception (Exception, bracketOnError, catch, throwIO)
+import Control.Exception (Exception (displayException), bracketOnError, catch, throwIO)
 import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -83,7 +83,8 @@ data StoreError = StoreError
   { storeErrorMessage :: !ByteString
   , storeErrorStatus :: !Word32
   } deriving (Eq, Show)
-instance Exception StoreError
+instance Exception StoreError where
+  displayException = C.unpack . storeErrorMessage
 
 storeError :: String -> StoreError
 storeError message = StoreError (C.pack message) 1

@@ -41,6 +41,7 @@ import Goonix.Store.GuixProgram (absPath)
 import Goonix.Store.Database (Value (Bytes))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
@@ -67,7 +68,7 @@ import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, gro
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
 import System.Posix.User (getRealUserID)
-import System.IO (hPutStrLn, stderr)
+import System.IO (stderr)
 import System.IO.Error (isDoesNotExistError)
 
 -- | What the accept loops and the connections of one daemon process share so
@@ -405,10 +406,11 @@ handleClient config session client = do
         catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)) report)
     report
   where
-    report exception = hPutStrLn stderr ("guix-daemon: " ++ show (exception :: SomeException))
+    report exception = B.hPutStr stderr ("guix-daemon: " <> failureText exception <> "\n")
 
 reportOperation :: String -> SomeException -> IO ()
-reportOperation where' exception = hPutStrLn stderr ("guix-daemon operation " ++ where' ++ ": " ++ show exception)
+reportOperation where' exception = B.hPutStr stderr
+  (C.pack ("guix-daemon operation " ++ where' ++ ": ") <> failureText exception <> "\n")
 
 temporaryRootsPath :: ServerConfig -> ByteString
 temporaryRootsPath config = configStateDirectory config <> "/temproots"
@@ -477,7 +479,7 @@ handleConnection config session store client settingsRef rootFd rootPath = do
                   Nothing -> do
                     case fromException exception of
                       Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
-                      Nothing -> writeSocket client (encodeInt stderrError <> encodeString (C.pack (show (exception :: SomeException))) <> encodeInt 1)
+                      Nothing -> writeSocket client (encodeInt stderrError <> encodeString (failureText exception) <> encodeInt 1)
                     pure True
               Right () -> pure True
           when again (loop clientVersion)

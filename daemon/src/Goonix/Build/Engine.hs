@@ -32,7 +32,7 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (Exception (displayException), IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.|.))
@@ -50,6 +50,7 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Path (storePathToName, validateStoreName)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -1362,9 +1363,10 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           Right () -> pure ()
           Left (exception :: SomeException) -> do
             said <- readIORef processesLeft
-            writeIORef processesLeft (Just (show exception))
+            let failure = C.unpack (failureText exception)
+            writeIORef processesLeft (Just failure)
             when (isNothing said) $ do
-              let message = "guix-daemon: " ++ show exception ++ "; what this build made is left as it is\n"
+              let message = "guix-daemon: " ++ failure ++ "; what this build made is left as it is\n"
               hPutStr stderr message
               traceNotice trace (C.pack message) `catch` \(_ :: SomeException) -> pure ()
       -- Without build users the builder's group is found by its number, which
@@ -1553,7 +1555,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 -- No failure of the build (C++ SysError, or a cancelled
                 -- request): the error passes through and nothing is remembered.
                 when (isNothing (fromException exception :: Maybe SomeAsyncException)) $
-                  traceFailed trace drvPath ("1 " ++ show exception)
+                  traceFailed trace drvPath ("1 " ++ C.unpack (failureText exception))
                 throwIO exception
         Right () -> pure ()
       removeBuildDirectory outer
@@ -1575,7 +1577,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       || maybe False isUserError (fromException exception)
     rejection exception = case fromException exception of
       Just (StoreError message _) -> C.unpack message
-      Nothing -> maybe (show exception) ioeGetErrorString (fromException exception)
+      Nothing -> maybe (C.unpack (failureText exception)) ioeGetErrorString (fromException exception)
     -- C++ Worker::waitForInput; the goal's name is "building of `DRV'".
     timeoutMessage "log limit" = logLimitMessage settings drvPath
     timeoutMessage reason = "building of `" ++ C.unpack drvPath ++ "' timed out after "
@@ -2032,7 +2034,8 @@ splitBytes separator input = case B.breakSubstring separator input of
 newtype PlainError = PlainError StoreError
   deriving Show
 
-instance Exception PlainError
+instance Exception PlainError where
+  displayException (PlainError failure) = displayException failure
 
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do

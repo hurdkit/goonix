@@ -35,6 +35,7 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
 import Goonix.Store.CaStore (importGoonixGraph)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly (Store)
 import Goonix.Store.Settings (Settings, settingInt)
 import Goonix.Store.Substitute (packSettings)
@@ -187,7 +188,7 @@ importGraphReply rootFd store drvPath bytes = do
         _ -> ioError (userError "invalid graph record count")
     _ -> ioError (userError "invalid graph response marker")
   pure $ case result of
-    Left (exception :: SomeException) -> Left (show exception)
+    Left (exception :: SomeException) -> Left (C.unpack (failureText exception))
     Right () -> Right ()
   where
     decimal text = case C.readInteger text of
