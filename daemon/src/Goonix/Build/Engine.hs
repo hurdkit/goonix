@@ -1185,6 +1185,16 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       then keepBuildDirectory sandboxed (clientUser settings) buildUser outer work
       else removeBuildDirectory outer
     pure directories
+  -- However the build ends, what it was making and has not made valid goes:
+  -- what a failed builder wrote in the store without the sandbox, where C++
+  -- leaves it until it builds or collects there again, and copies that were
+  -- not registered.  The builder's processes are ended first, and the
+  -- outputs' locks are held, so that a path that is valid here stays.  One
+  -- that the registration made valid stays too, as in C++, also when the
+  -- request is cancelled after that.
+  forM_ (redirected ++ map (besidePath store "copy") redirected) $ \path ->
+    atExit $ unlessLeft processesLeft $
+      withWritableStore (storeDirectory store) (deleteUnregistered store path)
   forM_ buildUser $ \user ->
     Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
   prepareReferenceGraphs store work drv
@@ -1359,17 +1369,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               if isCaResolved
                 then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
                 else registerBuiltOutputs store trace drvPath drv valid
-              -- C++ buildDone: delete unused redirected outputs.
-              mapM_ (deleteUnregistered store . snd) rewrites
       case registration of
         Left (exception :: SomeException) -> do
-          -- An output that the registration made valid stays, as in C++,
-          -- where registerOutputs puts each output in place before it
-          -- registers it and nothing deletes it afterwards.  This handler
-          -- also catches a cancelled request (an asynchronous exception),
-          -- which can arrive after an output's transaction.
-          uninterruptibleMask_ $ unlessLeft processesLeft $
-            forM_ redirected (deleteUnregistered store)
           let (message, status) = registrationFailure exception
           buildFailed (Just (message, status))
         Right () -> pure ()

@@ -96,11 +96,17 @@
   (call-with-input-file file get-string-all))
 
 ;; A process of its own that builds DRV; it exits with 0 when that succeeds.
-(define (client drv)
+(define* (client drv #:optional (mode (build-mode normal)))
   (run-as #f (lambda ()
                (let ((store (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
                  (set-build-options store #:use-substitutes? #f #:offload? #f)
-                 (eq? #t (build drv store))))))
+                 (eq? #t (build drv store mode))))))
+
+(define (store-items)
+  (scandir (%store-prefix)
+           (lambda (name)
+             (not (or (member name '("." ".." ".links" "trash"))
+                      (string-suffix? ".lock" name))))))
 
 ;; A file of a finished output is read-only, the daemon's and dated 1.
 (define (canonical? file mode)
@@ -120,6 +126,15 @@
 (define (wait-on-tick)
   (string-append "[ ! -p " inputs "/tick ] || read -t 0.05 _ <> " inputs
                  "/tick || true"))
+
+;; Writes a part of its output, then, in the direct mode, waits to be let go.
+(define (waiting-script)
+  (string-append "\"$mkdir\" \"$out\"
+if [ ! -e " go " ]; then
+  echo partial > \"$out/partial\"
+  while [ ! -e " go " ]; do " (wait-on-tick) "; done
+fi
+echo full > \"$out/full\"\n"))
 
 (define failures '())
 (define (expect what ok)
@@ -340,9 +355,13 @@ echo done > \"$out\"
          (result (build drv)))
     (expect "the build fails for the type of the file"
             (and (string? result) (string-contains result "unsupported")))
-    (expect "neither output is valid"
-            (not (or (valid-path? store (output drv))
-                     (valid-path? store (output drv "zz")))))))
+    (for-each (lambda (name)
+                (let ((path (output drv name)))
+                  (expect (string-append name " is not in the store")
+                          (not (present? path)))
+                  (expect (string-append name " is not valid")
+                          (not (valid-path? store path)))))
+              '("out" "zz"))))
  ;; The modes the builder chose do not reach the store.
  ((string=? case-name "modes")
   (let* ((drv (make "\"$mkdir\" \"$out\"; \"$tar\" xpf \"$input\" -C \"$out\"\n"
@@ -411,6 +430,98 @@ while [ ! -e " go " ]; do " (wait-on-tick) "; done\n")))
               (not (any (lambda (inode) (memv inode before)) (inodes))))
       (expect "as the store keeps them"
               (canonical? (string-append out "/file") #o444)))))
+ ;; A builder fails after it made a tree that is not easy to delete: nothing
+ ;; is left, also when the build directory is kept.
+ ((string=? case-name "failed")
+  (for-each
+   (lambda (keep?)
+     (set-build-options store #:use-substitutes? #f #:offload? #f
+                        #:keep-failed? keep?)
+     (let* ((drv (make (string-append
+                        (if keep? "# kept\n" "")
+                        "\"$mkdir\" \"$out\"; \"$tar\" xpf \"$input\" -C \"$out\"
+cd \"$out\"\n" deep "exit 1\n")
+                       #:input "tree.tar"))
+            (before (store-items)))
+       (expect "the build fails" (string? (build drv)))
+       (expect "the output is not in the store" (not (present? (output drv))))
+       (expect "the store holds what it held" (equal? before (store-items)))
+       (expect "what a link pointed at is there"
+               (equal? (contents (string-append inputs "/sentinel/file"))
+                       "keep"))))
+   '(#f #t))
+  (for-each delete-file-recursively (entries "goonix-build-")))
+ ;; A builder takes too long.
+ ((string=? case-name "timeout")
+  (set-build-options store #:use-substitutes? #f #:offload? #f #:timeout 5)
+  (let* ((drv (make (waiting-script)))
+         (before (store-items)))
+    (expect "the build fails" (string? (build drv)))
+    (expect "the store holds what it held" (equal? before (store-items)))))
+ ;; The client goes away while its builder runs: what that wrote goes, and the
+ ;; derivation builds afterwards.
+ ((string=? case-name "killed")
+  (let* ((drv (make (waiting-script)))
+         (out (output drv))
+         (pid (client drv)))
+    (expect "the builder runs"
+            (wait-until (lambda () (present? (string-append out "/partial")))))
+    (kill pid SIGKILL)
+    (waitpid pid)
+    (expect "the output goes"
+            (wait-until (lambda () (not (present? out)))))
+    (expect "it is not valid" (not (valid-path? store out)))
+    (let-go)
+    (expect "the next build succeeds" (eq? #t (build drv)))
+    (expect "it holds what that made"
+            (equal? (scandir out (lambda (name) (not (member name '("." "..")))))
+                    '("full")))))
+ ;; Another client waits for the same derivation when the first goes away.
+ ((string=? case-name "killed-waiting")
+  (let* ((drv (make (waiting-script)))
+         (out (output drv))
+         (first (client drv)))
+    (expect "the builder runs"
+            (wait-until (lambda () (present? (string-append out "/partial")))))
+    (let ((second (client drv)))
+      (sleep 2)
+      (kill first SIGKILL)
+      (waitpid first)
+      (sleep 2)
+      (let-go)
+      (expect "the other client succeeds" (succeeded? second))
+      (expect "the output is there"
+              (and (valid-path? store out)
+                   (present? (string-append out "/full")))))))
+ ;; A failed check and a failed build of a missing output leave the valid
+ ;; outputs, and nothing else.
+ ((string=? case-name "valid")
+  (let* ((drv (make (string-append "\"$mkdir\" \"$out\"; echo out > \"$out/file\"
+\"$mkdir\" \"$lib\"; echo lib > \"$lib/file\"
+if [ -e " go " ]; then exit 1; fi\n")
+                    #:outputs '("out" "lib")))
+         (out (output drv))
+         (lib (output drv "lib"))
+         (intact? (lambda (path text)
+                    (and (valid-path? store path)
+                         (equal? (false-if-exception
+                                  (contents (string-append path "/file")))
+                                 text)))))
+    (expect "the build succeeds" (succeeded? (client drv)))
+    (let-go)
+    (let ((before (store-items)))
+      (expect "the check fails"
+              (not (succeeded? (client drv (build-mode check)))))
+      (expect "out after the check" (intact? out "out\n"))
+      (expect "lib after the check" (intact? lib "lib\n"))
+      (expect "nothing more after the check" (equal? before (store-items))))
+    (delete-paths store (list lib))
+    (expect "lib is deleted" (not (present? lib)))
+    (let ((before (store-items)))
+      (expect "the build of lib fails" (string? (build drv)))
+      (expect "out stays" (intact? out "out\n"))
+      (expect "lib is not there" (not (present? lib)))
+      (expect "nothing more" (equal? before (store-items))))))
  (else (error "no such case" case-name)))
 
 (if (null? failures)

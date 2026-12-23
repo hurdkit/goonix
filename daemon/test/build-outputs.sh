@@ -101,7 +101,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting valid}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -133,7 +133,8 @@ for mode in direct sandbox; do
     label="build outputs, $case, $mode, users $users"
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
-    sandbox:import | sandbox:new-files)
+    sandbox:import | sandbox:new-files | sandbox:killed | sandbox:killed-waiting \
+    | sandbox:valid)
       echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
     esac
     # What becomes of a kept directory takes a client other than root.
