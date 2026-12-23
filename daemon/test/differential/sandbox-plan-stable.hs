@@ -46,12 +46,13 @@ main = do
     truncated <- rawSystem helper ["--parse-plan", path]
     unless (truncated /= ExitSuccess) (ioError (userError "parser accepted a truncated plan"))
   engine <- C.readFile source
-  let writes = length (C.tails engine >>= \rest -> [() | C.isPrefixOf "B.writeFile (C.unpack planPath)" rest])
+  -- The ways the engine writes a file it names by a path: together they must
+  -- name the plan exactly once, and before the helper is spawned.
+  let writers = ["B.writeFile (C.unpack planPath)", "writePrivateBytes planPath"]
+      writes text = length [() | rest <- C.tails text, any (`C.isPrefixOf` rest) writers]
       (beforeSpawn, afterSpawn) = B.breakSubstring "result <- c_spawn_sandbox" engine
-  putStrLn ("plan boundary: writes=" ++ show writes ++ ", post-spawn-write=" ++
-    show (C.isInfixOf "B.writeFile (C.unpack planPath)" afterSpawn) ++ ", source=" ++ source)
-  unless (writes == 1 && not (C.null afterSpawn)
-      && C.isInfixOf "B.writeFile (C.unpack planPath)" beforeSpawn
-      && not (C.isInfixOf "B.writeFile (C.unpack planPath)" afterSpawn)) $
+  putStrLn ("plan boundary: writes=" ++ show (writes engine) ++ ", post-spawn-write=" ++
+    show (writes afterSpawn > 0) ++ ", source=" ++ source)
+  unless (writes engine == 1 && writes beforeSpawn == 1 && not (C.null afterSpawn)) $
     ioError (userError "sandbox plan must be written once before spawn and never rewritten after it")
   putStrLn "sandbox plan immutable after spawn: PASS"
