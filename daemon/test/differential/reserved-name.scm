@@ -1,8 +1,10 @@
 ;; Differential: a goonix reserved name (placeholder / self token) sent to a
 ;; SINGLE-path operation must be refused by both daemons (C++ readStorePath /
 ;; readStorePathStrict call assertNotReserved, store-api.cc:341/361 -> ca.cc:86).
-;; A SET operation (readStorePaths) does NOT refuse reserved names in C++; the
-;; Haskell daemon matches (readStorePathsSocket has no assertNotReserved).
+;; The queries a client's build plan makes about a list of outputs do not
+;; refuse them: the output of an addressed derivation has such a name until it
+;; is built.  The Haskell daemon leaves reserved names out of those queries (see
+;; daemon/DIFFERENCES.md).
 ;;
 ;; Known difference (recorded in STATUS.md): C++ checks the path while parsing
 ;; the operation input, before it may send stderr, so it rethrows and DROPS the
@@ -46,8 +48,7 @@
     (query-path-info store probe-path)
     #t))
 
-;; SET operation: query-substitutable-paths takes a path SET; C++ readStorePaths
-;; does not assertNotReserved, so the reserved name is not refused at the read.
+;; List operations: query-substitutable-paths and -path-infos take a path list.
 ;; Reconnect if the daemon dropped the connection (C++ behaviour).
 (define store2 (if connection-alive? store (open-connection socket)))
 (unless connection-alive? (set-build-options store2 #:use-substitutes? #f))
@@ -58,6 +59,8 @@
 (assert (list? set-result)
         (string-append "set operation unexpectedly refused the reserved name: "
                        (format #f "~s" set-result)))
+(assert (null? (substitutable-path-info store2 (list token)))
+        "substitutable-path-info did not accept the reserved name")
 
 (close-connection store2)
 (unless connection-alive? (close-connection store))

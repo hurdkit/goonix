@@ -21,7 +21,8 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Hash
 import Goonix.Store.Nar
-import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName, validateStoreName)
+import Goonix.Store.Ca (assertNotReserved)
+import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
@@ -278,17 +279,14 @@ readNar consume string = do
         (rest, children) <- readEntries depth (Just name) ((name, child):acc)
         pure (encodeString tag <> open <> nameTag <> encodeString name <> nodeTag <> childBytes <> close <> rest, children)
 
-validateStorePathName :: ByteString -> Either String ()
-validateStorePathName name = case validateStoreName name of
-  Right () -> Right ()
-  Left _ -> Left ("path name `" ++ C.unpack name ++ "' is not a valid store path")
-
 registerImported :: Settings -> Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
 registerImported settings store nar tree magic path references deriver signature = do
-  _ <- assertStorePath store path
-  either (throwIO . storeError) pure (validateStorePathName (storePathToName (storeDirectory store) path))
-  mapM_ (assertStorePath store) references
-  unless (B.null deriver) $ void (assertStorePath store deriver)
+  -- C++ importPath: readStorePathStrict, readStorePathsStrict, and the same
+  -- for a deriver.
+  _ <- assertStorePathStrict store path
+  either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
+  mapM_ (assertStorePathStrict store) references
+  unless (B.null deriver) $ void (assertStorePathStrict store deriver)
   when (magic /= exportMagic) (throwIO (storeError "normalized archive cannot be imported; wrong format"))
   let hash = hashBytes SHA256 (nar <> encodeInt exportMagic <> encodeString path <> encodeStrings references <> encodeString deriver)
   authentication <- try $ do

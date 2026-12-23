@@ -186,6 +186,8 @@ EXTRA_DIST += \
   daemon/test/differential/sessions-no-signal.scm \
   daemon/test/differential/unrelated-reference.sh \
   daemon/test/differential/unrelated-reference.scm \
+  daemon/test/differential/strict-paths.sh \
+  daemon/test/differential/strict-paths.scm \
   daemon/test/differential/store-read-only-mount.sh \
   daemon/test/differential/store-read-only-mount.scm \
   daemon/test/differential/reference-specifier.sh \

@@ -325,6 +325,16 @@ Both refuse the write, so no builder file is ever materialised through a
 trailing-slash name. The Haskell message is the name-validation one and no stray
 directory is created. Not treated as a defect.
 
+## Substitutability queries leave reserved names out
+
+The C++ daemon reads the path lists of the two substitutability queries
+strictly, and so refuses a list that holds a goonix token or placeholder.  A
+client's build plan asks about every output of its inputs, and the output of
+an addressed derivation has such a name until it is built.  This daemon leaves
+these names out of what it asks the substituters, and refuses every other
+string that names no store item, as C++ does.
+`daemon/test/differential/reserved-name.sh` asks both queries.
+
 ## The build chroot is made in the state directory
 
 The C++ daemon makes the chroot of a build beside the derivation in the

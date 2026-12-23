@@ -25,6 +25,7 @@ import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, 
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
+import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -54,7 +55,7 @@ import Goonix.Store.Wire
 import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
 import Goonix.Store.Path (validateStoreName)
-import Goonix.Store.Ca (assertNotReserved)
+import Goonix.Store.Ca (assertNotReserved, isReservedStorePath)
 import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuildGraphWithLog, goonixRecordFields)
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
@@ -496,6 +497,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     fixed <- readIntSocket client
     recursiveField <- readIntSocket client
     algorithmField <- readStringSocket client
+    -- The NAR is read before anything is refused: left unread, it would be
+    -- taken for the next requests.
+    dump <- readNarSocket client
     -- Compatibility hack (nix-daemon.cc wopAddToStore): when the obsolete
     -- `fixed' field is not 1, C++ forces BOTH sha256 AND recursive = true.
     -- Overriding only the algorithm leaves recursive false and changes the
@@ -504,7 +508,6 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
         algorithmName' = if fixed /= 1 then "sha256" else algorithmField
     algorithm <- either (throwIO . storeError) pure (algorithmFromName algorithmName')
     either (throwIO . storeError) pure (validateStoreName name)
-    dump <- readNarSocket client
     settings <- readIORef settingsRef
     path <- addNarToStore settings rootFd store name recursive algorithm dump
     writeFrame client stderrLast
@@ -519,12 +522,12 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- job: an output job would otherwise hand an arbitrary string to the
     -- substituter, whose EOF is then reported as the client's error.  This is
     -- a StoreError, so handleConnection sends it and serves the next request.
-    mapM_ (\thing -> assertStorePathStrict store (B.takeWhile (/= 33) thing)) things
+    mapM_ (checkBuildThing store) things
     buildThingsWithCancel config rootFd store settings (buildTrace settings session client) things (if mode == 1 then Repair else if mode == 2 then Check else Normal) (waitForDisconnect client)
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   10 -> do
-    path <- readStorePath store client
+    path <- readStorePathStrict store client
     settings <- readIORef settingsRef
     ensureStorePath config rootFd store settings (buildTrace settings session client) path
     writeFrame client stderrLast
@@ -532,7 +535,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   8 -> do
     name <- readStringSocket client
     contents <- readStringSocket client
-    references <- readStorePathsSocket client
+    references <- readStorePathsStrict store client
     settings <- readIORef settingsRef
     path <- addTextToStore settings rootFd store name contents references
     writeFrame client stderrLast
@@ -555,8 +558,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   16 -> do
-    path <- readStorePath store client
+    path <- readStringSocket client
     sign <- readIntSocket client
+    checkStorePathStrict store path
     -- Stream the export to the socket in bounded STDERR_WRITE frames (C++
     -- TunnelSink), never materialising the whole NAR: a large output must not
     -- pin output-size bytes in the daemon heap and OOM mid-export.
@@ -569,10 +573,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do
-    settings <- readIORef settingsRef
-    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
     action <- readIntSocket client
-    paths <- readStorePathsSocket client
+    paths <- readStringsSocket client
     ignoreLiveness <- readIntSocket client
     minFreed <- readWord64Socket client
     _obsolete1 <- readIntSocket client
@@ -580,8 +582,14 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       _obsolete2 <- readIntSocket client
       _obsolete3 <- readIntSocket client
       pure ()
-    when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
+    -- Nothing is refused until the whole request is read: what is left of it
+    -- would be taken for the next requests.  C++ refuses a remote client
+    -- before reading, and then ends the connection.
     settings <- readIORef settingsRef
+    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
+    -- C++ readStorePathsStrict, whatever the action.
+    mapM_ (assertStorePathStrict store) paths
+    when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
     -- A client that goes away mid-collection ends it, as in C++ (the
     -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
     -- inside the collection, nix-daemon.cc:128 / gc.cc:406).  The watcher
@@ -630,60 +638,62 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   1 -> do
     path <- readStringSocket client
     _ <- assertStorePath store path
-    reply <- encodeBool <$> isValidPath store path
+    reply <- encodeBool <$> if isRight (storePathStrict store path)
+      then isValidPath store path else pure False
     writeFrame client stderrLast
     writeSocket client reply
-  4 -> queryOnePath $ \_ path -> encodeString . encodeBase16 <$> queryPathHash store path
-  5 -> queryOnePath $ \_ path -> encodeStrings <$> queryReferences store path
-  6 -> queryOnePath $ \_ path -> encodeStrings <$> queryReferrers store path
+  4 -> queryStrictPath $ \path -> encodeString . encodeBase16 <$> queryPathHash store path
+  5 -> queryItemPath $ \path -> encodeStrings <$> queryReferences store path
+  6 -> queryPathOrNothing $ queryReferrers store
   14 -> queryAll $ \_ -> encodeStringPairs <$> findRoots store
-  18 -> queryOnePath $ \_ path -> encodeString <$> queryDeriver store path
-  22 -> queryOnePath $ \_ path -> encodeStrings <$> queryDerivationOutputs store path
+  18 -> queryStrictPath $ \path -> encodeString <$> queryDeriver store path
+  22 -> queryItemPath $ \path -> encodeStrings <$> queryDerivationOutputs store path
   23 -> queryAll $ \_ -> encodeStrings <$> queryAllValidPaths store
   24 -> queryAll $ \_ -> encodeStrings <$> queryFailedPaths store
   25 -> do
-    paths <- readStorePathsSocket client
+    -- Not store paths: "*" stands for all of them (C++ readStrings).
+    paths <- readStringsSocket client
     clearFailedPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
-  26 -> queryOnePath $ \_ path -> do
+  26 -> queryStrictPath $ \path -> do
     info <- queryPathInfo store path
     pure (encodeString (infoDeriver info) <> encodeString (encodeBase16 (infoHash info))
       <> encodeStrings (infoReferences info) <> encodeInt (fromIntegral (infoRegistrationTime info))
       <> encodeWord64 (infoNarSize info))
-  28 -> queryOnePath $ \_ path -> encodeStrings <$> queryDerivationOutputNames store path
+  28 -> queryStrictPath $ \path -> encodeStrings <$> queryDerivationOutputNames store path
   29 -> do
     hashPart <- readStringSocket client
     path <- queryPathFromHashPart store hashPart
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   3 -> do
-    path <- readStorePath store client
+    path <- readStorePathStrict store client
     settings <- readIORef settingsRef
     result <- if settingBool "build-use-substitutes" False settings
       then substitutablePaths config settings (stderrEmit client) [path] else pure []
     writeFrame client stderrLast
     writeSocket client (encodeBool (path `elem` result))
   30 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     infos <- if settingBool "build-use-substitutes" False settings
       then substitutableInfos config settings (stderrEmit client) paths else pure []
     writeFrame client stderrLast
     writeSocket client (encodeInt (fromIntegral (length infos)) <> foldMap encodeInfo infos)
   31 -> do
-    paths <- readStorePathsSocket client
+    paths <- readStorePathsSocket store client
     result <- queryValidPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeStrings result)
   32 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     result <- if settingBool "build-use-substitutes" False settings
       then substitutablePaths config settings (stderrEmit client) paths else pure []
     writeFrame client stderrLast
     writeSocket client (encodeStrings result)
-  33 -> queryOnePath $ \_ path -> encodeStrings <$> queryValidDerivers store path
+  33 -> queryPathOrNothing $ queryValidDerivers store
   34 -> do
     paths <- queryAllValidPaths store
     mapM_ (deduplicateTree (storeDirectory store)) paths
@@ -713,8 +723,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   -- mutation in a query and no client registration (C++
   -- nix-daemon/goonix-operations.inc).
   82 -> do
-    drvPath <- readStorePathStrict store client
+    drvPath <- readStringSocket client
     output <- readStringSocket client
+    checkStorePathStrict store drvPath
     drv <- readDerivationFile drvPath
     path <- realisedOutputPath store drvPath drv output
     writeFrame client stderrLast
@@ -751,11 +762,21 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       reply <- action store
       writeFrame client stderrLast
       writeSocket client reply
-    queryOnePath action = do
-      path <- readStorePath store client
-      reply <- action store path
+    answer reply = do
       writeFrame client stderrLast
       writeSocket client reply
+    -- The operations on one path, as C++ reads it: strictly;
+    queryStrictPath action = readStorePathStrict store client >>= action >>= answer
+    -- loosely and then strictly (which tells a reserved name apart);
+    queryItemPath action = do
+      path <- readStorePath store client
+      _ <- assertStorePathStrict store path
+      action path >>= answer
+    -- or loosely, with an empty answer for a path that names no item.
+    queryPathOrNothing action = do
+      path <- readStorePath store client
+      items <- if isRight (storePathStrict store path) then action path else pure []
+      answer (encodeStrings items)
 
 buildTrace :: Settings -> Session -> Socket -> BuildTrace
 buildTrace settings session client = BuildTrace
@@ -960,8 +981,49 @@ readArchiveChunk client = do
   bytes <- readExactly client (len + paddingLength len)
   pure (B.take len bytes)
 
-readStorePathsSocket :: Socket -> IO [ByteString]
-readStorePathsSocket = readStringsSocket
+-- | C++ readStorePaths and parseDrvPathWithOutputs (derivations.cc): an item of
+-- a build request is a store path, or a derivation, '!' and the outputs wanted
+-- of it.
+checkBuildThing :: Store -> ByteString -> IO ()
+checkBuildThing store thing = do
+  _ <- assertStorePath store thing
+  let (path, selected) = B.break (== 33) thing
+  mapM_ (either (throwIO . storeError) pure . validateStoreName)
+    (filter (not . B.null) (C.split ',' (B.drop 1 selected)))
+  _ <- assertStorePathStrict store path
+  unless (B.null selected || ".drv" `B.isSuffixOf` path) $
+    throwIO (storeError ("outputs requested for non-derivation `" ++ C.unpack path ++ "'"))
+
+-- | C++ readStorePaths: every path of the list is in the store.  A goonix
+-- reserved name passes, as there.
+readStorePathsSocket :: Store -> Socket -> IO [ByteString]
+readStorePathsSocket store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePath store) paths
+  pure paths
+
+-- | C++ readStorePathsStrict: every path of the list names a store item.
+readStorePathsStrict :: Store -> Socket -> IO [ByteString]
+readStorePathsStrict store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+
+-- | The list of a substitutability query: 'readStorePathsStrict', but a goonix
+-- reserved name is left out rather than refused.  A client's build plan asks
+-- about every output of its inputs, and the output of an addressed derivation
+-- has such a name until it is built.  Nothing substitutes it, so no
+-- substituter is asked.
+readSubstitutablePaths :: Store -> Socket -> IO [ByteString]
+readSubstitutablePaths store client = do
+  paths <- filter (not . reservedItem) <$> readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+  where
+    directory = storeDirectory store
+    reservedItem path = isRight (storePath store path)
+      && isReservedStorePath directory path
+      && isRight (validateStoreName (B.drop (B.length directory + 34) path))
 
 -- | C++ readStorePath (store-api.cc:337): read one store path, asserting the
 -- store prefix AND that it is not a goonix reserved name (placeholder/self
@@ -980,9 +1042,16 @@ readStorePath store client = do
 readStorePathStrict :: Store -> Socket -> IO ByteString
 readStorePathStrict store client = do
   path <- readStringSocket client
+  checkStorePathStrict store path
+  pure path
+
+-- | The checks of C++ readStorePathStrict, for a request with further fields:
+-- they are read first, so that a refusal does not leave them to be taken for
+-- the next request.
+checkStorePathStrict :: Store -> ByteString -> IO ()
+checkStorePathStrict store path = do
   _ <- assertStorePathStrict store path
   either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
-  pure path
 
 readStringsSocket :: Socket -> IO [ByteString]
 readStringsSocket client = do
