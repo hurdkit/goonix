@@ -291,7 +291,7 @@
 
 (test-assert "'download' built-in builder, check mode"
   ;; Make sure rebuilding the 'builtin:download' derivation in check mode
-  ;; works.  See <http://bugs.gnu.org/25089>.
+  ;; works and leaves the output as it is.  See <http://bugs.gnu.org/25089>.
   (let* ((text (random-text)))
     (with-http-server `((200 ,text))
       (let ((drv (derivation %store "world"
@@ -301,12 +301,15 @@
                              #:hash-algo 'sha256
                              #:hash (gcrypt:sha256 (string->utf8 text)))))
         (and drv (build-derivations %store (list drv))
-             (with-http-server `((200 ,text))
-               (build-derivations %store (list drv)
-                                  (build-mode check)))
-             (string=? (call-with-input-file (derivation->output-path drv)
-                         get-string-all)
-                       text))))))
+             (let* ((item   (derivation->output-path drv))
+                    (before (lstat item)))
+               (and (with-http-server `((200 ,text))
+                      (build-derivations %store (list drv)
+                                         (build-mode check)))
+                    (= (stat:ino (lstat item)) (stat:ino before))
+                    (= (stat:mtime (lstat item)) (stat:mtime before))
+                    (string=? (call-with-input-file item get-string-all)
+                              text))))))))
 
 (define %nonce (random-text))
 

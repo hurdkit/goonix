@@ -1473,7 +1473,11 @@ void DerivationGoal::buildDone()
                make sure that there's no stale file descriptor pointing to it
                (CVE-2024-27297).  */
 	    for (auto& i : drv.outputs) {
-		Path output = chrootRootDir + i.second.path;
+		// goonix: without a chroot, an output which is valid already
+		// was built under another name.
+		auto elsewhere = redirectedOutputs.find(i.second.path);
+		Path output = elsewhere != redirectedOutputs.end()
+		    ? elsewhere->second : chrootRootDir + i.second.path;
 		if (pathExists(output)) {
 		    Path pivot = output + ".tmp";
 		    copyFileRecursively(output, pivot, true);
