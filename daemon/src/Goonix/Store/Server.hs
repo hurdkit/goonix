@@ -770,6 +770,7 @@ buildTrace settings session client = BuildTrace
       -- then fails on a missing build id.
       when (verbosity settings >= buildVerbosity settings) $
         writeSocket client (encodeInt stderrNext <> encodeString bytes)
+  , traceNotice = stderrEmit client
   , traceHashMismatch = \path algorithm expected actual ->
       emit ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual)
   , traceHolding = holding session
@@ -816,6 +817,7 @@ repairStorePath config session rootFd store settings emit cancel path = do
           , traceSucceeded = \_ -> pure ()
           , traceFailed = \_ _ -> pure ()
           , traceOutput = emit
+          , traceNotice = emit
           , traceHashMismatch = \_ _ _ _ -> pure ()
           , traceHolding = holding session
           }) [deriver] Repair cancel

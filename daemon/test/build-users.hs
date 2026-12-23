@@ -7,8 +7,10 @@ import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
 import Control.Exception (AsyncException (ThreadKilled), SomeException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString.Char8 as C
-import Data.IORef (atomicModifyIORef', newIORef)
+import Data.IORef (atomicModifyIORef', atomicWriteIORef, newIORef, readIORef)
+import Foreign.C.String (withCString)
 import Foreign.C.Types (CInt (..))
+import Foreign.Marshal.Utils (copyBytes)
 import qualified Data.Map.Strict as Map
 import Goonix.Build.Users
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
@@ -82,6 +84,10 @@ main = do
   check "identity released after exception" (case after of Just _ -> True; Nothing -> False)
   releaseMaybe pool after
 
+  -- The first sweep of the next build does nothing; its last one is cancelled.
+  atomicWriteIORef cleanupCalls 0
+  _ <- tryTakeMVar cleanupStarted
+  _ <- tryTakeMVar cleanupFinished
   workerDone <- newEmptyMVar
   workerId <- newEmptyMVar
   _ <- forkIO $ do
@@ -107,6 +113,47 @@ main = do
   check "existing table entry excludes a rival pool" (case excluded of Left _ -> True; Right _ -> False)
   releaseLease pool lease
   removeDirectoryRecursive state
+
+  -- A user whose processes cannot be ended is given to no other build.
+  let retireState = tmp ++ "/goonix-build-users-retire-test"
+  createDirectoryIfMissing True retireState
+  retiring <- createUserPool (C.pack retireState) selected
+  swept <- newIORef (0 :: Int)
+  let failing _ = do
+        count <- atomicModifyIORef' swept (\n -> (n + 1, n))
+        unless (count == 0) (ioError (userError "processes remain"))
+  retired <- newEmptyMVar
+  outcome' <- try (withBuildUserUsing failing retiring (putMVar retired . buildUserUid)) :: IO (Either SomeException ())
+  check "the failed sweep is reported" (case outcome' of Left _ -> True; Right _ -> False)
+  gone <- takeMVar retired
+  only <- acquireUser retiring
+  check "the other identity is given out" (buildUserUid (userLease only) /= gone)
+  none <- try (acquireUser retiring) :: IO (Either SomeException UserLease)
+  check "the identity with processes left is not" (case none of Left _ -> True; Right _ -> False)
+  releaseLease retiring only
+  removeDirectoryRecursive retireState
+
+  -- A process that takes long to end is waited for long, and it is said once
+  -- which are waited for.
+  waits <- newIORef []
+  said <- newIORef []
+  let ender answers seconds diag _ = do
+        n <- atomicModifyIORef' waits (\seen -> (seen ++ [seconds], length seen))
+        withCString "12, 13" $ \ids -> copyBytes diag ids 7
+        pure (answers !! n)
+      noted message = atomicModifyIORef' said (\seen -> (seen ++ [message], ()))
+      waiting answers = do
+        atomicWriteIORef waits []
+        atomicWriteIORef said []
+        failed <- waitedFor (ender answers) " of build user x" noted
+        (,,) failed <$> readIORef waits <*> readIORef said
+  let notice = "waiting for processes of build user x to end: 12, 13"
+  atOnce <- waiting [0]
+  check "nothing is said of processes that end at once" (atOnce == (Nothing, [10], []))
+  later <- waiting [1, 0]
+  check "a slow end is no failure" (later == (Nothing, [10, 110], [notice]))
+  never <- waiting [1, 1]
+  check "what stays is reported" (never == (Just "processes do not end: 12, 13", [10, 110], [notice]))
 
   -- killUser reports the failing step in the C++ form (util.cc killUser /
   -- statusToString), not a generic message.  uid 0 is refused deterministically

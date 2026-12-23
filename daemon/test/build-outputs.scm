@@ -8,6 +8,7 @@
              ((guix hash) #:select (file-hash*))
              (gnu packages bootstrap)
              (ice-9 binary-ports)
+             (rnrs bytevectors)
              ((guix build utils) #:select (delete-file-recursively))
              (ice-9 ftw) (ice-9 textual-ports)
              (srfi srfi-1) (srfi srfi-34))
@@ -277,6 +278,51 @@ echo full > \"$out/full\"\n")))
                 (and (valid-path? store out)
                      (equal? (contents (string-append out "/full"))
                              "full\n")))))))
+ ;; A builder ends and leaves a process that writes its output.  With build
+ ;; users it is in a process group of its own, so that only its user finds it.
+ ((string=? case-name "leftover")
+  (let* ((drv (make (string-append
+                     (if build-users? "set -m\n" "")
+                     "echo first > \"$out\"
+exec 3>>\"$out\"
+( exec >/dev/null 2>&1 </dev/null
+  i=0
+  while [ $i -lt 5000 ]; do
+    echo more >&3; i=$((i+1)); read -t 0.001 _ <> " inputs "/tick || true
+  done ) &
+exec 3>&-\n")))
+         (out (output drv)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (sleep 8)
+    (expect "the output is what was registered"
+            (and (valid-path? store out)
+                 (bytevector=? (path-info-hash (query-path-info store out))
+                               (file-hash* out #:recursive? #t))))))
+ ;; A builder ends and leaves a process that holds its log open: the build
+ ;; does not wait for it.
+ ((string=? case-name "holding")
+  (let* ((drv (make (string-append
+                     (if build-users? "set -m\n" "")
+                     "echo done > \"$out\"
+( s=$SECONDS
+  while [ $((SECONDS - s)) -lt 60 ]; do " (wait-on-tick) "; done ) &\n")))
+         (start (current-time)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (expect "it does not wait for what is left"
+            (< (- (current-time) start) 30))))
+ ;; A builder ends and leaves a process outside its group that holds its log:
+ ;; without build users and sandbox nothing finds it, and the build does not
+ ;; wait for it for long.
+ ((string=? case-name "apart")
+  (let* ((drv (make (string-append "set -m
+echo done > \"$out\"
+( s=$SECONDS
+  while [ $((SECONDS - s)) -lt 90 ]; do " (wait-on-tick) "; done ) &\n")))
+         (start (current-time)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (expect "it does not wait for what is left"
+            (< (- (current-time) start) 60))
+    (expect "the output is valid" (valid-path? store (output drv)))))
  (else (error "no such case" case-name)))
 
 (if (null? failures)

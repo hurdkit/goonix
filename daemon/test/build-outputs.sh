@@ -82,7 +82,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"

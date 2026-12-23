@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <stdio.h>
+#include <dirent.h>
+#include <time.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #ifdef __has_include
@@ -102,25 +104,113 @@ static void builder_signals(void)
   sigprocmask(SIG_SETMASK, &builder_mask, NULL);
 }
 
+/* Read /proc/PID/stat into BUFFER, of SIZE bytes; -1 when it cannot be. */
+static int read_process_stat(const char *pid, char *buffer, size_t size)
+{
+  char path[288];
+  snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t length = 0;
+  while (length < size - 1) {
+    ssize_t n = read(fd, buffer + length, size - 1 - length);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    length += n;
+  }
+  close(fd);
+  buffer[length] = '\0';
+  return length > 0 ? 0 : -1;
+}
+
+#ifdef __linux__
+/* Does process PID have UID as its real, effective or saved user id? */
+static int process_of_user(const char *pid, uid_t uid)
+{
+  char path[288], line[256];
+  snprintf(path, sizeof(path), "/proc/%s/status", pid);
+  FILE *status = fopen(path, "re");
+  if (status == NULL) return 0;
+  int found = 0;
+  unsigned real, effective, saved;
+  while (fgets(line, sizeof(line), status) != NULL)
+    if (sscanf(line, "Uid: %u %u %u", &real, &effective, &saved) == 3) {
+      found = real == uid || effective == uid || saved == uid;
+      break;
+    }
+  fclose(status);
+  return found;
+}
+#endif
+
+/* The number of processes that have not ended among those of user UID, or,
+   when UID is 0, of process group GROUP; -1 when /proc cannot be listed.  IDS,
+   of IDS_LEN bytes, gets their ids, as far as it holds them. */
+static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
+{
+  DIR *proc = opendir("/proc");
+  if (proc == NULL) return -1;
+  int found = 0;
+  size_t used = 0;
+  struct dirent *entry;
+  char buffer[4096];
+  if (ids_len > 0) ids[0] = '\0';
+  while ((entry = readdir(proc)) != NULL) {
+    char *end;
+    long pid = strtol(entry->d_name, &end, 10);
+    if (end == entry->d_name || *end != '\0' || pid <= 1) continue;
+    if (read_process_stat(entry->d_name, buffer, sizeof(buffer)) < 0)
+      continue;
+    /* PID (NAME) STATE PPID PGRP, where NAME may hold anything. */
+    char *after = strrchr(buffer, ')');
+    char state;
+    long parent, its_group;
+    if (after == NULL
+        || sscanf(after + 1, " %c %ld %ld", &state, &parent, &its_group) != 3
+        || state == 'Z' || state == 'X')
+      continue;
+#ifdef __linux__
+    if (!(uid == 0 ? its_group == group : process_of_user(entry->d_name, uid)))
+      continue;
+#else
+    if (!(uid == 0 && its_group == group))
+      continue;
+#endif
+    found++;
+    if (used + 24 < ids_len)
+      used += snprintf(ids + used, ids_len - used, "%s%ld",
+                       used ? ", " : "", pid);
+  }
+  closedir(proc);
+  return found;
+}
+
+/* Pause before processes that should be gone are looked for again, briefly in
+   the first second.  0 when SECONDS have passed since SINCE. */
+static int pause_within(const struct timespec *since, int seconds)
+{
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return 0;
+  long elapsed = (now.tv_sec - since->tv_sec) * 1000
+    + (now.tv_nsec - since->tv_nsec) / (1000 * 1000);
+  if (elapsed >= seconds * 1000L) return 0;
+  struct timespec pause = { 0, (elapsed < 1000 ? 10 : 100) * 1000 * 1000 };
+  nanosleep(&pause, NULL);
+  return 1;
+}
+
 /* Equivalent to the C++ daemon's killUser: the short-lived child changes to
    the leased uid so kill(-1, SIGKILL) affects only that uid's processes.  On
    Linux kill(-1, sig) does NOT signal the calling process (man 2 kill NOTES;
    kernel/signal.c kill_something_info skips same_thread_group(p, current)), so
    the child survives the sweep and _exit(0); it is not "including itself".
-   On failure, fills diag (a caller buffer of diag_len bytes) with the failing
-   step and the errno, exit status or signal, so killUser can report the cause
-   in the C++ form (nix/libutil/util.cc killUser / statusToString) instead of a
-   generic message.  The child exits 127 when setuid fails, 126 when kill fails
-   with an errno other than ESRCH/EINTR; the parent distinguishes those, a
-   signal death, a waitpid failure and a fork failure. */
-int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
+   The child exits 127 when setuid fails, 126 when kill fails with an errno
+   other than ESRCH/EINTR.  Returns 0; 1 when a signal ended the child, which
+   a process of that user can send it, so that it is to be tried again; -1
+   with the reason in DIAG, in the C++ form (nix/libutil/util.cc killUser /
+   statusToString), for those, a waitpid failure and a fork failure. */
+static int signal_user(uid_t uid, char *diag, size_t diag_len)
 {
-  if (diag && diag_len > 0) diag[0] = '\0';
-  if (uid == 0) {
-    if (diag) snprintf(diag, diag_len, "refusing to kill processes for uid 0");
-    errno = EPERM;
-    return -1;
-  }
   pid_t child = fork();
   if (child < 0) {
     if (diag) snprintf(diag, diag_len, "fork: %s", strerror(errno));
@@ -142,26 +232,96 @@ int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
     }
   }
   if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
+  if (WIFSIGNALED(status)) {
+    int sig = WTERMSIG(status);
+    if (diag) snprintf(diag, diag_len, "failed due to signal %d (%s)", sig,
+                       strsignal(sig));
+    return 1;
+  }
   if (diag) {
-    if (WIFEXITED(status)) {
-      int code = WEXITSTATUS(status);
-      if (code == 127)
-        snprintf(diag, diag_len, "setting uid %u: failed with exit code 127 (setuid)",
-                 (unsigned)uid);
-      else if (code == 126)
-        snprintf(diag, diag_len, "cannot kill processes for uid %u: failed with exit code 126 (kill)",
-                 (unsigned)uid);
-      else
-        snprintf(diag, diag_len, "failed with exit code %d", code);
-    } else if (WIFSIGNALED(status)) {
-      int sig = WTERMSIG(status);
-      snprintf(diag, diag_len, "failed due to signal %d (%s)", sig, strsignal(sig));
-    } else {
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (code == 127)
+      snprintf(diag, diag_len, "setting uid %u: failed with exit code 127 (setuid)",
+               (unsigned)uid);
+    else if (code == 126)
+      snprintf(diag, diag_len, "cannot kill processes for uid %u: failed with exit code 126 (kill)",
+               (unsigned)uid);
+    else if (code >= 0)
+      snprintf(diag, diag_len, "failed with exit code %d", code);
+    else
       snprintf(diag, diag_len, "died abnormally");
-    }
   }
   errno = EIO;
   return -1;
+}
+
+/* As the C++ daemon's killUser, end every process of the leased build user
+   UID, and wait up to SECONDS until they are gone.  Never those of root or of
+   the user the daemon runs as.  1 with their ids in DIAG, of DIAG_LEN bytes,
+   when some are left, to be called again; -1 with the reason there. */
+int goonix_kill_user(uid_t uid, int seconds, char *diag, size_t diag_len)
+{
+  if (diag && diag_len > 0) diag[0] = '\0';
+  if (uid == 0 || uid == getuid() || uid == geteuid()) {
+    if (diag) snprintf(diag, diag_len, "refusing to kill processes for uid %u",
+                       (unsigned)uid);
+    errno = EPERM;
+    return -1;
+  }
+  struct timespec since;
+  char ids[256] = "";
+  if (clock_gettime(CLOCK_MONOTONIC, &since) < 0) return -1;
+  do {
+    int signalled = signal_user(uid, diag, diag_len);
+    if (signalled < 0) return -1;
+    /* Without /proc nothing tells when they are gone. */
+    if (live_processes(uid, 0, ids, sizeof(ids)) <= 0 && signalled == 0)
+      return 0;
+  } while (pause_within(&since, seconds));
+  if (diag && ids[0] != '\0') snprintf(diag, diag_len, "%s", ids);
+  errno = EBUSY;
+  return 1;
+}
+
+/* End what is left of process group GROUP, which a builder running as the
+   daemon's own user led, and wait up to SECONDS until it is gone.  Results as
+   those of goonix_kill_user. */
+int goonix_end_group(pid_t group, int seconds, char *diag, size_t diag_len)
+{
+  if (diag && diag_len > 0) diag[0] = '\0';
+  if (group <= 1 || group == getpgrp()) {
+    if (diag) snprintf(diag, diag_len, "refusing to kill process group %d", (int)group);
+    errno = EPERM;
+    return -1;
+  }
+  struct timespec since;
+  char ids[256] = "";
+  if (clock_gettime(CLOCK_MONOTONIC, &since) < 0) return -1;
+  do {
+    int found = live_processes(0, group, ids, sizeof(ids));
+    /* An empty group is left alone: its number may be another's next. */
+    if (found == 0) return 0;
+    if (kill(-group, SIGKILL) < 0) {
+      if (errno == ESRCH) return 0;
+      if (diag) snprintf(diag, diag_len, "kill: %s", strerror(errno));
+      return -1;
+    }
+    if (found < 0) return 0;
+  } while (pause_within(&since, seconds));
+  if (diag) snprintf(diag, diag_len, "%s", ids);
+  errno = EBUSY;
+  return 1;
+}
+
+/* 1 when the child PID has ended, 0 while it runs; it stays to be reaped, so
+   that its number, and its group's, are nobody else's.  -1 on an error. */
+int goonix_has_ended(pid_t pid)
+{
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | WNOHANG) < 0)
+    if (errno != EINTR) return -1;
+  return info.si_pid != 0;
 }
 
 /* Observe a child's exit without reaping it.  The graph-helper reaper marks

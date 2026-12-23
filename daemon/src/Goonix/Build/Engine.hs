@@ -52,7 +52,8 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import System.IO (Handle, hClose, hPutStrLn, stderr)
+import Data.Maybe (isNothing)
+import System.IO (Handle, hClose, hPutStr, hPutStrLn, hSetBinaryMode, hWaitForInput, stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (fileOwner, fileGroup, stdFileMode)
@@ -63,7 +64,7 @@ import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError)
+import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError)
 import GHC.IO.Exception (IOErrorType (EOF), ioe_type)
 import System.Posix.Types (Fd (..), CUid (..), CGid (..), FileMode)
 import Foreign.C.String (CString, withCString)
@@ -81,8 +82,8 @@ import Goonix.Build.AtExit (withAtExit)
 import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
 import Goonix.Build.Shared (Shared, raiseLimit, withGoal, withSlot)
 import Goonix.Build.Offload
-import Goonix.Build.Wait (waitProcessStatusNonBlocking)
-import Goonix.Build.Users (BuildUser (..), UserPool, killUser, loadUserPool, withBuildUser)
+import Goonix.Build.Wait (waitEndedNonBlocking, waitProcessStatusNonBlocking)
+import Goonix.Build.Users (BuildUser (..), UserPool, beginUser, endProcessGroupSaying, killUser, killUserSaying, loadUserPool, withBuildUser)
 import Goonix.Build.Seccomp (nativeArchitecture, slirpSeccompFilter)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Posix.Env.ByteString (getEnv)
@@ -99,6 +100,9 @@ data BuildTrace = BuildTrace
   , traceSucceeded :: ByteString -> IO ()
   , traceFailed :: ByteString -> String -> IO ()
   , traceOutput :: ByteString -> IO ()
+  , traceNotice :: ByteString -> IO ()
+  -- ^ A line of the daemon's own that the client gets whatever its
+  -- verbosity, as with C++ printMsg at lvlError.
   , traceHashMismatch :: ByteString -> ByteString -> ByteString -> ByteString -> IO ()
   -- ^ PATH ALGORITHM EXPECTED ACTUAL of a fixed output that a build made
   -- with another hash than the declared one.
@@ -504,6 +508,7 @@ buildThings rootFd store settings things mode =
     , traceSucceeded = \_ -> pure ()
     , traceFailed = \_ _ -> pure ()
     , traceOutput = \_ -> pure ()
+    , traceNotice = \_ -> pure ()
     , traceHashMismatch = \_ _ _ _ -> pure ()
     , traceHolding = holdingNothing
     }) things mode
@@ -821,6 +826,7 @@ tolerantTrace trace = BuildTrace
   , traceSucceeded = \drv -> swallow (traceSucceeded trace drv)
   , traceFailed = \drv reason -> swallow (traceFailed trace drv reason)
   , traceOutput = \bytes -> swallow (traceOutput trace bytes)
+  , traceNotice = \line -> swallow (traceNotice trace line)
   , traceHashMismatch = \path algorithm expected actual ->
       swallow (traceHashMismatch trace path algorithm expected actual)
   -- What the goal holds stays on the record of the session that started it.
@@ -1165,10 +1171,16 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- A repair rebuilds what is valid; nothing else removes a valid path.
   withWritableStore (storeDirectory store) $
     mapM_ (if mode == Repair then deleteTree else deleteUnregistered store) redirected
+  -- The builder's processes: in the sandbox they end with its process
+  -- namespace.  Without it they are the build user's, or, with no build users,
+  -- the process group of the builder.  While some of them may be left, what
+  -- they can reach is not removed, given away or registered.
+  builderGroup <- newIORef Nothing
+  processesLeft <- newIORef Nothing
   -- A build that ends without removing the directory has failed.
   (outer, work) <- mask_ $ do
     directories@(outer, work) <- makeBuildDirectory store sandboxed buildUser
-    atExit $ if keepFailed settings
+    atExit $ unlessLeft processesLeft $ if keepFailed settings
       then keepBuildDirectory sandboxed (clientUser settings) buildUser outer work
       else removeBuildDirectory outer
     pure directories
@@ -1185,6 +1197,31 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   logPath <- buildLogPath settings store drvPath
   mkdirParents (C.pack (takeDirectory (C.unpack logPath)))
   logHandle <- openLog settings logPath
+  let waiting message = do
+        let line = "guix-daemon: " ++ message ++ "\n"
+        hPutStr stderr line
+        traceNotice trace (C.pack line) `catch` \(_ :: SomeException) -> pure ()
+      endBuilderProcesses = do
+        outcome <- try $ uninterruptibleMask_ $ case buildUser of
+          Just user -> killUserSaying waiting user
+          Nothing -> readIORef builderGroup >>= mapM_ (endProcessGroupSaying waiting)
+        case outcome of
+          Right () -> pure ()
+          Left (exception :: SomeException) -> do
+            said <- readIORef processesLeft
+            writeIORef processesLeft (Just (show exception))
+            when (isNothing said) $ do
+              let message = "guix-daemon: " ++ show exception ++ "; what this build made is left as it is\n"
+              hPutStr stderr message
+              traceNotice trace (C.pack message) `catch` \(_ :: SomeException) -> pure ()
+      -- Without build users the builder's group is found by its number, which
+      -- is nobody else's while the builder is not reaped.
+      waitForGroupLeader pid = do
+        watched <- waitEndedNonBlocking (fromIntegral pid)
+        when watched $ endBuilderProcesses >> writeIORef builderGroup Nothing
+        status <- waitForSandbox pid
+        unless watched $ endBuilderProcesses >> writeIORef builderGroup Nothing
+        pure status
   (readFd, writeFd) <- createPipe
   writeHandle <- fdToHandle writeFd
   readHandle <- fdToHandle readFd
@@ -1192,6 +1229,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   let command = if "builtin:" `B.isPrefixOf` builder drv
         then proc guixProgram' ["perform-download", C.unpack drvPath, C.unpack (outputPath (outputs actualDrv Map.! "out"))]
         else proc (C.unpack (builder drv)) (map C.unpack materialisedArgs)
+  -- Also for a builder that cannot be started: this releases what beginUser
+  -- noted, and runs before the build directory is removed.
+  mask_ $ mapM_ beginUser buildUser >> atExit endBuilderProcesses
   (childPid, wait, sandbox, sandboxOutputs) <-
     try (mask $ \restore -> do
     spawned <- if sandboxed
@@ -1208,7 +1248,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         case cmdspec command of
           RawCommand executable arguments -> do
             pid <- spawnDirectBuilder buildUser executable arguments childEnvironment work writeFd
-            pure (pid, waitForSandbox pid, Nothing, [])
+            when (isNothing buildUser) $ writeIORef builderGroup (Just pid)
+            pure (pid, maybe (waitForGroupLeader pid) (const (waitForSandbox pid)) buildUser, Nothing, [])
           ShellCommand _ -> throwIO (storeError "shell builders are not supported")
     let (pid, _, _, _) = spawned
     -- The child exists before this handler is installed only while masked.
@@ -1236,12 +1277,37 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   hClose writeHandle
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
-  _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput `finally` putMVar drained ()
+  -- Without build users and without the sandbox, a process that has left the
+  -- builder's group is not found, and can hold the log open: what is left of
+  -- the log is waited for only for a while, from when this says.  C++ waits
+  -- for its end.
+  builderGone <- if isNothing buildUser && not sandboxed
+    then Just <$> newIORef Nothing else pure Nothing
+  abandoned <- newIORef False
+  hSetBinaryMode readHandle True
+  _ <- forkIO $ (copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput builderGone
+    >>= writeIORef abandoned . not) `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
     (waitForBuilder settings childPid wait lastOutput `onException` killBuilder childPid)
-  takeMVar drained `onException` hClose readHandle
-  hClose readHandle
-  closeLog logHandle
+  -- As C++ buildDone, which ends the build user's processes there, before the
+  -- end of the log is waited for: they can hold it open.  The builder's status
+  -- is taken by now, so that the SIGKILL the Hurd shows for what is ended
+  -- this way cannot pass for the builder's.
+  endBuilderProcesses
+  mapM_ (\gone -> getPOSIXTime >>= writeIORef gone . Just) builderGone
+  left <- readIORef processesLeft
+  case left of
+    Nothing -> do
+      takeMVar drained `onException` hClose readHandle
+      hClose readHandle
+      givenUp <- readIORef abandoned
+      when givenUp $ do
+        let note = "guix-daemon: a process that outlived the builder holds its log open; no more of it is taken\n"
+        writeLog logHandle note
+        traceNotice trace note `catch` \(_ :: SomeException) -> pure ()
+      closeLog logHandle
+    -- What is left can keep the log open; it is closed when they let go.
+    Just _ -> () <$ forkIO (takeMVar drained >> hClose readHandle >> closeLog logHandle)
   case status of
     ExitSuccess -> do
       -- The sandbox output copy is part of registration: a builder that exits
@@ -1250,6 +1316,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       -- registerOutputs, build.cc:3196, inside the traced try/catch).  Throwing
       -- outside the try lost the trace and the client saw only @ build-started.
       registration <- try $ do
+        forM_ left $ \reason -> throwIO (storeError
+          (reason ++ "; nothing of this build is registered or removed"))
         forM_ sandbox $ \(_, root) -> forM_ [path | path <- sandboxOutputs, path `notElem` valid] $ \path -> do
           let produced = root <> path
           exists <- Files.fileExist produced
@@ -1291,7 +1359,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           -- registers it and nothing deletes it afterwards.  This handler
           -- also catches a cancelled request (an asynchronous exception),
           -- which can arrive after an output's transaction.
-          uninterruptibleMask_ $ forM_ redirected (deleteUnregistered store)
+          uninterruptibleMask_ $ unlessLeft processesLeft $
+            forM_ redirected (deleteUnregistered store)
           let (message, status) = registrationFailure exception
           buildFailed (Just (message, status))
         Right () -> pure ()
@@ -1347,6 +1416,10 @@ checkOutputAttributes buildUser path actual = do
           notTheirs = maybe False ((/= Files.fileOwner status) . fromIntegral . buildUserUid) buildUser
       when (writable || notTheirs) $ throwIO (storeError
         ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+
+-- | Do ACTION unless processes of the builder are left, which LEFT tells.
+unlessLeft :: IORef (Maybe String) -> IO () -> IO ()
+unlessLeft left action = readIORef left >>= maybe action (const (pure ()))
 
 -- | Remove what is at PATH unless it is a valid store path.
 deleteUnregistered :: Store -> RawFilePath -> IO ()
@@ -1794,17 +1867,35 @@ closeLog (LogWriter kind writer) = do
   result <- c_close_log writer kind
   when (result < 0) (throwIO (storeError "cannot close build log"))
 
-copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> IO ()
-copyLog pid multiplexed input output trace lastOutput = do
-  bytes <- B.hGetSome input 32768
-  unless (B.null bytes) $ do
-    getPOSIXTime >>= writeIORef lastOutput
-    writeLog output bytes
-    let prefix = if multiplexed
-          then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
-          else B.empty
-    traceOutput trace (prefix <> bytes)
-    copyLog pid multiplexed input output trace lastOutput
+-- | Pass what the builder writes to its log on to the log and the client,
+-- until the end of it.  With BUILDERGONE, once that says when the builder was
+-- ended, the end is waited for only while output comes, and not for long at
+-- all: False when it is given up.
+copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> Maybe (IORef (Maybe POSIXTime)) -> IO Bool
+copyLog pid multiplexed input output trace lastOutput builderGone = go
+  where
+    go = do
+      ready <- case builderGone of
+        Nothing -> pure True
+        -- At the end, the read says so.
+        Just _ -> hWaitForInput input 200 `catch` \exception ->
+          if isEOFError exception then pure True else throwIO exception
+      if ready then takeSome else do
+        since <- maybe (pure Nothing) readIORef builderGone
+        now <- getPOSIXTime
+        latest <- readIORef lastOutput
+        if maybe False (\gone -> now - max gone latest >= 10 || now - gone >= 60) since
+          then pure False else go
+    takeSome = do
+      bytes <- B.hGetSome input 32768
+      if B.null bytes then pure True else do
+        getPOSIXTime >>= writeIORef lastOutput
+        writeLog output bytes
+        let prefix = if multiplexed
+              then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
+              else B.empty
+        traceOutput trace (prefix <> bytes)
+        go
 
 builderEnvironment :: Store -> Settings -> RawFilePath -> Derivation -> IO [(String, String)]
 builderEnvironment store settings work drv = do

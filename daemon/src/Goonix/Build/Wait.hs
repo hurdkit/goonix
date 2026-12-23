@@ -23,6 +23,7 @@
 -- status is decoded here (the child is already reaped by this waitpid).
 module Goonix.Build.Wait
   ( waitProcessStatusNonBlocking
+  , waitEndedNonBlocking
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -36,6 +37,18 @@ import Foreign.Storable (peek)
 import System.Exit (ExitCode (..))
 import System.Posix.Process (ProcessStatus (..))
 import System.Posix.Types (ProcessID, CPid(..))
+
+foreign import ccall unsafe "goonix_has_ended"
+  c_has_ended :: CPid -> IO CInt
+
+-- | Wait, without blocking a capability, until the child PID has ended, and
+-- leave it to be reaped.  False, at once, where that cannot be watched.
+waitEndedNonBlocking :: ProcessID -> IO Bool
+waitEndedNonBlocking pid = do
+  ended <- c_has_ended pid
+  if ended == 0
+    then threadDelay 10000 >> waitEndedNonBlocking pid
+    else pure (ended == 1)
 
 foreign import ccall unsafe "waitpid"
   c_waitpid :: CInt -> Ptr CInt -> CInt -> IO CInt
