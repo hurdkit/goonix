@@ -149,7 +149,11 @@ if ! ./test-env guile --no-auto-compile /home/wrath/hurdkit/tmp-plans/goonix/too
 fi
 start=$(date +%s)
 set +e
-goonix_run_capped make -j1 check TESTS="$test_file" >"$scratch/run.log" 2>&1
+# `check' also runs the daemon regressions (check-local).  They are not this
+# file's result, and in a CXX run ./guix-daemon is the C++ daemon: a test of
+# the Haskell daemon among them waits for it until the time limit ends the run.
+goonix_run_capped env GOONIX_ONE_TEST_FILE=1 \
+  make -j1 check TESTS="$test_file" >"$scratch/run.log" 2>&1
 status=$?
 set -e
 end=$(date +%s)

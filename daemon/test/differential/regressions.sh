@@ -58,6 +58,12 @@
 set -uo pipefail
 root=${1:-$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)}
 here="$root/daemon/test/differential"
+# A run of one test file (daemon/test/gate-file.sh) reaches this through
+# check-local.
+if test -n "${GOONIX_ONE_TEST_FILE-}"; then
+  echo "SKIP: regressions (one test file is run; $here/regressions.sh runs them)"
+  exit 0
+fi
 rc=0
 run() { # name script...
   local name=$1; shift

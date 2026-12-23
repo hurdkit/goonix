@@ -36,6 +36,7 @@ cat > "$work/bin/make" <<MAKE
 #!/bin/sh
 # Stands for \`make check TESTS=tests/probe.sh': note the daemon under test.
 sed -n 2p "$tree/guix-daemon" >> "$work/tested"
+echo "\${GOONIX_ONE_TEST_FILE-not set}" >> "$work/asked"
 printf ':test-result: PASS\n' > "$tree/tests/probe.trs"
 : > "$tree/tests/probe.log"
 MAKE
@@ -47,10 +48,17 @@ check() { # what expected actual
   test "$2" = "$3" || { echo "FAIL: $1: expected \`$2', found \`$3'"; exit 1; }
 }
 
+# The daemon regressions must be left out of a run of one test file.
+regressions="$root/daemon/test/differential/regressions.sh"
+GOONIX_ONE_TEST_FILE=1 timeout 60 bash "$regressions" "$work/no-tree" > "$work/regressions.log" 2>&1 \
+  || { echo "FAIL: the regressions run although one test file is asked for:"; head -20 "$work/regressions.log"; exit 1; }
+check "nothing is run" 0 "$(grep -c '^=== regression' "$work/regressions.log")"
+
 # An HS run at an earlier build leaves that daemon in the slot.
 daemon GoonixziStore old "$tree/guix-daemon"
 gate HS
 check "the first HS run tests the tree's daemon" "# GoonixziStore old" "$(tested)"
+check "it asks for the one test file alone" 1 "$(tail -n 1 "$work/asked")"
 
 # The tree is rebuilt: a new Haskell daemon, and a C++ daemon in its slot.
 daemon GoonixziStore new "$tree/guix-daemon"
