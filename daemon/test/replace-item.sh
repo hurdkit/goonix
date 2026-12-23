@@ -22,3 +22,4 @@ goonix_run_capped ghc --make -threaded -rtsopts -O0 -XGHC2024 -XOverloadedString
 goonix_run_capped "${CC:-gcc}" -Wall -Wextra -o "$out/deny-renameat2" "$root/daemon/test/deny-renameat2.c"
 goonix_run_capped "$out/replace-item" exchange "$out/exchange"
 goonix_run_capped "$out/deny-renameat2" "$out/replace-item" move "$out/move"
+echo 'replace-item: PASS'
