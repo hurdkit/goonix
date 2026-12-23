@@ -49,7 +49,7 @@ import Goonix.Store.Files
 import Goonix.Store.Hash
 import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
-import Goonix.Store.Path (storePathToName)
+import Goonix.Store.Path (storePathToName, validateStoreName)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -2408,6 +2408,8 @@ prepareReferenceGraphs store work drv =
       where
         go [] = pure ()
         go (name:path:rest) = do
+          -- C++ startBuilder: checkStoreName on the file name.
+          either (throwIO . storeError) pure (validateStoreName name)
           let root = topLevelStorePath store path
           initial <- referenceClosure store root
           withOutputs <- foldM includeDerivationOutputs initial initial
