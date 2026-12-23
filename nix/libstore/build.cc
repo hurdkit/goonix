@@ -4512,6 +4512,9 @@ void LocalStore::buildPaths(const PathSet & drvPaths, BuildMode buildMode)
     startNest(nest, lvlDebug,
         std::format("building {}", showPaths(drvPaths)));
 
+    // goonix: a repair looks again at what was found good on this connection.
+    if (buildMode == bmRepair) pathContentsGoodCache.clear();
+
     Worker worker(*this);
 
     Goals goals;
@@ -4556,6 +4559,8 @@ void LocalStore::ensurePath(const Path & path)
 
 void LocalStore::repairPath(const Path & path)
 {
+    pathContentsGoodCache.clear(); // goonix: as in buildPaths
+
     Worker worker(*this);
     GoalPtr goal = worker.makeSubstitutionGoal(path, true);
     Goals goals{goal};

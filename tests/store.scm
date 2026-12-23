@@ -2152,12 +2152,45 @@ System: x86_64-linux~%"
     (and (equal? before (item-state item))
          (begin
            (damage item)
-           ;; The daemon remembers what it has hashed over a connection.
+           ;; A connection of its own, as `guix build --repair' has.
            (with-store other
              (set-build-options other #:use-substitutes? #f)
              (build-derivations other (list drv) (build-mode repair)))
            (and (= 1 (stat:mtime (lstat item)))
                 (equal? (third (item-state item)) (third before)))))))
+
+(test-assert "repair on the connection which built the item"
+  ;; The daemon remembers what it has found good over a connection; a repair
+  ;; has to look again.
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "damaged-after-the-build" bash
+                             '("-c" "printf %s \"$text\" > \"$out\"")
+                             #:sources (list bash)
+                             #:env-vars `(("text" . ,(random-text)))))
+           (item (derivation->output-path drv)))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (let* ((before    (item-state item))
+             (restored? (lambda ()
+                          (equal? (third (item-state item)) (third before))))
+             (repair    (lambda ()
+                          (build-derivations store (list drv)
+                                             (build-mode repair)))))
+        (and (begin                               ;built here
+               (damage item)
+               (repair)
+               (restored?))
+             (begin                               ;found good here
+               (damage item)
+               (repair)
+               (restored?))
+             (begin                               ;and when verifying
+               (damage item)
+               (verify-store store #:check-contents? #t #:repair? #t)
+               (restored?)))))))
 
 (test-assert "check and repair, output named in the environment only"
   (with-store store
@@ -2236,8 +2269,7 @@ printf 'lib %s' \"$text\" > \"$lib\"")
           (dynamic-wind
             (const #t)
             (lambda ()
-              ;; The source is gone.  A new connection: the daemon remembers
-              ;; what it has hashed over one.
+              ;; The source is gone.
               (with-http-server `((404 "gone"))
                 (with-store other
                   (set-build-options other #:use-substitutes? #f)
