@@ -73,6 +73,11 @@
 (define (built drv how)
   (list (says drv how) (traces drv "1 " (says drv how))))
 
+;; C++ inputsRealised, printed by a goal whose dependencies failed.
+(define (cannot drv count)
+  (string-append "cannot build derivation `" (derivation-file-name drv) "': "
+                 (number->string count) " dependencies couldn't be built"))
+
 (define (timed-out drv after)
   (list (string-append "building of `" (derivation-file-name drv)
                        "' timed out after " after)
@@ -119,7 +124,8 @@
          (top (drv "top" "echo > \"$out\"\n"
                    #:inputs (list (list dependency)))))
     (check "failed dependency" 100 (list top)
-           #:output (built dependency "failed with exit code 1")))
+           #:output (cons (cannot top 1)
+                          (built dependency "failed with exit code 1"))))
   (let ((a (drv "two-a" "exit 1\n"))
         (b (drv "two-b" "exit 2\n")))
     (check "keep going, two failures" 100 (list a b)
@@ -151,7 +157,22 @@
                    #:inputs (list (list upper)))))
     (check "keep going, failed dependency of a chain" 100 (list top)
            #:options '(#:keep-going? #t)
-           #:output (built bottom "failed with exit code 1")))
+           #:output (append (list (cannot lower 1) (cannot upper 1) (cannot top 1))
+                            (built bottom "failed with exit code 1"))))
+  (let* ((bottom (drv "plain-bottom" "exit 1\n"))
+         (lower (drv "plain-lower" "echo > \"$out\"\n"
+                     #:inputs (list (list bottom))))
+         (upper (drv "plain-upper" "echo > \"$out\"\n"
+                     #:inputs (list (list lower)))))
+    (check "failed dependency of a chain" 100 (list upper)
+           #:output (list (cannot lower 1) (cannot upper 1))))
+  (let* ((a (drv "pair-a" "exit 1\n"))
+         (b (drv "pair-b" "exit 2\n"))
+         (top (drv "pair-top" "echo > \"$out\"\n"
+                   #:inputs (list (list a) (list b)))))
+    (check "keep going, two failed dependencies" 100 (list top)
+           #:options '(#:keep-going? #t)
+           #:output (list (cannot top 2))))
   ;; The daemon runs with --cache-failures.
   (let ((again (drv "remembered" "exit 1\n")))
     (check "failure, first time" 100 (list again))

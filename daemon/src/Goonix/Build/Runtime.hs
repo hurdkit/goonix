@@ -10,6 +10,7 @@ module Goonix.Build.Runtime
   , runScheduled
   , runScheduledWithCancel
   , runScheduledShared
+  , runScheduledReporting
   , runScheduledCounted
   , spawnWorker
   ) where
@@ -68,6 +69,11 @@ data Runtime = Runtime
   -- ^ HS-12: the process-wide shared job limit, if this request runs under one.
   , rtRequested :: ![ByteString]
   -- ^ The jobs the client asked for.
+  , rtBlocked :: !(TVar (Set.Set ByteString))
+  -- ^ Blocked jobs not reported yet.
+  , rtReport :: !(ByteString -> Int -> IO ())
+  -- ^ A derivation that is not built because that many of its dependencies
+  -- failed.
   }
 
 -- The callback creates a newly discovered job, or adds its wanted outputs
@@ -77,14 +83,18 @@ runScheduled slots downloadSlots keepGoing discover initialSpecs = runScheduledW
 runScheduledWithCancel :: Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
 runScheduledWithCancel = runScheduledShared Nothing
 runScheduledShared :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
-runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs cancel =
-  runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel >> pure ()
+runScheduledShared = runScheduledReporting (\_ _ -> pure ())
+runScheduledReporting :: (ByteString -> Int -> IO ()) -> Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
+runScheduledReporting report shared slots downloadSlots keepGoing discover initialSpecs cancel =
+  runScheduledWith report shared slots downloadSlots keepGoing discover initialSpecs cancel >> pure ()
 
 -- | The deterministic count of pure scheduler work for a completed request.
 -- Production callers discard it; the pure suite uses it to reject growth from
 -- repeatedly rescanning every known job for each source completion.
 runScheduledCounted :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
-runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel = do
+runScheduledCounted = runScheduledWith (\_ _ -> pure ())
+runScheduledWith :: (ByteString -> Int -> IO ()) -> Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
+runScheduledWith report shared slots downloadSlots keepGoing discover initialSpecs cancel = do
   -- --max-jobs=0 limits builders.  A substituter still runs, one at a time
   -- (C++ SubstitutionGoal::tryToRun): with no build slots, downloads that have
   -- no slots of their own get one.
@@ -92,7 +102,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
   state <- foldM add (initialState (max 0 slots) downloadLimit keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
-    <*> newTVarIO Set.empty <*> pure (map jobId initialSpecs)
+    <*> newTVarIO Set.empty <*> pure (map jobId initialSpecs) <*> newTVarIO Set.empty <*> pure report
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
   finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
@@ -109,6 +119,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       let (next, actions) = step Tick state
       atomically $ writeTVar (rtState runtime) next
       forM_ actions (perform runtime)
+      reportBlocked runtime next
       event <- atomically $ do
         stopped <- readTVar (rtCancelled runtime)
         active <- readTVar (rtActive runtime)
@@ -159,6 +170,8 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           forM_ actions (perform runtime)
           unless (rtKeepGoing runtime) $ uninterruptibleMask_ $ do
             cancelActive runtime
+            forM_ (fromException exception :: Maybe GoalFailure) $ \_ ->
+              reportWaiting runtime next name
             -- Without keep-going C++ ends with the first goal asked for that
             -- fails, the failed one or one that needs it.
             throwIO $ case fromException exception of
@@ -215,6 +228,34 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
         Just job -> kind job == BuildJob && (status job == Waiting || status job == Running)
         Nothing -> False
 
+    -- C++ inputsRealised: with --keep-going a goal waits for all of its
+    -- dependencies before it says how many failed.
+    reportBlocked runtime state = do
+      blocked <- atomically (readTVar (rtBlocked runtime))
+      forM_ (Set.toList blocked) $ \name ->
+        forM_ (Map.lookup name (jobs state)) $ \job -> do
+          let ended = [fmap status (Map.lookup dependency (jobs state)) | dependency <- dependencies job]
+          when (all (`elem` map Just [Succeeded, Failed, Blocked]) ended) $ do
+            atomically $ modifyTVar' (rtBlocked runtime) (Set.delete name)
+            rtReport runtime name (length (filter (`elem` map Just [Failed, Blocked]) ended))
+
+    -- Without --keep-going C++ wakes the goals waiting for the failed one in
+    -- turn, one failed dependency each, until one the client asked for ends.
+    reportWaiting runtime state failed = above Set.empty [failed]
+      where
+        above seen level
+          | any (`elem` rtRequested runtime) level = pure ()
+          | otherwise = do
+              let waiting = [(name, kind job) | (name, job) <- Map.toList (jobs state),
+                    Set.notMember name seen, any (`elem` level) (dependencies job)]
+              tell waiting
+              unless (null waiting) $
+                above (Set.union seen (Set.fromList (map fst waiting))) (map fst waiting)
+        tell [] = pure ()
+        tell ((name, jobKind'):rest) = do
+          when (jobKind' == BuildJob) $ rtReport runtime name 1
+          unless (name `elem` rtRequested runtime) $ tell rest
+
     perform runtime (Start name) = do
       specs <- atomically $ readTVar (rtSpecs runtime)
       case Map.lookup name specs of
@@ -237,6 +278,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
             writeTVar (rtActive runtime) (Map.insert name (worker, done) active)
           putMVar start ()
     perform runtime (Fail name) = do
+      current <- atomically $ readTVar (rtState runtime)
+      when (fmap kind (Map.lookup name (jobs current)) == Just BuildJob) $
+        atomically $ modifyTVar' (rtBlocked runtime) (Set.insert name)
       let message = "build of `" <> name <> "' failed because an input failed"
       atomically $ writeTVar (rtFailures runtime) =<<
         Map.insert name (toException (GoalFailure message False False)) <$> readTVar (rtFailures runtime)

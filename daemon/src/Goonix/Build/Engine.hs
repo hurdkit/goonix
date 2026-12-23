@@ -89,7 +89,7 @@ import Foreign.Marshal.Utils (withMany)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek, pokeByteOff)
 import Goonix.Build.Sandbox
-import Goonix.Build.Runtime (GoalFailure (..), JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
+import Goonix.Build.Runtime (GoalFailure (..), JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledReporting)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
 import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withGoal, withSlot)
@@ -494,7 +494,11 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   -- A derivation job holds one of the request's slots while it finds out what
   -- it needs, so it gets one at a zero limit; buildWithHook refuses the builder.
   let jobSlots = if maxJobs == 0 && any isDerivation things then 1 else maxJobs
-  runScheduledShared shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
+  -- C++ inputsRealised.
+  let dependenciesFailed path count = traceError trace
+        ("cannot build derivation `" <> path <> "': " <> C.pack (show count)
+         <> " dependencies couldn't be built")
+  runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
 -- | C++ LocalStore::ensurePath: a SubstitutionGoal realises the substitute's
 -- references before the path itself.  Use the engine's DownloadJob rather than
