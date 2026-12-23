@@ -190,6 +190,9 @@ EXTRA_DIST += \
   daemon/test/differential/store-read-only-mount.scm \
   daemon/test/differential/reference-specifier.sh \
   daemon/test/differential/reference-specifier.scm \
+  daemon/test/differential/build-failure.sh \
+  daemon/test/differential/build-failure.scm \
+  daemon/test/differential/build-failure-hook.sh \
   daemon/test/differential/substitute-closure.sh \
   daemon/test/differential/substitute-closure.scm \
   daemon/test/differential/keep-valid-outputs.sh \

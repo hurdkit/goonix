@@ -6,6 +6,7 @@
 module Goonix.Build.Runtime
   ( JobSpec (..)
   , Outcome (..)
+  , GoalFailure (..)
   , runScheduled
   , runScheduledWithCancel
   , runScheduledShared
@@ -17,12 +18,13 @@ import Control.Applicative ((<|>))
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
 import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
-import Control.Exception (SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
+import Control.Exception (Exception, SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Data.Word (Word32)
 import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
 import Goonix.Build.Shared (Shared)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
@@ -35,6 +37,18 @@ data JobSpec = JobSpec
   }
 
 data Outcome a = Done | Need a deriving (Eq, Show)
+
+-- | A derivation goal that failed, as C++ done() records it
+-- (nix/libstore/build.cc).  The two flags are what Worker::exitStatus makes a
+-- failed request's status of.
+data GoalFailure = GoalFailure
+  { goalFailureMessage :: !ByteString
+  , goalFailurePermanent :: !Bool
+  -- ^ PermanentFailure, CachedFailure or InputRejected.
+  , goalFailureTimedOut :: !Bool
+  } deriving (Eq, Show)
+
+instance Exception GoalFailure
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 data Result = Result !ByteString !(Either SomeException (Outcome [Dependency]))
 
@@ -119,7 +133,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       failures <- Map.elems <$> atomically (readTVar (rtFailures runtime))
       case failures of
         [] -> pure state
-        exception:_ -> throwIO (if rtKeepGoing runtime then keepGoingError exception else originalError exception)
+        exception:_ -> throwIO $ case mapM fromException failures of
+          Just goals -> (originalError exception) { storeErrorStatus = exitStatus goals }
+          Nothing -> originalError exception
 
     handleResult runtime state (Result name result) = do
       atomically $ writeTVar (rtActive runtime) =<< Map.delete name <$> readTVar (rtActive runtime)
@@ -211,7 +227,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
     perform runtime (Fail name) = do
       let message = "build of `" <> name <> "' failed because an input failed"
       atomically $ writeTVar (rtFailures runtime) =<<
-        Map.insert name (toException (StoreError message 1)) <$> readTVar (rtFailures runtime)
+        Map.insert name (toException (GoalFailure message False False)) <$> readTVar (rtFailures runtime)
     perform _ (Finish _) = pure ()
     perform _ (ReportFailure _) = pure ()
 
@@ -235,9 +251,15 @@ spawnWorker work = do
   pure (worker, start, done)
 
 originalError :: SomeException -> StoreError
-originalError exception = case fromException exception of
-  Just stored -> stored
-  Nothing -> StoreError (C.pack (show exception)) 1
+originalError exception
+  | Just stored <- fromException exception = stored
+  | Just goal <- fromException exception = StoreError (goalFailureMessage goal) (exitStatus [goal])
+  | otherwise = StoreError (C.pack (show exception)) 1
 
-keepGoingError :: SomeException -> StoreError
-keepGoingError exception = (originalError exception) { storeErrorStatus = 100 }
+-- | C++ Worker::exitStatus (nix/libstore/build.cc): 101 when a build timed
+-- out, else 100 when one failed permanently, else 1.
+exitStatus :: [GoalFailure] -> Word32
+exitStatus goals
+  | any goalFailureTimedOut goals = 101
+  | any goalFailurePermanent goals = 100
+  | otherwise = 1

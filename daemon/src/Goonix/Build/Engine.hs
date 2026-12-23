@@ -32,7 +32,7 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.&.), (.|.))
@@ -73,10 +73,12 @@ import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError)
+import System.IO.Error (isDoesNotExistError, isUserError)
 import GHC.IO.Exception (IOErrorType (EOF, IllegalOperation), ioe_type, ioe_errno, ioe_description)
 import Foreign.C.Error (Errno (..), ePIPE)
 import Data.List (isInfixOf)
+import Data.Maybe (isJust, isNothing)
+import Data.Word (Word64)
 import System.Posix.Types (Fd (..), CUid (..), CGid (..))
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
@@ -86,7 +88,7 @@ import Foreign.Marshal.Utils (withMany)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import Goonix.Build.Sandbox
-import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
+import Goonix.Build.Runtime (GoalFailure (..), JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
 import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withGoal, withSlot)
@@ -648,7 +650,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         else pure False
       when failed $ do
         traceFailed trace drvPath "cached"
-        throwIO (storeError ("build of `" ++ C.unpack drvPath ++ "' failed previously (cached)"))
+        throwIO (GoalFailure (C.pack ("build of `" ++ C.unpack drvPath ++ "' failed previously (cached)")) True False)
       case config of
         -- C++ haveDerivation: with substitutes on, a substitution goal for
         -- every invalid output, which realises the output's missing
@@ -990,9 +992,14 @@ startHelper settings = \program -> startOffloadHook program (daemonSystem settin
 
 offloadFailed :: Settings -> Store -> BuildTrace -> ByteString -> Derivation -> HelperStatus -> IO a
 offloadFailed settings store trace drvPath drv status = do
-  let statusCode = case status of
-        HelperExited code | code `elem` [100, 101] -> fromIntegral code
-        _ -> 1
+  -- C++ buildDone: of a hook's exit statuses, 100 is a permanent failure and
+  -- 101 a timeout; any other is the hook's own failure.
+  let permanent = case status of
+        HelperExited 100 -> True
+        _ -> False
+      timedOut = case status of
+        HelperExited 101 -> True
+        _ -> False
       reason = case status of
         HelperExited 0 -> "failed to produce all outputs"
         HelperExited code -> "failed with exit code " ++ show code
@@ -1004,9 +1011,9 @@ offloadFailed settings store trace drvPath drv status = do
     HelperExited 100 -> traceFailed trace drvPath failure
     HelperExited 0 -> traceFailed trace drvPath failure
     _ -> pure ()
-  when (statusCode == 100 && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
+  when (permanent && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
     mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-  throwIO (StoreError (C.pack ("build of " ++ C.unpack drvPath ++ " failed: " ++ failure)) statusCode)
+  throwIO (GoalFailure (C.pack ("build of " ++ C.unpack drvPath ++ " failed: " ++ failure)) permanent timedOut)
 
 -- | The input paths of a derivation, matching C++ DerivationGoal::inputsRealised
 -- (nix/libstore/build.cc:1108-1125): the selected outputs of each DIRECT input
@@ -1209,7 +1216,12 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   work <- makeBuildDirectory store
   forM_ buildUser $ \user ->
     Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
-  prepareReferenceGraphs store work drv
+  -- C++ startBuilder: a derivation it cannot start as asked is rejected for
+  -- good (BuildError, InputRejected).
+  prepareReferenceGraphs store work drv `catch` \(StoreError message _) -> do
+    traceFailed trace drvPath ("0 " ++ C.unpack message)
+    unless (keepFailed settings) $ removeBuildDirectory work
+    throwIO (GoalFailure message True False)
   -- goonix: materialise the embedded builder files (__files) into the build
   -- directory and point $NIX_BUILD_TOP/<name> arguments at the HOST work path
   -- (C++ materialiseGoonixFiles uses tmpDirInSandbox, which equals tmpDir when
@@ -1246,11 +1258,10 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
     traceFailed trace drvPath ("1 " ++ builderFailure)
     when (mode == Normal && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
       mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-    -- C++ buildDone: a fixed-output failure is transient (status 1), any
-    -- other one permanent (status 100); neither is a timeout.
-    let exitStatus = if isFixedOutput drv then 1 else 100
+    -- C++ buildDone: a fixed-output failure is transient, any other one
+    -- permanent; neither is a timeout.
     if keepFailed settings then pure () else removeBuildDirectory work
-    throwIO (StoreError (C.pack ("build of `" ++ C.unpack drvPath ++ "' failed")) exitStatus)
+    throwIO (GoalFailure (C.pack ("build of `" ++ C.unpack drvPath ++ "' failed")) (not (isFixedOutput drv)) False)
   (readFd, writeFd) <- createPipe
   writeHandle <- fdToHandle writeFd
   readHandle <- fdToHandle readFd
@@ -1282,20 +1293,13 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
     restore (pure spawned) `onException` killBuilder pid)
     >>= \case
       Left (exception :: IOException) -> do
+        -- The daemon's own preparation failed, not the build (C++ SysError in
+        -- startBuilder): the error is the answer, and nothing is remembered.
         hClose writeHandle
         hClose readHandle
-        let errorText = if isDoesNotExistError exception then "No such file or directory"
-              else ioeGetErrorString exception
-            message = "while setting up the child process: in phase exec: getting status of `"
-              ++ C.unpack (builder drv) ++ "': " ++ errorText ++ "\n"
-            failure = "build of `" ++ C.unpack drvPath ++ "' failed"
-        writeLog logHandle (C.pack message)
         closeLog logHandle
-        traceFailed trace drvPath "builder failed"
-        when (mode == Normal && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
-          mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-        if keepFailed settings then pure () else removeBuildDirectory work
-        throwIO (StoreError (C.pack failure) 100)
+        unless (keepFailed settings) $ removeBuildDirectory work
+        throwIO exception
       Right spawned -> pure spawned
   traceStarted trace drvPath (platform drv) logPath childPid
   hClose writeHandle
@@ -1371,8 +1375,17 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           uninterruptibleMask_ $ forM_ redirected $ \path -> do
             registered <- isValidPath store path
             unless registered (deleteTree path)
-          let (message, status) = registrationFailure exception
-          buildFailed work (Just (message, status))
+          if isRejection exception
+            -- C++ BuildError from registerOutputs: OutputRejected, neither
+            -- permanent nor a timeout, and remembered like any failure.
+            then buildFailed work (rejection exception) False False True
+            else do
+              -- No failure of the build (C++ SysError, or a cancelled
+              -- request): the error passes through and nothing is remembered.
+              when (isNothing (fromException exception :: Maybe SomeAsyncException)) $
+                traceFailed trace drvPath ("1 " ++ show exception)
+              unless (keepFailed settings) $ removeBuildDirectory work
+              throwIO exception
         Right () -> pure ()
       removeBuildDirectory work
       traceSucceeded trace drvPath
@@ -1380,33 +1393,40 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       forM_ sandboxRoot $ \root -> do
         Files.setFileMode root 0o755
         deleteTree root
-      buildFailed work ((, 101) <$> timeoutReason)
+      case timeoutReason of
+        Just reason -> buildFailed work reason False True False
+        Nothing -> do
+          -- C++ buildDone: a build that fails with the disk all but full may
+          -- succeed later, so its failure is not a permanent one.
+          full <- anyM nearlyFull [storeDirectory store, work]
+          buildFailed work "builder failed" (not (isFixedOutput drv) && not full) False (not full)
   where
-    -- Output registration can fail after a successful builder.  It is not a
-    -- timeout, and its StoreError status must survive rather than becoming
-    -- the timeout status 101 (which would also disable the failure cache).
-    registrationFailure exception =
-      case fromException exception of
-        Just (StoreError message status) -> (C.unpack message, status)
-        Nothing -> (show exception, 1)
-    buildFailed work timeoutReason = do
-      let (failure, status) = case timeoutReason of
-            Just reason -> reason
-            Nothing -> ("builder failed", 1)
-          timedOut = status == 101
-          reason = "failed: " ++ failure
+    -- What the daemon's own checks of a build's outputs raise: StoreError, or
+    -- userError from the modules that have no store error.
+    isRejection exception = isJust (fromException exception :: Maybe StoreError)
+      || maybe False isUserError (fromException exception)
+    rejection exception = case fromException exception of
+      Just (StoreError message _) -> C.unpack message
+      Nothing -> show exception
+    nearlyFull path = B.useAsCString path $ \path' -> (/= 0) <$> c_less_free_than path' (8 * 1024 * 1024)
+    anyM check = foldM (\found item -> if found then pure True else check item) False
+    buildFailed work failure permanent timedOut remember = do
+      let reason = "failed: " ++ failure
       -- goonix: the C++ goal traces "@ build-failed drv - 1 e.msg()"
       -- (build.cc:1531), so the failure detail reaches the client's
       -- build-output port; the client matches (build-failed drv . _) and
       -- ignores the extra fields.  A bare "builder failed" hid why a CA
       -- output was rejected (deep-scan/opaque/placeholder diagnostics).
       traceFailed trace drvPath (if timedOut then "timeout" else "1 " ++ failure)
-      when (mode == Normal && not timedOut && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
+      when (mode == Normal && remember && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
         mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
       if keepFailed settings
         then pure ()
         else removeBuildDirectory work
-      throwIO (StoreError (C.pack ("build of " ++ C.unpack drvPath ++ " " ++ reason)) status)
+      throwIO (GoalFailure (C.pack ("build of " ++ C.unpack drvPath ++ " " ++ reason)) permanent timedOut)
+
+foreign import ccall unsafe "goonix_less_free_than"
+  c_less_free_than :: CString -> Word64 -> IO CInt
 
 foreign import ccall unsafe "goonix_spawn_sandbox"
   c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> IO CInt

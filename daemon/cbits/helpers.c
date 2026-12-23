@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/statvfs.h>
+#include <stdint.h>
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
@@ -241,6 +243,15 @@ int goonix_waitid_nowait(pid_t pid)
   }
   return 0;
 #endif
+}
+
+/* C++ buildDone: whether the file system of PATH has less than LIMIT bytes
+   free for the builds; false when that cannot be told. */
+int goonix_less_free_than(const char *path, uint64_t limit)
+{
+  struct statvfs st;
+  if (statvfs(path, &st) != 0) return 0;
+  return (uint64_t)st.f_bavail * st.f_bsize < limit;
 }
 
 int goonix_spawn_sandbox(const char *program, const char *plan,
