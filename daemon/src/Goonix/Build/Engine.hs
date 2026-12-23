@@ -1096,16 +1096,19 @@ offloadFailed settings store trace drvPath drv status = do
 -- when a transitive source is absent (a CI store keeps packages but not their
 -- sources) and (b) leaks undeclared build-time dependencies into the chroot.
 --
--- The builder's top-level store path is included for a non-builtin builder: the
--- Haskell sandbox (guix-sandbox.cc) mounts only this closure, with no whole-"/"
--- mount, so the builder executable must be in it.  C++ instead relies on the
--- builder being a declared input (Guix gexp->derivation declares guile-for-build).
+-- The builder is an input only where the derivation declares it, except for a
+-- resolved content-addressed goal, to which C++ goonixInputPaths
+-- (nix/libstore/build-ca.cc:147-155) adds the store item the builder's name is
+-- in.  A builder that is not there is therefore found by the child, with the
+-- sandbox as without it, and its failure is in the build log.
 derivationInputs :: Store -> ByteString -> Derivation -> IO (Set.Set ByteString)
 derivationInputs store drvPath current = do
-  let isBuiltin = "builtin:" `B.isPrefixOf` builder current
   inputs <- derivationInputPaths store drvPath current
-  pure (if isBuiltin then inputs
-    else Set.insert (topLevelStorePath store (builder current)) inputs)
+  let resolvedCa = goonixAddressed (Map.lookup "goonixAddressing" (environment current))
+        && resolvedDerivation (Map.lookup "goonixResolved" (environment current))
+  pure (if resolvedCa && (storeDirectory store <> "/") `B.isPrefixOf` builder current
+    then Set.insert (topLevelStorePath store (builder current)) inputs
+    else inputs)
 
 -- | The input paths exactly as C++ DerivationGoal::inputsRealised gathers them
 -- (nix/libstore/build.cc:1127-1145), before their closure: the selected
@@ -1306,7 +1309,12 @@ allOutputsValid :: Store -> Derivation -> IO Bool
 allOutputsValid store drv = and <$> mapM (isValidPath store . outputPath) (Map.elems (outputs drv))
 
 runBuilder :: Maybe UserPool -> Fd -> Store -> Settings -> BuildTrace -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
-runBuilder userPool rootFd store settings trace mode originalPath drvPath drv =
+runBuilder userPool rootFd store settings trace mode originalPath drvPath drv = do
+  -- C++ startBuilder takes the builder's base name for its first argument
+  -- before it sets anything up, and throws a plain Error for a name with no
+  -- slash in it: no build is started.
+  unless ("builtin:" `B.isPrefixOf` builder drv || C.elem '/' (builder drv)) $
+    throwIO (storeError ("invalid file name `" ++ C.unpack (builder drv) ++ "'"))
   case userPool of
     Nothing -> runBuilderWithUser Nothing rootFd store settings trace mode originalPath drvPath drv
     Just pool -> withBuildUser pool $ \user ->
