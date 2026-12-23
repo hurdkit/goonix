@@ -171,6 +171,30 @@
              #:beyond 'outside #:within 'empty #:reply read-string-list)
 (check-good "valid-derivers" 33 one-path real)
 
+;;;
+;;; Build requests: a path, or a derivation, "!" and outputs.
+;;;
+
+(define (build thing port)
+  (write-string-list (list thing) port)
+  (write-int 0 port))                           ;normal mode
+
+(check-paths "build" 9 build #:beyond 'outside)
+(check-good "build" 9 build real)
+(let ((drv (item-name "missing.drv")))
+  (for-each
+   (match-lambda
+     ((thing expected)
+      (check (format #f "build ~s" thing) expected
+             (request 9 (lambda (port) (build thing port))))))
+   `((,(string-append drv "!..") "can't begin with dot")
+     (,(string-append drv "!out,.hidden") "can't begin with dot")
+     (,(string-append drv "!a b") "invalid character")
+     (,(string-append drv "!../etc") outside)
+     (,(string-append missing "!out") "outputs requested for non-derivation")
+     (,(string-append missing "!") "outputs requested for non-derivation")
+     (,(string-append (in-store "..") "!out") invalid))))
+
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)
 (when (zero? failures)

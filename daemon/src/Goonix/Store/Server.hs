@@ -520,7 +520,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- job: an output job would otherwise hand an arbitrary string to the
     -- substituter, whose EOF is then reported as the client's error.  This is
     -- a StoreError, so handleConnection sends it and serves the next request.
-    mapM_ (\thing -> assertStorePathStrict store (B.takeWhile (/= 33) thing)) things
+    mapM_ (checkBuildThing store) things
     buildThingsWithCancel config rootFd store settings (buildTrace settings session client) things (if mode == 1 then Repair else if mode == 2 then Check else Normal) (waitForDisconnect client)
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
@@ -977,6 +977,19 @@ readArchiveChunk client = do
     Right value -> pure (fromIntegral value)
   bytes <- readExactly client (len + paddingLength len)
   pure (B.take len bytes)
+
+-- | C++ readStorePaths and parseDrvPathWithOutputs (derivations.cc): an item of
+-- a build request is a store path, or a derivation, '!' and the outputs wanted
+-- of it.
+checkBuildThing :: Store -> ByteString -> IO ()
+checkBuildThing store thing = do
+  _ <- assertStorePath store thing
+  let (path, selected) = B.break (== 33) thing
+  mapM_ (either (throwIO . storeError) pure . validateStoreName)
+    (filter (not . B.null) (C.split ',' (B.drop 1 selected)))
+  _ <- assertStorePathStrict store path
+  unless (B.null selected || ".drv" `B.isSuffixOf` path) $
+    throwIO (storeError ("outputs requested for non-derivation `" ++ C.unpack path ++ "'"))
 
 -- | C++ readStorePaths: every path of the list is in the store.  A goonix
 -- reserved name passes, as there.
