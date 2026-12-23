@@ -18,6 +18,7 @@
 
 (define-module (test-store)
   #:use-module (guix tests)
+  #:use-module (guix tests http)
   #:use-module (guix config)
   #:use-module (guix store)
   #:use-module (guix utils)
@@ -2217,6 +2218,36 @@ printf 'lib %s' \"$text\" > \"$lib\"")
         (build-derivations store (list drv))
         (and (valid-path? store lib)
              (equal? before (item-state out)))))))
+
+(test-assert "verify-store #:repair? reports a rebuild which fails"
+  (let ((text (random-text)))
+    (with-http-server `((200 ,text))
+      (with-store store
+        (let* ((drv  (derivation store "gone-at-the-source" "builtin:download"
+                                 '()
+                                 #:env-vars
+                                 `(("url" . ,(object->string (%local-url))))
+                                 #:hash-algo 'sha256
+                                 #:hash (gcrypt:sha256 (string->utf8 text))))
+               (item (derivation->output-path drv)))
+          (set-build-options store #:use-substitutes? #f)
+          (build-derivations store (list drv))
+          (damage item)
+          (dynamic-wind
+            (const #t)
+            (lambda ()
+              ;; The source is gone.  A new connection: the daemon remembers
+              ;; what it has hashed over one.
+              (with-http-server `((404 "gone"))
+                (with-store other
+                  (set-build-options other #:use-substitutes? #f)
+                  (not (verify-store other #:check-contents? #t
+                                     #:repair? #t)))))
+            (lambda ()
+              ;; Leave the store as the database says it is.
+              (when (file-exists? item)
+                (delete-file item))
+              (call-with-output-file item (cut display text <>)))))))))
 
 (test-assert "build multiple times"
   (with-store store

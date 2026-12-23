@@ -4567,10 +4567,12 @@ void LocalStore::repairPath(const Path & path)
            deriver, then rebuild the deriver. */
         Path deriver = queryDeriver(path);
         if (deriver != "" && isValidPath(deriver)) {
-            goals.clear();
-            goals.insert(worker.makeDerivationGoal(deriver, StringSet(), bmRepair));
+            // goonix: keep the goal, to ask it how the rebuild ended.
+            goal = worker.makeDerivationGoal(deriver, StringSet(), bmRepair);
+            goals = {goal};
             worker.run(goals);
-        } else
+        }
+        if (goal->getExitCode() != Goal::ecSuccess)
             throw Error(std::format("cannot repair path `{}'", path), worker.exitStatus());
     }
 }
