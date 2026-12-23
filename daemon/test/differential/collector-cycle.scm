@@ -1,8 +1,8 @@
 ;; The walk to the roots through paths that keep one another: see
 ;; collector-cycle.sh.  Each failed case is printed, and the script fails at the
 ;; end if there is any.
-(use-modules (guix store) (guix derivations) (ice-9 match)
-             (srfi srfi-1) (srfi srfi-34))
+(use-modules (guix store) (guix derivations) (guix tests)
+             (ice-9 match) (srfi srfi-1) (srfi srfi-34))
 
 (setvbuf (current-output-port) 'line)
 (define work (getenv "CYCLE_WORK"))
@@ -72,11 +72,18 @@
 ;; with two outputs, one of them rooted, keeps the other through the cycle they
 ;; make.
 (define (keep-case)
+  ;; The machine's own shell may lie outside the store, where no builder may be.
+  (define shell
+    (on-store
+     (lambda (store)
+       (add-to-store store "bash" #t "sha256"
+                     (search-bootstrap-binary "bash" "x86_64-linux")))))
   (define (build name)
     (match (on-store
             (lambda (store)
-              (let ((drv (derivation store name "/bin/sh"
-                                     (list "-c" "echo built > \"$out\""))))
+              (let ((drv (derivation store name shell
+                                     (list "-c" "echo built > \"$out\"")
+                                     #:sources (list shell))))
                 (build-derivations store (list drv))
                 (list (derivation-file-name drv)
                       (derivation->output-path drv)))))
@@ -88,8 +95,9 @@
   (define unbuilt
     (on-store (lambda (store)
                 (derivation-file-name
-                 (derivation store "cycle-unbuilt" "/bin/sh"
-                             (list "-c" "echo built > \"$out\""))))))
+                 (derivation store "cycle-unbuilt" shell
+                             (list "-c" "echo built > \"$out\"")
+                             #:sources (list shell))))))
   ;; The walk from this derivation takes its outputs in order.  It comes to
   ;; the output without a root first, leaves it again for the cycle, and only
   ;; then finds the root: that output is live all the same.  The names are
@@ -98,9 +106,10 @@
     (on-store
      (lambda (store)
        (let* ((drv (derivation store (format #f "cycle-two-outputs-~a" n)
-                               "/bin/sh"
+                               shell
                                (list "-c" "echo built > \"$out\"; \
 echo built > \"$lib\"")
+                               #:sources (list shell)
                                #:outputs '("out" "lib")))
               (outputs (sort (list (derivation->output-path drv "out")
                                    (derivation->output-path drv "lib"))

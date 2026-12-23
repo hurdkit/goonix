@@ -1,6 +1,7 @@
 ;; What a daemon keeps when it is not told: see collector-keep.sh.  Each failed
 ;; case is printed, and the script fails at the end if there is any.
-(use-modules (guix store) (guix derivations) (ice-9 match) (srfi srfi-34))
+(use-modules (guix store) (guix derivations) (guix tests)
+             (ice-9 match) (srfi srfi-34))
 
 (setvbuf (current-output-port) 'line)
 (define work (getenv "KEEP_WORK"))
@@ -16,6 +17,13 @@
     (false-if-exception (close-connection store))
     result))
 
+;; The machine's own shell may lie outside the store, where no builder may be.
+(define shell
+  (on-store
+   (lambda (store)
+     (add-to-store store "bash" #t "sha256"
+                   (search-bootstrap-binary "bash" "x86_64-linux")))))
+
 ;; A builder that the derivation names and its output does not: what stands for
 ;; a downloaded source.
 (define (build name)
@@ -23,8 +31,8 @@
           (lambda (store)
             (let* ((source (add-text-to-store store (string-append name ".sh")
                                               "echo built > \"$out\"\n"))
-                   (drv (derivation store name "/bin/sh" (list source)
-                                    #:sources (list source))))
+                   (drv (derivation store name shell (list source)
+                                    #:sources (list shell source))))
               (build-derivations store (list drv))
               (list source (derivation-file-name drv)
                     (derivation->output-path drv)))))
@@ -37,8 +45,9 @@
 (define unbuilt
   (on-store (lambda (store)
               (derivation-file-name
-               (derivation store "keep-unbuilt" "/bin/sh"
-                           (list "-c" "echo built > \"$out\""))))))
+               (derivation store "keep-unbuilt" shell
+                           (list "-c" "echo built > \"$out\"")
+                           #:sources (list shell))))))
 
 ;; Not the test's daemon: stop before anything is collected.
 (match unused
