@@ -252,7 +252,7 @@ listDirectorySorted :: RawFilePath -> IO [ByteString]
 listDirectorySorted path = sort <$> directoryEntries path
 
 -- | The content-addressed store path of an output (C++ contentAddressedPath).
-contentAddressedPath :: ByteString -> ByteString -> ByteString -> Hash -> [ByteString] -> ByteString
+contentAddressedPath :: ByteString -> ByteString -> ByteString -> Hash -> [ByteString] -> Either String ByteString
 contentAddressedPath store output name tree references =
   let bytes = contentDomain <> putBytes (hashDigest tree)
         <> put64 (fromIntegral (length references))
@@ -260,6 +260,6 @@ contentAddressedPath store output name tree references =
   in makeStorePath store ("goonix-content:" <> output) (sha256 bytes) name
 
 -- | The resolved-addressed store path of an output (C++ resolvedAddressedPath).
-resolvedAddressedPath :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
+resolvedAddressedPath :: ByteString -> ByteString -> ByteString -> ByteString -> Either String ByteString
 resolvedAddressedPath store output name resolvedBytes =
   makeStorePath store ("goonix-resolved:" <> output) (sha256 resolvedBytes) name

@@ -320,11 +320,11 @@ registerImported settings store addRoot nar tree magic path references deriver s
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
 contentAddressed store path narBytes nar references =
   let name = storePathToName (storeDirectory store) path
-      recursive = null references && path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
+      recursive = null references && Right path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
       flat = case nar of
         Regular _ contents ->
-          path == makeTextPath (storeDirectory store) name contents references
-            || (null references && path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
+          Right path == makeTextPath (storeDirectory store) name contents references
+            || (null references && Right path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
         _ -> False
   in recursive || flat
 

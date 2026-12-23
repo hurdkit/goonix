@@ -112,7 +112,7 @@ main = do
   writeTree probe content
   built <- treeHash probe
   deleteTree probe
-  let final = contentAddressedPath storeDir "out" "probe" built []
+  let final = either error id (contentAddressedPath storeDir "out" "probe" built [])
 
   -- 1. No existing item: finalise fresh, rename, created = True.
   outcome1 <- finalise store storeDir token "out" content

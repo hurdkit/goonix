@@ -5,7 +5,7 @@
 module Main (main) where
 
 import Control.Exception (bracket, throwIO)
-import Data.Either (fromRight)
+import Data.Either (fromRight, isLeft)
 import Control.Monad (forM_, unless)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -100,10 +100,10 @@ checkDerivations = do
 checkPaths :: IO ()
 checkPaths = do
   makeStorePath "/gnu/store" "source" (sha256 "hello") "hello"
-    @?= "/gnu/store/gsgncr9f5qhqm7hci473bfclgclwilxv-hello"
+    @?= Right "/gnu/store/gsgncr9f5qhqm7hci473bfclgclwilxv-hello"
   let digest = fromRight B.empty (decodeBase16 "00b55e2a318800d887e847f3466c4774b7e5a8d441ddc5c3a3549d0169ef8523")
   makeOutputPath "/gnu/store" "out" digest "jansson-2.15.0"
-    @?= "/gnu/store/m6c1rmqg66pl0ff30fimv5lpqbx9cws6-jansson-2.15.0"
+    @?= Right "/gnu/store/m6c1rmqg66pl0ff30fimv5lpqbx9cws6-jansson-2.15.0"
   storePathToName "/gnu/store" "/gnu/store/0123456789abcdfghijklmnpqrsvwxyz-name" @?= "name"
   forM_ [MD5, SHA1, SHA256, SHA512] $ \algorithm -> do
     let hash = hashBytes algorithm "abc"
@@ -112,6 +112,11 @@ checkPaths = do
           (sha256 ("fixed:out:" <> algorithmName algorithm <> ":" <> encodeBase16 hash <> ":")) "flat"
   makeTextPath "/gnu/store" "text" "contents" ["/gnu/store/b", "/gnu/store/a"]
     @?= makeTextPath "/gnu/store" "text" "contents" ["/gnu/store/a", "/gnu/store/b"]
+  -- No path is made from what is not a store name.
+  forM_ ["", ".x", "a/b", "a@", "a b", "a\0"] $ \name -> do
+    isLeft (makeStorePath "/gnu/store" "source" (sha256 "hello") name) @?= True
+    isLeft (makeTextPath "/gnu/store" name "contents" []) @?= True
+  isLeft (makeOutputPath "/gnu/store" "a/b" (sha256 "hello") "name") @?= True
 
 checkReferences :: IO ()
 checkReferences = do

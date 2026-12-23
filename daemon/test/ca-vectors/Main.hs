@@ -94,9 +94,9 @@ main = do
         empty = Hash SHA256 (decodeHex (field (head trees) "sha256"))
         references = sort [s | JStr s <- arr content "references"]
     check "shared content path vector"
-      (contentAddressedPath store "out" "hello" empty [] == field content "withoutReferences")
+      (contentAddressedPath store "out" "hello" empty [] == Right (field content "withoutReferences"))
     check "shared content path with sorted references vector"
-      (contentAddressedPath store "out" "hello" empty references == field content "withReferences")
+      (contentAddressedPath store "out" "hello" empty references == Right (field content "withReferences"))
 
     let resolved = lookupObj vectors "resolvedDerivation"
         bytes = field resolved "bytes"
@@ -104,9 +104,9 @@ main = do
       Left err -> die ("resolved derivation parse: " ++ err)
       Right parsed -> check "shared resolved derivation canonical bytes" (writeDerivation parsed == bytes)
     check "shared resolved-addressed path vector"
-      (resolvedAddressedPath store "out" "hello" bytes == field resolved "resolvedPath")
+      (resolvedAddressedPath store "out" "hello" bytes == Right (field resolved "resolvedPath"))
     check "shared resolved-addressed sibling path vector"
-      (resolvedAddressedPath store "lib" "hello-lib" bytes == field resolved "resolvedLibPath")
+      (resolvedAddressedPath store "lib" "hello-lib" bytes == Right (field resolved "resolvedLibPath"))
 
     let unresolved = lookupObj vectors "unresolvedDerivation"
         unresolvedBytes = field unresolved "bytes"

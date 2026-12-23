@@ -26,22 +26,25 @@ validateStoreName name
       Left ("invalid character `" ++ [C.index (B.singleton c) 0] ++ "' in name `" ++ C.unpack name ++ "'")
   | otherwise = Right ()
 
-makeStorePath :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
-makeStorePath store type' hash name =
+-- | Every path made from a name is made here, and no name that is not a store
+-- name makes one: C++ makeStorePath runs checkStoreName (store-api.cc).
+makeStorePath :: ByteString -> ByteString -> ByteString -> ByteString -> Either String ByteString
+makeStorePath store type' hash name = do
+  validateStoreName name
   let input = type' <> ":sha256:" <> encodeBase16 hash <> ":" <> store <> ":" <> name
       compressed = compressHash 20 (sha256 input)
-  in store <> "/" <> encodeBase32 compressed <> "-" <> name
+  pure (store <> "/" <> encodeBase32 compressed <> "-" <> name)
 
-makeOutputPath :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
+makeOutputPath :: ByteString -> ByteString -> ByteString -> ByteString -> Either String ByteString
 makeOutputPath store id' hash name = makeStorePath store ("output:" <> id') hash (name <> if id' == "out" then "" else "-" <> id')
 
-makeFixedOutputPath :: ByteString -> Bool -> HashAlgorithm -> ByteString -> ByteString -> ByteString
+makeFixedOutputPath :: ByteString -> Bool -> HashAlgorithm -> ByteString -> ByteString -> Either String ByteString
 makeFixedOutputPath store recursive algorithm hash name
   | algorithm == SHA256 && recursive = makeStorePath store "source" hash name
   | otherwise = makeStorePath store "output:out"
       (sha256 ("fixed:out:" <> (if recursive then "r:" else "") <> algorithmName algorithm <> ":" <> encodeBase16 hash <> ":")) name
 
-makeTextPath :: ByteString -> ByteString -> ByteString -> [ByteString] -> ByteString
+makeTextPath :: ByteString -> ByteString -> ByteString -> [ByteString] -> Either String ByteString
 makeTextPath store name contents references =
   makeStorePath store (B.intercalate ":" ("text" : sort references)) (sha256 contents) name
 

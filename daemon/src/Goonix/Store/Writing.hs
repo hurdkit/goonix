@@ -42,7 +42,7 @@ addNarToStore settings rootFd store name recursive algorithm dump = do
     Regular _ bytes -> pure bytes
     _ -> throwIO (storeError "regular file expected")
   let digest = hashBytes algorithm contents
-      destination = makeFixedOutputPath (storeDirectory store) recursive algorithm digest name
+  destination <- either (throwIO . storeError) pure (makeFixedOutputPath (storeDirectory store) recursive algorithm digest name)
   appendTempRoot rootFd destination
   valid <- isValidPath store destination
   if valid then pure destination else withPathLock destination $ do
@@ -71,12 +71,8 @@ addNarToStore settings rootFd store name recursive algorithm dump = do
 
 addTextToStore :: Settings -> Fd -> Store -> ByteString -> ByteString -> [ByteString] -> IO ByteString
 addTextToStore settings rootFd store name contents references = do
-  -- C++ checkStoreName runs inside makeStorePath (store-api.cc), which
-  -- computeStorePathForText calls, so an invalid name is rejected here with
-  -- "invalid character ..." before any path is computed or written.
-  either (throwIO . storeError) pure (validateStoreName name)
   mapM_ (assertStorePath store) references
-  let destination = makeTextPath (storeDirectory store) name contents references
+  destination <- either (throwIO . storeError) pure (makeTextPath (storeDirectory store) name contents references)
   appendTempRoot rootFd destination
   valid <- isValidPath store destination
   if valid then pure destination else withPathLock destination $ do

@@ -188,7 +188,7 @@ derivationOutputPaths store drvPath drv load
       Nothing -> Left "fixed-output derivation lacks out"
       Just out -> do
         (recursive, algorithm, digest) <- parseHashInfo out
-        pure (Map.singleton "out" (makeFixedOutputPath store recursive algorithm digest (derivationName drvPath)))
+        Map.singleton "out" <$> makeFixedOutputPath store recursive algorithm digest (derivationName drvPath)
   | otherwise = do
       h <- hashDerivationModulo (blankOutputPaths drv) load
       derivationOutputPathsWithHash store drvPath h drv
@@ -202,8 +202,8 @@ derivationOutputPathsWithHash store drvPath h drv
       Nothing -> Left "fixed-output derivation lacks out"
       Just out -> do
         (recursive, algorithm, digest) <- parseHashInfo out
-        pure (Map.singleton "out" (makeFixedOutputPath store recursive algorithm digest (derivationName drvPath)))
-  | otherwise = pure (Map.mapWithKey (\id' _ -> makeOutputPath store id' (hashDigest h) (derivationName drvPath)) (outputs drv))
+        Map.singleton "out" <$> makeFixedOutputPath store recursive algorithm digest (derivationName drvPath)
+  | otherwise = Map.traverseWithKey (\id' _ -> makeOutputPath store id' (hashDigest h) (derivationName drvPath)) (outputs drv)
   where
     derivationName path = B.take (B.length name - 4) name
       where name = storePathToName store path

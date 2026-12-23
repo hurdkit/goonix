@@ -135,7 +135,7 @@ makeFixtures store largeBytes fileCount = map fixture
   ]
   where
     fixture (name, tree) =
-      Expected (makeFixedOutputPath store True SHA256 (sha256 (encodeNar tree)) name) tree
+      Expected (either error id (makeFixedOutputPath store True SHA256 (sha256 (encodeNar tree)) name)) tree
     smallFile number =
       let name = C.pack ("file-" ++ printf "%05d" number)
       in (name, Regular (number `mod` 97 == 0)

@@ -492,20 +492,23 @@ checkGoonixDerivationOutputs store drvPath drv = do
         }
       provisionalBytes = writeDerivation tokenForm
       suffix output = if output == "out" then "" else "-" <> output
+  -- A token or placeholder path is not made by makeStorePath, which checks a
+  -- name; check all of them before one goes into any path.
+  mapM_ (validateStoreName . (name <>) . suffix) (Map.keys (outputs drv))
   forM_ (Map.toList (outputs drv)) $ \(output, out) -> do
     let path = outputPath out
         outName = name <> suffix output
     expected <- if not (B.null (outputHash out))
       then do
         (recursive, algorithm, digest) <- parseHashInfo out
-        pure (makeFixedOutputPath store recursive algorithm digest outName)
+        makeFixedOutputPath store recursive algorithm digest outName
       else case addressing of
         Content -> pure (if resolved
           then tokenPath store output outName
           else makePlaceholder store bytes output outName)
-        Resolved -> pure (if resolved
+        Resolved -> if resolved
           then resolvedAddressedPath store output outName provisionalBytes
-          else makePlaceholder store bytes output outName)
+          else pure (makePlaceholder store bytes output outName)
         Input -> Left ("goonix: input-addressed output `" ++ C.unpack output ++ "' reached CA validation")
     when (path /= expected) $
       Left ("goonix: output `" ++ C.unpack output ++ "' has incorrect path `" ++ C.unpack path
@@ -587,7 +590,8 @@ resolveDerivation store unresolvedPath unresolved realised = do
         then pure (output, out)
         else do
           let name = storePathToName store (outputPath (outputs unresolved Map.! output))
-          pure (output, out { outputPath = resolvedAddressedPath store output name pathBytes })
+          path <- either caError pure (resolvedAddressedPath store output name pathBytes)
+          pure (output, out { outputPath = path })
     _ -> pure (Map.toList (outputs marked))
   let resolved = syncEnv (marked { outputs = Map.fromList resolvedOutputs })
   either caError pure (checkResolvedDerivation store resolved)
@@ -642,7 +646,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
   (initialReferences, _) <- scanReferences physical referencePaths0
   built <- treeHash physical
   let namingReferences = Set.delete token initialReferences
-      final = contentAddressedPath storeDir output name built (Set.toList namingReferences)
+  final <- either caError pure (contentAddressedPath storeDir output name built (Set.toList namingReferences))
   addTempRoot final
   let referencePaths = final : referencePaths0
       oldHash = hashPart token

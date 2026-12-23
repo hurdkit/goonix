@@ -179,7 +179,7 @@ resolvedDerivationPath _rootFd store originalPath resolved = do
   let name0 = storePathToName (storeDirectory store) originalPath
       name = if ".drv" `B.isSuffixOf` name0 then B.dropEnd 4 name0 else name0
       references = Set.toList (inputSrcs resolved)
-  pure (makeTextPath (storeDirectory store) (name <> ".drv") (writeDerivation resolved) references)
+  either (throwIO . storeError) pure (makeTextPath (storeDirectory store) (name <> ".drv") (writeDerivation resolved) references)
 
 -- | C++ recordBuild: a signed permanent fact.  The resolved hash is recomputed
 -- from the stored resolved derivation, never client-supplied.
