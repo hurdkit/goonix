@@ -58,7 +58,11 @@
               #:outputs '("out" "doc") #:sources (list control-builder control-shell)))
 (guard (condition
         ((store-protocol-error? condition)
-         (unless (string-contains (store-protocol-error-message condition) "builder failed")
+         (unless (and (= 100 (store-protocol-error-status condition))
+                      (string=? (store-protocol-error-message condition)
+                                (string-append "build of `"
+                                               (derivation-file-name control-input)
+                                               "' failed")))
            (raise condition))
          (format #t "HS-6 missing requested output control: PASS~%")))
   (build-derivations control (list (cons (derivation-file-name control-input) "out")))

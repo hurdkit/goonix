@@ -6,9 +6,11 @@
 module Goonix.Build.Runtime
   ( JobSpec (..)
   , Outcome (..)
+  , GoalFailure (..)
   , runScheduled
   , runScheduledWithCancel
   , runScheduledShared
+  , runScheduledReporting
   , runScheduledCounted
   , spawnWorker
   ) where
@@ -17,12 +19,13 @@ import Control.Applicative ((<|>))
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
 import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
-import Control.Exception (SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
+import Control.Exception (Exception, SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Data.Word (Word32)
 import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
 import Goonix.Build.Shared (Shared)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
@@ -35,10 +38,23 @@ data JobSpec = JobSpec
   }
 
 data Outcome a = Done | Need a deriving (Eq, Show)
+
+-- | A derivation goal that failed, as C++ done() records it
+-- (nix/libstore/build.cc).  The two flags are what Worker::exitStatus makes a
+-- failed request's status of; the message is what C++ prints for the goal,
+-- which the request's answer does not repeat.
+data GoalFailure = GoalFailure
+  { goalFailureMessage :: !ByteString
+  , goalFailurePermanent :: !Bool
+  -- ^ PermanentFailure, CachedFailure or InputRejected.
+  , goalFailureTimedOut :: !Bool
+  } deriving (Eq, Show)
+
+instance Exception GoalFailure
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 data Result = Result !ByteString !(Either SomeException (Outcome [Dependency]))
 
-data RuntimeEvent = Cancelled | Finished | Progress Result | Stalled [ByteString]
+data RuntimeEvent = Cancelled | Finished | Progress Result | Blocking | Stalled [ByteString]
 
 data Runtime = Runtime
   { rtSpecs :: !(TVar (Map.Map ByteString JobSpec))
@@ -51,6 +67,13 @@ data Runtime = Runtime
   , rtShared :: !(Maybe Shared)
   , rtRestart :: !(TVar (Set.Set ByteString))
   -- ^ HS-12: the process-wide shared job limit, if this request runs under one.
+  , rtRequested :: ![ByteString]
+  -- ^ The jobs the client asked for.
+  , rtBlocked :: !(TVar (Set.Set ByteString))
+  -- ^ Blocked jobs not reported yet.
+  , rtReport :: !(ByteString -> Int -> IO ())
+  -- ^ A derivation that is not built because that many of its dependencies
+  -- failed.
   }
 
 -- The callback creates a newly discovered job, or adds its wanted outputs
@@ -60,14 +83,18 @@ runScheduled slots downloadSlots keepGoing discover initialSpecs = runScheduledW
 runScheduledWithCancel :: Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
 runScheduledWithCancel = runScheduledShared Nothing
 runScheduledShared :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
-runScheduledShared shared slots downloadSlots keepGoing discover initialSpecs cancel =
-  runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel >> pure ()
+runScheduledShared = runScheduledReporting (\_ _ -> pure ())
+runScheduledReporting :: (ByteString -> Int -> IO ()) -> Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO ()
+runScheduledReporting report shared slots downloadSlots keepGoing discover initialSpecs cancel =
+  runScheduledWith report shared slots downloadSlots keepGoing discover initialSpecs cancel >> pure ()
 
 -- | The deterministic count of pure scheduler work for a completed request.
 -- Production callers discard it; the pure suite uses it to reject growth from
 -- repeatedly rescanning every known job for each source completion.
 runScheduledCounted :: Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
-runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs cancel = do
+runScheduledCounted = runScheduledWith (\_ _ -> pure ())
+runScheduledWith :: (ByteString -> Int -> IO ()) -> Maybe Shared -> Int -> Maybe Int -> Bool -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> [JobSpec] -> IO () -> IO Integer
+runScheduledWith report shared slots downloadSlots keepGoing discover initialSpecs cancel = do
   -- --max-jobs=0 limits builders.  A substituter still runs, one at a time
   -- (C++ SubstitutionGoal::tryToRun): with no build slots, downloads that have
   -- no slots of their own get one.
@@ -75,7 +102,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
   state <- foldM add (initialState (max 0 slots) downloadLimit keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
-    <*> newTVarIO Set.empty
+    <*> newTVarIO Set.empty <*> pure (map jobId initialSpecs) <*> newTVarIO Set.empty <*> pure report
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
   finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
@@ -92,6 +119,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
       let (next, actions) = step Tick state
       atomically $ writeTVar (rtState runtime) next
       forM_ actions (perform runtime)
+      reportBlocked runtime next
       event <- atomically $ do
         stopped <- readTVar (rtCancelled runtime)
         active <- readTVar (rtActive runtime)
@@ -103,6 +131,9 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
               queued <- tryReadTQueue (rtQueue runtime)
               case queued of
                 Just result -> pure (Progress result)
+                -- A step blocks only the direct dependants of what failed;
+                -- those of the ones it blocked are for the next step.
+                Nothing | Map.null active, not (null actions) -> pure Blocking
                 Nothing | Map.null active -> pure (Stalled
                   [name | (name, job) <- Map.toList (jobs next),
                     status job == Waiting || status job == Running])
@@ -113,13 +144,17 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           throwIO (storeError "client disconnected during build")
         Finished -> finish runtime next
         Progress result -> handleResult runtime next result >>= dispatch runtime
+        Blocking -> dispatch runtime next
         Stalled waiting -> throwIO (storeError ("build cannot continue; waiting jobs: " <> C.unpack (C.intercalate ", " waiting)))
 
     finish runtime state = do
-      failures <- Map.elems <$> atomically (readTVar (rtFailures runtime))
-      case failures of
+      failures <- atomically (readTVar (rtFailures runtime))
+      case Map.elems failures of
         [] -> pure state
-        exception:_ -> throwIO (if rtKeepGoing runtime then keepGoingError exception else originalError exception)
+        exception:_ -> throwIO $ case mapM fromException (Map.elems failures) of
+          -- C++ buildPaths names the goals asked for that failed.
+          Just goals -> requestFailed [name | name <- rtRequested runtime, Map.member name failures] goals
+          Nothing -> originalError exception
 
     handleResult runtime state (Result name result) = do
       atomically $ writeTVar (rtActive runtime) =<< Map.delete name <$> readTVar (rtActive runtime)
@@ -135,7 +170,13 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           forM_ actions (perform runtime)
           unless (rtKeepGoing runtime) $ uninterruptibleMask_ $ do
             cancelActive runtime
-            throwIO (originalError exception)
+            forM_ (fromException exception :: Maybe GoalFailure) $ \_ ->
+              reportWaiting runtime next name
+            -- Without keep-going C++ ends with the first goal asked for that
+            -- fails, the failed one or one that needs it.
+            throwIO $ case fromException exception of
+              Just goal -> requestFailed [requestedNeeding next (rtRequested runtime) name] [goal]
+              Nothing -> originalError exception
           pure next
         Right Done -> do
           (next, actions) <- atomically $ do
@@ -187,6 +228,34 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
         Just job -> kind job == BuildJob && (status job == Waiting || status job == Running)
         Nothing -> False
 
+    -- C++ inputsRealised: with --keep-going a goal waits for all of its
+    -- dependencies before it says how many failed.
+    reportBlocked runtime state = do
+      blocked <- atomically (readTVar (rtBlocked runtime))
+      forM_ (Set.toList blocked) $ \name ->
+        forM_ (Map.lookup name (jobs state)) $ \job -> do
+          let ended = [fmap status (Map.lookup dependency (jobs state)) | dependency <- dependencies job]
+          when (all (`elem` map Just [Succeeded, Failed, Blocked]) ended) $ do
+            atomically $ modifyTVar' (rtBlocked runtime) (Set.delete name)
+            rtReport runtime name (length (filter (`elem` map Just [Failed, Blocked]) ended))
+
+    -- Without --keep-going C++ wakes the goals waiting for the failed one in
+    -- turn, one failed dependency each, until one the client asked for ends.
+    reportWaiting runtime state failed = above Set.empty [failed]
+      where
+        above seen level
+          | any (`elem` rtRequested runtime) level = pure ()
+          | otherwise = do
+              let waiting = [(name, kind job) | (name, job) <- Map.toList (jobs state),
+                    Set.notMember name seen, any (`elem` level) (dependencies job)]
+              tell waiting
+              unless (null waiting) $
+                above (Set.union seen (Set.fromList (map fst waiting))) (map fst waiting)
+        tell [] = pure ()
+        tell ((name, jobKind'):rest) = do
+          when (jobKind' == BuildJob) $ rtReport runtime name 1
+          unless (name `elem` rtRequested runtime) $ tell rest
+
     perform runtime (Start name) = do
       specs <- atomically $ readTVar (rtSpecs runtime)
       case Map.lookup name specs of
@@ -209,9 +278,12 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
             writeTVar (rtActive runtime) (Map.insert name (worker, done) active)
           putMVar start ()
     perform runtime (Fail name) = do
+      current <- atomically $ readTVar (rtState runtime)
+      when (fmap kind (Map.lookup name (jobs current)) == Just BuildJob) $
+        atomically $ modifyTVar' (rtBlocked runtime) (Set.insert name)
       let message = "build of `" <> name <> "' failed because an input failed"
       atomically $ writeTVar (rtFailures runtime) =<<
-        Map.insert name (toException (StoreError message 1)) <$> readTVar (rtFailures runtime)
+        Map.insert name (toException (GoalFailure message False False)) <$> readTVar (rtFailures runtime)
     perform _ (Finish _) = pure ()
     perform _ (ReportFailure _) = pure ()
 
@@ -235,9 +307,38 @@ spawnWorker work = do
   pure (worker, start, done)
 
 originalError :: SomeException -> StoreError
-originalError exception = case fromException exception of
-  Just stored -> stored
-  Nothing -> StoreError (C.pack (show exception)) 1
+originalError exception
+  | Just stored <- fromException exception = stored
+  | Just goal <- fromException exception = StoreError (goalFailureMessage goal) (exitStatus [goal])
+  | otherwise = StoreError (C.pack (show exception)) 1
 
-keepGoingError :: SomeException -> StoreError
-keepGoingError exception = (originalError exception) { storeErrorStatus = 100 }
+-- | C++ LocalStore::buildPaths: "build of `a', `b' failed", with the goals in
+-- the order of their names.
+requestFailed :: [ByteString] -> [GoalFailure] -> StoreError
+requestFailed names goals = StoreError
+  ("build of " <> C.intercalate ", " ["`" <> name <> "'" | name <- Set.toAscList (Set.fromList names)] <> " failed")
+  (exitStatus goals)
+
+-- | NAME itself when the client asked for it, else the first by name of the
+-- goals asked for that need it.
+requestedNeeding :: State -> [ByteString] -> ByteString -> ByteString
+requestedNeeding state requested name
+  | name `elem` requested = name
+  | otherwise = case filter needs (Set.toAscList (Set.fromList requested)) of
+      goal : _ -> goal
+      [] -> name
+  where
+    needs goal = Set.member name (reach Set.empty [goal])
+    reach seen [] = seen
+    reach seen (next : rest)
+      | Set.member next seen = reach seen rest
+      | otherwise = reach (Set.insert next seen)
+          (maybe [] dependencies (Map.lookup next (jobs state)) ++ rest)
+
+-- | C++ Worker::exitStatus (nix/libstore/build.cc): 101 when a build timed
+-- out, else 100 when one failed permanently, else 1.
+exitStatus :: [GoalFailure] -> Word32
+exitStatus goals
+  | any goalFailureTimedOut goals = 101
+  | any goalFailurePermanent goals = 100
+  | otherwise = 1

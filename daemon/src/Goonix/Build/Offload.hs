@@ -123,8 +123,8 @@ acceptOffload hook inputs outputs = do
 
 -- C++ watches fromAgent and builderOut concurrently.  Draining only fd 4
 -- would deadlock a helper that fills its stderr pipe before exiting.
-finishOffload :: Hook -> (ByteString -> IO ()) -> IO HelperStatus
-finishOffload hook emit = do
+finishOffload :: Hook -> (ByteString -> IO ()) -> (ByteString -> IO ()) -> IO HelperStatus
+finishOffload hook emit emitBuild = do
   agentDrained <- newEmptyMVar
   builderDrained <- newEmptyMVar
   _ <- forkFinally (drainFd (hookOutputFd hook)) (putMVar agentDrained)
@@ -143,7 +143,7 @@ finishOffload hook emit = do
   where
     drain handle = do
       bytes <- B.hGetSome handle 32768
-      unless (B.null bytes) $ emit bytes >> drain handle
+      unless (B.null bytes) $ emitBuild bytes >> drain handle
     -- The output fd is NON-BLOCKING (startOffloadHook), so fdRead throws EAGAIN
     -- whenever the pipe is momentarily empty — that is NOT EOF.  Treating it as
     -- EOF (the old `catch \_ -> pure B.empty`) stopped the drain early: everything

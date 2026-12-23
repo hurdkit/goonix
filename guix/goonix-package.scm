@@ -230,11 +230,13 @@ its own bin and libexec directories are those of this package."
                                 ;; lstat/fstat paths (util.cc, affinity.cc).
                                 (append '("HAVE_SCHED_H" "HAVE_STRSIGNAL"
                                           "HAVE_POSIX_FALLOCATE")
-                                        (if (target-linux?)
-                                            '("HAVE_SCHED_SETAFFINITY"
-                                              "HAVE_STATX" "HAVE_CLOSE_RANGE"
-                                              "HAVE_LINUX_CLOSE_RANGE_H")
-                                            '())))))
+                                        ;; Chosen on the host side: the build
+                                        ;; side has no 'target-linux?'.
+                                        '#$(if (target-linux?)
+                                               '("HAVE_SCHED_SETAFFINITY"
+                                                 "HAVE_STATX" "HAVE_CLOSE_RANGE"
+                                                 "HAVE_LINUX_CLOSE_RANGE_H")
+                                               '())))))
                   (invoke "g++" "-O2" "-std=c++20" "-DHAVE_CONFIG_H"
                           "-Ica-scan-build" "-I../nix/libutil"
                           "../nix/goonix-ca-scan.cc" "../nix/libutil/util.cc"

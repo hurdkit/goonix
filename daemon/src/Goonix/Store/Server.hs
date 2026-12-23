@@ -783,6 +783,7 @@ buildTrace settings session client = BuildTrace
   { traceStarted = \drv platform log pid -> emit ("@ build-started " <> drv <> " - " <> platform <> " " <> log <> " " <> C.pack (show pid))
   , traceSucceeded = \drv -> emit ("@ build-succeeded " <> drv <> " -")
   , traceFailed = \drv reason -> emit ("@ build-failed " <> drv <> " - " <> C.pack reason)
+  , traceError = \line -> writeSocket client (encodeInt stderrNext <> encodeString (line <> "\n"))
   , traceOutput = \bytes ->
       -- C++ handleChildOutput sends builder output to the client only when
       -- verbosity >= buildVerbosity (build.cc).  Sending it unconditionally
@@ -836,6 +837,7 @@ repairStorePath config session rootFd store settings emit cancel path = do
           { traceStarted = \_ _ _ _ -> pure ()
           , traceSucceeded = \_ -> pure ()
           , traceFailed = \_ _ -> pure ()
+          , traceError = \line -> emit (line <> "\n")
           , traceOutput = emit
           , traceHashMismatch = \_ _ _ _ -> pure ()
           , traceHolding = holding session

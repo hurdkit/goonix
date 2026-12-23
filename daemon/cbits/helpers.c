@@ -2,6 +2,9 @@
 #define _GNU_SOURCE
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <stdint.h>
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
@@ -25,16 +28,28 @@
 /* C++ closeMostFDs (nix/libutil/util.cc).  Builders may be spawned by
    different Haskell threads while another build owns its log pipe.  An
    unrelated inherited writer prevents EOF after this builder is reaped. */
-static void close_builder_fds(void)
+/* KEEP, when it is not -1, stays open.  MAX_FD is sysconf(_SC_OPEN_MAX), for a
+   caller between fork and exec, where sysconf is not to be called. */
+static void close_builder_fds_but(int keep, long max_fd)
 {
 #ifdef __linux__
 #ifdef SYS_close_range
-  if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
+  if (keep < 0) {
+    if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
+  } else if ((keep == 3 ||
+              syscall(SYS_close_range, 3U, (unsigned)keep - 1, 0) == 0) &&
+             syscall(SYS_close_range, (unsigned)keep + 1, ~0U, 0) == 0)
+    return;
 #endif
 #endif
+  for (long fd = STDERR_FILENO + 1; fd < max_fd; fd++)
+    if (fd != keep) close((int)fd);
+}
+
+static long builder_max_fd(void)
+{
   long max_fd = sysconf(_SC_OPEN_MAX);
-  if (max_fd < 0) max_fd = 1024;
-  for (long fd = STDERR_FILENO + 1; fd < max_fd; fd++) close((int)fd);
+  return max_fd < 0 ? 1024 : max_fd;
 }
 
 /* Write a short diagnostic without stdio allocation or a Haskell callback.
@@ -243,31 +258,136 @@ int goonix_waitid_nowait(pid_t pid)
 #endif
 }
 
-int goonix_spawn_sandbox(const char *program, const char *plan,
-                        int log_fd, gid_t host_kvm_gid, int *pid_out)
+/* C++ buildDone: whether the file system of PATH has less than LIMIT bytes
+   free for the builds; false when that cannot be told. */
+int goonix_less_free_than(const char *path, uint64_t limit)
 {
-  int pid = fork();
-  if (pid < 0) return -1;
-  if (pid == 0) {
-    /* Do not run Haskell between fork and exec.  Only this tiny C shim runs.
-       This value belongs to the sandbox's parent map writer, not the builder
-       environment: the plan parser reads it before replacing the environment. */
-    if (host_kvm_gid != (gid_t)-1) {
-      char text[64];
-      int n = snprintf(text, sizeof(text), "%u", (unsigned)host_kvm_gid);
-      if (n <= 0 || n >= (int)sizeof(text)) _exit(127);
-      if (setenv("GOONIX_HOST_KVM_GID", text, 1) < 0) _exit(127);
-    }
-    if (setpgid(0, 0) < 0) _exit(127);
-    if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
-      _exit(127);
-    close_builder_fds();
-    builder_signals();
-    execl(program, program, plan, (char *)NULL);
-    _exit(127);
+  struct statvfs st;
+  if (statvfs(path, &st) != 0) return 0;
+  return (uint64_t)st.f_bavail * st.f_bsize < limit;
+}
+
+/* A child is set up between fork and exec, where only async-signal-safe
+   functions may be called.  What fails there goes to the parent as the step
+   and the error number, over a pipe that a successful exec closes, and the
+   parent words it as C++ runChildSetup does (nix/libutil/spawn.cc). */
+enum spawn_step {
+  step_setsid, step_stdout, step_stderr, step_chdir, step_groups, step_gid,
+  step_uid, step_lstat, step_exec, step_relative, step_outside
+};
+
+struct spawn_failure { int step; int error; };
+
+static void fail_child(int report, int step)
+{
+  struct spawn_failure failure;
+  failure.step = step;
+  failure.error = errno;
+  while (write(report, &failure, sizeof(failure)) < 0 && errno == EINTR) { }
+  _exit(1);
+}
+
+/* The parent's end: whether the child reported a failure, in which case
+   MESSAGE holds C++'s line for it. */
+static int read_child_failure(int report, const char *program,
+                              const char *work_dir, char *message,
+                              size_t size, int *step)
+{
+  struct spawn_failure failure;
+  ssize_t count;
+  do count = read(report, &failure, sizeof(failure));
+  while (count < 0 && errno == EINTR);
+  close(report);
+  if (count != (ssize_t)sizeof(failure)) return 0;
+
+  const char *phase = "exec", *what = "", *operand = NULL, *after = "";
+  int system_error = 1;
+  switch (failure.step) {
+  case step_setsid: phase = "setsid"; what = "creating a new session"; break;
+  case step_stdout:
+    phase = "earlyIOSetup"; what = "cannot dup2 log fd into stdout fd"; break;
+  case step_stderr:
+    phase = "earlyIOSetup"; what = "cannot dup2 log fd into stderr fd"; break;
+  case step_chdir:
+    phase = "chdir"; what = "changing into"; operand = work_dir; break;
+  case step_groups:
+    phase = "setIDs"; what = "cannot set supplementary groups"; break;
+  case step_gid: phase = "setIDs"; what = "setgid failed"; break;
+  case step_uid: phase = "setIDs"; what = "setuid failed"; break;
+  case step_lstat: what = "getting status of"; operand = program; break;
+  case step_exec: what = "executing"; operand = program; break;
+  case step_relative:
+    what = "not an absolute path:"; operand = program; system_error = 0; break;
+  case step_outside:
+    what = "derivation builder"; operand = program;
+    after = " is outside the store"; system_error = 0; break;
   }
+  snprintf(message, size,
+    "while setting up the child process: in phase %s: %s%s%s%s%s%s%s\n",
+    phase, what, operand ? " `" : "", operand ? operand : "",
+    operand ? "'" : "", after, system_error ? ": " : "",
+    system_error ? strerror(failure.error) : "");
+  *step = failure.step;
+  return 1;
+}
+
+/* Start the sandbox helper.  0: it runs; 1: it could not be started, and
+   MESSAGE says why; -1: no child. */
+int goonix_spawn_sandbox(const char *program, const char *plan,
+                        int log_fd, gid_t host_kvm_gid, int *pid_out,
+                        char *message, size_t message_size)
+{
+  extern char **environ;
+  static const char variable[] = "GOONIX_HOST_KVM_GID=";
+  char kvm[sizeof(variable) + 24];
+  char **envp = environ, **copy = NULL;
+  /* This value belongs to the sandbox's parent map writer, not the builder
+     environment: the plan parser reads it before replacing the environment.
+     The environment is made here, not in the child. */
+  if (host_kvm_gid != (gid_t)-1) {
+    size_t count = 0, kept = 0;
+    while (environ[count]) count++;
+    copy = malloc((count + 2) * sizeof(*copy));
+    if (!copy) return -1;
+    for (size_t i = 0; i < count; i++)
+      if (strncmp(environ[i], variable, sizeof(variable) - 1) != 0)
+        copy[kept++] = environ[i];
+    snprintf(kvm, sizeof(kvm), "%s%u", variable, (unsigned)host_kvm_gid);
+    copy[kept++] = kvm;
+    copy[kept] = NULL;
+    envp = copy;
+  }
+  char *const argv[] = { (char *)program, (char *)plan, NULL };
+  long max_fd = builder_max_fd();
+  int report[2];
+  message[0] = '\0';
+  if (pipe2(report, O_CLOEXEC) < 0) { free(copy); return -1; }
+  int pid = fork();
+  if (pid < 0) {
+    close(report[0]);
+    close(report[1]);
+    free(copy);
+    return -1;
+  }
+  if (pid == 0) {
+    /* Do not run Haskell between fork and exec.  Only this tiny C shim runs. */
+    if (setpgid(0, 0) < 0) fail_child(report[1], step_setsid);
+    if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
+    if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
+    close_builder_fds_but(report[1], max_fd);
+    builder_signals();
+    execve(program, argv, envp);
+    fail_child(report[1], step_exec);
+  }
+  close(report[1]);
+  free(copy);
   *pid_out = pid;
-  return 0;
+  int step;
+  if (!read_child_failure(report[0], program, NULL, message, message_size,
+                          &step))
+    return 0;
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+  return 1;
 }
 
 int goonix_spawn_helper(const char *program, const char *argument,
@@ -444,30 +564,91 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
    setgroups, then setgid, then setuid, each verified.  Only this tiny C shim
    runs between fork and exec; no Haskell (threaded RTS).  When drop_ids is 0
    (no build user, unprivileged daemon) the child keeps the daemon's identity,
-   as C++ does when build-users-group is empty. */
-int goonix_spawn_builtin(const char *program, char *const argv[],
-                         char *const envp[], const char *work_dir,
+   as C++ does when build-users-group is empty.
+
+   0: the child runs, or it could not execute the program and MESSAGE holds the
+   line for its log, after which it exits with status 1 as a C++ child whose
+   exec phase failed does.  1: it failed before exec and MESSAGE says why.
+   -1: no child.
+
+   STORE is the store directory for a derivation's builder, NULL for the
+   program of a builtin one.  As in C++ execBuilderOrBuiltin, a builder's name
+   is canonicalised, the result must be in the store, and that is what is
+   executed. */
+int goonix_spawn_builtin(const char *program, const char *store,
+                         char *const argv[], char *const envp[],
+                         const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
-                         int *pid_out)
+                         int *pid_out, char *message, size_t message_size)
 {
+  long max_fd = builder_max_fd();
+  int report[2];
+  message[0] = '\0';
+  /* Decided here, as realpath is not for the child; the child reports it at
+     the point where C++ would. */
+  char *canonical = NULL;
+  int refusal = -1, refusal_error = 0;
+  if (store) {
+    size_t length = strlen(store);
+    if (program[0] != '/')
+      refusal = step_relative;
+    else if (!(canonical = realpath(program, NULL))) {
+      refusal = step_lstat;
+      refusal_error = errno;
+    } else if (strncmp(canonical, store, length) != 0 ||
+               canonical[length] != '/' || canonical[length + 1] == '\0')
+      refusal = step_outside;
+  }
+  if (pipe2(report, O_CLOEXEC) < 0) {
+    free(canonical);
+    return -1;
+  }
   pid_t pid = fork();
-  if (pid < 0) return -1;
+  if (pid < 0) {
+    close(report[0]);
+    close(report[1]);
+    free(canonical);
+    return -1;
+  }
   if (pid == 0) {
-    if (setpgid(0, 0) < 0) _exit(127);
-    if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
-      _exit(127);
-    close_builder_fds();
-    if (work_dir && chdir(work_dir) < 0) _exit(127);
+    struct stat status;
+    if (setpgid(0, 0) < 0) fail_child(report[1], step_setsid);
+    if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
+    if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
+    close_builder_fds_but(report[1], max_fd);
+    if (work_dir && chdir(work_dir) < 0) fail_child(report[1], step_chdir);
     if (drop_ids) {
-      if (setgroups((size_t)ngroups, groups) < 0) _exit(126);
-      if (setgid(gid) < 0 || getgid() != gid || getegid() != gid) _exit(126);
-      if (setuid(uid) < 0 || getuid() != uid || geteuid() != uid) _exit(126);
+      if (setgroups((size_t)ngroups, groups) < 0)
+        fail_child(report[1], step_groups);
+      if (setgid(gid) < 0 || getgid() != gid || getegid() != gid)
+        fail_child(report[1], step_gid);
+      if (setuid(uid) < 0 || getuid() != uid || geteuid() != uid)
+        fail_child(report[1], step_uid);
     }
     builder_signals();
-    execve(program, argv, envp);
-    _exit(127);
+    if (refusal >= 0) {
+      errno = refusal_error;
+      fail_child(report[1], refusal);
+    }
+    const char *executable = canonical ? canonical : program;
+    /* C++ canonicalises the builder before it executes it, and so words a
+       builder that is not there. */
+    if (stat(executable, &status) < 0) fail_child(report[1], step_lstat);
+    execve(executable, argv, envp);
+    fail_child(report[1], step_exec);
   }
+  close(report[1]);
   *pid_out = (int)pid;
-  return 0;
+  int step;
+  /* C++ names the canonical file where it has one. */
+  int failed = read_child_failure(report[0], canonical ? canonical : program,
+                                  work_dir, message, message_size, &step);
+  free(canonical);
+  if (!failed) return 0;
+  if (step == step_lstat || step == step_exec || step == step_relative ||
+      step == step_outside)
+    return 0;
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+  return 1;
 }

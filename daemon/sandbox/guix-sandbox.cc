@@ -139,10 +139,12 @@ constexpr uint64_t uname26Flag = 536870912;
 constexpr uint64_t allowAslrFlag = 1073741824;
 constexpr uint64_t oomSacrificeFlag = 2147483648;
 constexpr uint64_t dropAmbientFlag = 4294967296;
+/* The program is a derivation's builder, which has to be in the store. */
+constexpr uint64_t storeProgramFlag = 8589934592;
 constexpr uint64_t knownExtendedFlags = sandboxFlags | slirpNetworkFlag |
     isolateHostLoopbackFlag | ipv6NetworkFlag | hostIdentitiesFlag |
     devshmFlag | personalityFlag | linux32Flag | uname26Flag | allowAslrFlag |
-    oomSacrificeFlag | dropAmbientFlag;
+    oomSacrificeFlag | dropAmbientFlag | storeProgramFlag;
 
 class Error : public std::runtime_error {
 public:
@@ -828,7 +830,7 @@ void mountIntoSandbox(const Plan & plan, const Bytes & source,
     const Bytes destination = plan.root + target;
     struct stat status;
     if (lstat(source.c_str(), &status) == -1)
-        sysError("getting attributes of mount source " + source);
+        sysError("getting attributes of path `" + source + "'");
     if (S_ISDIR(status.st_mode)) {
         mkdirParents(destination);
     } else if (S_ISLNK(status.st_mode)) {
@@ -1305,8 +1307,31 @@ void execAction(Plan & plan)
         environment = envPointers.data();
     }
     std::vector<char *> arguments = stringPointers(plan.args);
-    execvpe(plan.program.c_str(), arguments.data(), environment);
-    sysError("executing " + plan.program);
+    Bytes program = plan.program;
+    if (plan.has(storeProgramFlag)) {
+        /* C++ execBuilderOrBuiltin: the builder's name is canonicalised, here
+           inside the chroot, the result must be in the store, and that is
+           what is executed. */
+        if (program.empty() || program[0] != '/')
+            throw Error("not an absolute path: `" + program + "'");
+        char * canonical = realpath(program.c_str(), nullptr);
+        if (canonical == nullptr)
+            sysError("getting status of `" + program + "'");
+        program = canonical;
+        free(canonical);
+        const Bytes prefix = plan.storeDirectory + "/";
+        if (program.size() <= prefix.size() ||
+            program.compare(0, prefix.size(), prefix) != 0)
+            throw Error("derivation builder `" + program +
+                        "' is outside the store");
+    }
+    /* C++ canonicalises the builder before it executes it, and so words a
+       builder that is not there. */
+    struct stat status;
+    if (stat(program.c_str(), &status) == -1)
+        sysError("getting status of `" + program + "'");
+    execvpe(program.c_str(), arguments.data(), environment);
+    sysError("executing `" + program + "'");
 }
 
 pid_t pidNamespaceChild = -1;
@@ -1402,7 +1427,8 @@ const std::vector<Phase> phases = {
     } catch (const std::exception & error) {
         stopSlirp();
         try {
-            Bytes message = "guix-sandbox: child setup";
+            /* The line of runChildSetup (nix/libutil/spawn.cc). */
+            Bytes message = "while setting up the child process";
             if (plan.phase < phases.size())
                 message += Bytes(": in phase ") + phases[plan.phase].label;
             message += ": ";
