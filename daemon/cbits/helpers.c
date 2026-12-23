@@ -161,13 +161,18 @@ static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
     if (end == entry->d_name || *end != '\0' || pid <= 1) continue;
     if (read_process_stat(entry->d_name, buffer, sizeof(buffer)) < 0)
       continue;
-    /* PID (NAME) STATE PPID PGRP, where NAME may hold anything. */
+    /* PID (NAME) STATE PPID PGRP and, fifteen fields on, the number of
+       threads, where NAME may hold anything.  State Z is that of the first
+       thread: a process has ended only when no other of its threads runs. */
     char *after = strrchr(buffer, ')');
     char state;
-    long parent, its_group;
+    long parent, its_group, threads = 1;
     if (after == NULL
-        || sscanf(after + 1, " %c %ld %ld", &state, &parent, &its_group) != 3
-        || state == 'Z' || state == 'X')
+        || sscanf(after + 1,
+                  " %c %ld %ld %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s"
+                  " %*s %*s %ld",
+                  &state, &parent, &its_group, &threads) < 3
+        || state == 'X' || (state == 'Z' && threads <= 1))
       continue;
 #ifdef __linux__
     if (!(uid == 0 ? its_group == group : process_of_user(entry->d_name, uid)))
