@@ -129,6 +129,7 @@ EXTRA_DIST += \
   daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
   daemon/test/at-exit.hs daemon/test/at-exit.sh \
   daemon/test/end-group.c daemon/test/end-group.sh \
+  daemon/test/spawn-group.c daemon/test/spawn-group.sh \
   daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \

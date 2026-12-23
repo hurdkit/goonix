@@ -66,10 +66,10 @@ import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError)
 import GHC.IO.Exception (IOErrorType (EOF), ioe_type)
-import System.Posix.Types (Fd (..), CUid (..), CGid (..), FileMode)
+import System.Posix.Types (Fd (..), CPid (..), CUid (..), CGid (..), FileMode)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
-import Foreign.C.Error (Errno (..), getErrno)
+import Foreign.C.Error (Errno (..), getErrno, throwErrnoIfMinus1_)
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (withArray, withArray0)
 import Foreign.Marshal.Utils (withMany)
@@ -1408,6 +1408,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
       throwIO (StoreError (C.pack ("build of " ++ C.unpack drvPath ++ " " ++ reason)) status)
 
+foreign import ccall unsafe "goonix_kill_builder"
+  c_kill_builder :: CPid -> IO CInt
+
 foreign import ccall unsafe "goonix_spawn_sandbox"
   c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> IO CInt
 
@@ -1666,8 +1669,7 @@ fixedOutputNetwork settings drv
         _ -> False) (C.lines contents))
 
 killBuilder :: Int -> IO ()
-killBuilder pid = signalProcessGroup sigKILL (fromIntegral pid) `catch` \exception ->
-  if isDoesNotExistError exception then pure () else throwIO exception
+killBuilder pid = throwErrnoIfMinus1_ "kill builder" (c_kill_builder (fromIntegral pid))
 
 waitForBuilder :: Settings -> Int -> IO ExitCode -> IORef POSIXTime -> IO (ExitCode, Maybe String)
 waitForBuilder settings pid wait lastOutput = do

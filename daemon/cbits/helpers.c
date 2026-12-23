@@ -382,6 +382,33 @@ int goonix_waitid_nowait(pid_t pid)
   return 0;
 }
 
+/* Also in the parent, so that the child has its group when the spawn returns,
+   whichever of the two runs first.  EACCES says that the child has run another
+   program, after it did this itself. */
+static void group_of_its_own(pid_t child)
+{
+  (void)setpgid(child, child);
+}
+
+/* End the builder PID, a child of this process, and its process group. */
+int goonix_kill_builder(pid_t pid)
+{
+  if (pid <= 1) {
+    errno = EPERM;
+    return -1;
+  }
+  if (kill(-pid, SIGKILL) == 0) return 0;
+  if (errno != ESRCH) return -1;
+  /* No group: the child itself, while it is not reaped and its number is
+     still its own. */
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | WNOHANG) < 0)
+    return 0;
+  if (kill(pid, SIGKILL) < 0 && errno != ESRCH) return -1;
+  return 0;
+}
+
 int goonix_spawn_sandbox(const char *program, const char *plan,
                         int log_fd, gid_t host_kvm_gid, int *pid_out)
 {
@@ -405,6 +432,7 @@ int goonix_spawn_sandbox(const char *program, const char *plan,
     execl(program, program, plan, (char *)NULL);
     _exit(127);
   }
+  group_of_its_own(pid);
   *pid_out = pid;
   return 0;
 }
@@ -601,6 +629,7 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
     execve(program, argv, envp);
     _exit(127);
   }
+  group_of_its_own(pid);
   *pid_out = (int)pid;
   return 0;
 }
