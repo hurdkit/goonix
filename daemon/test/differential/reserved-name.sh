@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Differential: a goonix reserved name (placeholder/self token) is refused by a
 # SINGLE-path operation (readStorePath/readStorePathStrict -> assertNotReserved)
-# but NOT by a SET operation (readStorePaths), in both daemons.  The Haskell
-# daemon keeps the connection after the refusal; C++ drops it (recorded in
+# but NOT by the queries about a list of outputs.  The Haskell daemon keeps the
+# connection after the refusal; C++ drops it (recorded in
 # STATUS.md).  The test requires "refused" from both, not a connection drop.
 # Usage: reserved-name.sh [DAEMON] [FIXTURE]
 set -euo pipefail

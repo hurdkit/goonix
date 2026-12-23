@@ -1,0 +1,134 @@
+;; A request that carries a store path refuses a string that is not one, and
+;; refuses it as the C++ daemon does.  Both daemons must pass.  Each failed case
+;; is printed, and the script fails at the end if there is any.
+(use-modules (guix store) (guix serialization)
+             (rnrs bytevectors) (rnrs io ports)
+             (ice-9 match) (srfi srfi-34))
+
+(setvbuf (current-output-port) 'line)
+;; A daemon that ends a connection is one of the answers looked at.
+(sigaction SIGPIPE SIG_IGN)
+
+(define (connect)
+  (let ((store (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+    (set-build-options store #:use-substitutes? #f)
+    store))
+
+(define process-stderr (@@ (guix store) process-stderr))
+
+;; Send operation OP on STORE, its arguments written by WRITE-ARGUMENTS.  Return
+;; the daemon's error message, or a list of what READ-REPLY reads.  DATA is the
+;; port the daemon reads from or writes to during the request.
+(define (send store op write-arguments read-reply data)
+  (let ((port (store-connection-socket store)))
+    (guard (c ((store-protocol-error? c) (store-protocol-error-message c))
+              (else (format #f "the connection broke: ~s" c)))
+      (write-int op port)
+      (write-arguments port)
+      (force-output port)
+      (let loop ()
+        (unless (process-stderr store data)
+          (loop)))
+      (list (read-reply port)))))
+
+;; A connection for each request: the C++ daemon ends one on which it could not
+;; read a request.
+(define* (request op write-arguments
+                  #:optional (read-reply (const #t)) data)
+  (let* ((store (connect))
+         (result (send store op write-arguments read-reply data)))
+    (false-if-exception (close-connection store))
+    result))
+
+(define cases 0)
+(define failures 0)
+
+(define (check what expected result)
+  (set! cases (+ cases 1))
+  (unless (match expected
+            ('invalid (and (string? result)
+                           (string-contains result "is not a valid store path")))
+            ('outside (and (string? result)
+                           (string-contains result "is not in the store")))
+            ('empty (member result '((0) (()))))
+            ('accepted (pair? result))
+            (text (and (string? result) (string-contains result text))))
+    (set! failures (+ failures 1))
+    (format #t "FAIL ~a: expected ~a, got ~s~%" what expected result)))
+
+(define zeros (make-string 32 #\0))
+(define (in-store name) (string-append (%store-prefix) "/" name))
+(define (item-name name) (in-store (string-append zeros "-" name)))
+(define missing (item-name "missing"))  ;well formed, and not there
+
+;; Not in the store: another directory, a second component, no name at all.
+(define outside
+  (list "/etc/passwd" (string-append missing "/second") (in-store "")))
+;; In the store, but no item's name.
+(define malformed
+  (list (in-store "..") (in-store ".") (in-store ".links") (in-store "trash")
+        (in-store "short-name") (in-store zeros) (item-name "")
+        (item-name ".hidden") (item-name "a b") (item-name "a@b")
+        (item-name "a\nb")))
+
+;; Operation OP with the arguments (WRITE PATH PORT) writes, for every string.
+(define* (check-paths name op write #:key (beyond 'invalid) (within 'invalid)
+                      (reply (const #t)))
+  (define (one expected)
+    (lambda (path)
+      (check (format #f "~a ~s" name path) expected
+             (request op (lambda (port) (write path port)) reply))))
+  (for-each (one beyond) outside)
+  (for-each (one within) malformed))
+
+;; The same request with a good path goes through: it is written as the daemon
+;; expects it.
+(define* (check-good name op write path #:optional (reply (const #t))
+                     (expected 'accepted) data)
+  (check (format #f "~a of a good path" name) expected
+         (request op (lambda (port) (write path port)) reply data)))
+
+(define store (connect))
+(define real (add-text-to-store store "strict-paths" "here"))
+
+;;;
+;;; Lists of paths.
+;;;
+
+(define (path-list path port)
+  (write-string-list (list path) port))
+
+(define (collect action)
+  (lambda (path port)
+    (write-int action port)
+    (write-string-list (list path) port)
+    (write-int 0 port)                          ;ignore liveness
+    (write-long-long (- (expt 2 64) 1) port)    ;how much to free
+    (write-int 0 port)
+    (write-int 0 port)
+    (write-int 0 port)))
+
+(define (text-with-reference path port)
+  (write-string "strict-paths-reference" port)
+  (write-string "text" port)
+  (write-string-list (list path) port))
+
+(check-paths "delete-paths" 20 (collect 3))
+(check "live paths, given <store>/.." 'invalid
+       (request 20 (lambda (port) ((collect 0) (in-store "..") port))))
+(check-good "live paths" 20 (collect 0) real)
+(check-paths "substitutable-path-info" 30 path-list)
+(check-good "substitutable-path-info" 30 path-list missing read-int 'empty)
+(check-paths "substitutable-paths" 32 path-list)
+(check-good "substitutable-paths" 32 path-list missing read-string-list 'empty)
+(check-paths "valid-paths" 31 path-list
+             #:beyond 'outside #:within 'empty #:reply read-string-list)
+(check-good "valid-paths" 31 path-list real read-string-list)
+(check-paths "add-text-to-store, reference" 8 text-with-reference)
+(check-good "add-text-to-store, reference" 8 text-with-reference real)
+
+(close-connection store)
+(format #t "strict-paths: ~a cases, ~a failed~%" cases failures)
+(when (zero? failures)
+  (display "strict-paths: PASS\n"))
+(exit (if (zero? failures) 0 1))

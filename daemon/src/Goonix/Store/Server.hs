@@ -25,6 +25,7 @@ import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, 
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
+import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -54,7 +55,7 @@ import Goonix.Store.Wire
 import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
 import Goonix.Store.Path (validateStoreName)
-import Goonix.Store.Ca (assertNotReserved)
+import Goonix.Store.Ca (assertNotReserved, isReservedStorePath)
 import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuildGraphWithLog, goonixRecordFields)
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
@@ -532,7 +533,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   8 -> do
     name <- readStringSocket client
     contents <- readStringSocket client
-    references <- readStorePathsSocket client
+    references <- readStorePathsStrict store client
     settings <- readIORef settingsRef
     path <- addTextToStore settings rootFd store name contents references
     writeFrame client stderrLast
@@ -572,7 +573,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
     action <- readIntSocket client
-    paths <- readStorePathsSocket client
+    paths <- readStringsSocket client
     ignoreLiveness <- readIntSocket client
     minFreed <- readWord64Socket client
     _obsolete1 <- readIntSocket client
@@ -580,6 +581,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       _obsolete2 <- readIntSocket client
       _obsolete3 <- readIntSocket client
       pure ()
+    -- C++ readStorePathsStrict, whatever the action.  Only after the whole
+    -- request is read, so that a refusal leaves nothing of it behind.
+    mapM_ (assertStorePathStrict store) paths
     when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
     settings <- readIORef settingsRef
     -- A client that goes away mid-collection ends it, as in C++ (the
@@ -642,7 +646,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   23 -> queryAll $ \_ -> encodeStrings <$> queryAllValidPaths store
   24 -> queryAll $ \_ -> encodeStrings <$> queryFailedPaths store
   25 -> do
-    paths <- readStorePathsSocket client
+    -- Not store paths: "*" stands for all of them (C++ readStrings).
+    paths <- readStringsSocket client
     clearFailedPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
@@ -665,19 +670,19 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeBool (path `elem` result))
   30 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     infos <- if settingBool "build-use-substitutes" False settings
       then substitutableInfos config settings (stderrEmit client) paths else pure []
     writeFrame client stderrLast
     writeSocket client (encodeInt (fromIntegral (length infos)) <> foldMap encodeInfo infos)
   31 -> do
-    paths <- readStorePathsSocket client
+    paths <- readStorePathsSocket store client
     result <- queryValidPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeStrings result)
   32 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     result <- if settingBool "build-use-substitutes" False settings
       then substitutablePaths config settings (stderrEmit client) paths else pure []
@@ -960,8 +965,36 @@ readArchiveChunk client = do
   bytes <- readExactly client (len + paddingLength len)
   pure (B.take len bytes)
 
-readStorePathsSocket :: Socket -> IO [ByteString]
-readStorePathsSocket = readStringsSocket
+-- | C++ readStorePaths: every path of the list is in the store.  A goonix
+-- reserved name passes, as there.
+readStorePathsSocket :: Store -> Socket -> IO [ByteString]
+readStorePathsSocket store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePath store) paths
+  pure paths
+
+-- | C++ readStorePathsStrict: every path of the list names a store item.
+readStorePathsStrict :: Store -> Socket -> IO [ByteString]
+readStorePathsStrict store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+
+-- | The list of a substitutability query: 'readStorePathsStrict', but a goonix
+-- reserved name is left out rather than refused.  A client's build plan asks
+-- about every output of its inputs, and the output of an addressed derivation
+-- has such a name until it is built.  Nothing substitutes it, so no
+-- substituter is asked.
+readSubstitutablePaths :: Store -> Socket -> IO [ByteString]
+readSubstitutablePaths store client = do
+  paths <- filter (not . reservedItem) <$> readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+  where
+    directory = storeDirectory store
+    reservedItem path = isRight (storePath store path)
+      && isReservedStorePath directory path
+      && isRight (validateStoreName (B.drop (B.length directory + 34) path))
 
 -- | C++ readStorePath (store-api.cc:337): read one store path, asserting the
 -- store prefix AND that it is not a goonix reserved name (placeholder/self
