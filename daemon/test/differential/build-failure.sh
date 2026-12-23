@@ -47,9 +47,12 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
+# The "sandbox-log" scenario runs the log limit again with sandboxed builders.
+chroot_option=--disable-chroot
+if test "$BUILD_FAILURE_SCENARIO" = sandbox-log; then chroot_option=; fi
 # The daemon runs its build hook as the guix program (C++ settings.guixProgram).
 goonix_start_capped "$root/pre-inst-env" env GUIX="$root/daemon/test/differential/build-failure-hook.sh" \
-  TMPDIR="$fixture/s/tmp" "$daemon" --disable-chroot --no-substitutes --cache-failures \
+  TMPDIR="$fixture/s/tmp" "$daemon" $chroot_option --no-substitutes --cache-failures \
   --listen="$GUIX_DAEMON_SOCKET" >"$fixture/s/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
@@ -61,7 +64,8 @@ if test "$BUILD_FAILURE_SCENARIO" = main; then
   if unshare --user --map-root-user --mount true 2>/dev/null; then
     BUILD_FAILURE_SCENARIO=disk unshare --user --map-root-user --mount \
       "$0" "$daemon" "$fixture/disk"
+    BUILD_FAILURE_SCENARIO=sandbox-log "$0" "$daemon" "$fixture/sandbox"
   else
-    echo 'SKIP: the full-disk scenario (no user namespaces)'
+    echo 'SKIP: the full-disk and sandboxed scenarios (no user namespaces)'
   fi
 fi

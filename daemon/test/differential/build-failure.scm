@@ -184,6 +184,47 @@
                             "@ hook-failed " (derivation-file-name d) " - 9 "
                             (says d "failed due to signal 9 (Killed)")))))))
 
+;; C++ handleChildOutput: a builder whose output passes build-max-log-size is
+;; killed, and that counts as a timeout.
+(define (too-long-a-log drv)
+  (list (string-append "building of `" (derivation-file-name drv)
+                       "' killed after writing more than 1000 bytes of log output")
+        (traces drv "timeout")))
+
+(define (log-cases)
+  (define chatter
+    (string-append
+     "i=0; while test $i -lt 200; do"
+     " echo 0123456789012345678901234567890123456789; i=$((i+1)); done\n"
+     "echo > \"$out\"\n"))
+  (let ((d (drv "log-over" chatter)))
+    (check "log over the limit" 101 (list d) #:options '(#:max-log-size 1000)
+           #:output (too-long-a-log d))
+    (let ((registered? (valid-path? store (derivation->output-path d))))
+      (format #t "log over the limit, output not registered: ~a~%"
+              (if registered? "FAIL" "pass"))
+      (when registered?
+        (set! failures (cons "log over the limit, output registered" failures)))))
+  ;; The time limit only ends the run against a daemon without the log limit.
+  (let ((d (drv "log-over-then-busy"
+                (string-append chatter "while :; do :; done\n"))))
+    (check "log over the limit, builder goes on" 101 (list d)
+           #:options '(#:max-log-size 1000 #:timeout 10)
+           #:output (too-long-a-log d)))
+  (let ((d (drv "log-within" chatter #:env-vars '(("within" . "1")))))
+    (call-with-values (lambda () (attempt (list d) '(#:max-log-size 100000)))
+      (lambda (status message text)
+        (let ((ok (= status 0)))
+          (format #t "log within the limit: ~a (status ~a)~%"
+                  (if ok "pass" "FAIL") status)
+          (unless ok
+            (format #t "  got message ~s; output:~%~a~%" message text)
+            (set! failures (cons "log within the limit" failures)))))))
+  (let ((d (drv "h-hook-log" "echo > \"$out\"\n")))
+    (check "build hook over the log limit" 101 (list d)
+           #:options '(#:offload? #t #:max-log-size 1000)
+           #:output (too-long-a-log d))))
+
 (define (disk-cases)
   (let ((full (drv "disk-full" "exit 1\n")))
     (check "failure with the disk full" 1 (list full)
@@ -194,7 +235,9 @@
            #:output (built full "failed with exit code 1"))))
 
 (define scenario (getenv "BUILD_FAILURE_SCENARIO"))
-(if (string=? scenario "disk") (disk-cases) (main-cases))
+(cond ((string=? scenario "disk") (disk-cases))
+      ((string=? scenario "sandbox-log") (log-cases))
+      (else (main-cases) (log-cases)))
 (close-connection store)
 (if (null? failures)
     (format #t "failed builds, ~a: PASS~%" scenario)

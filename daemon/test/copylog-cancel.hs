@@ -76,7 +76,7 @@ closedUnderReaderIsQuiet = do
   lastOutput <- newIORef =<< getPOSIXTime
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4242 False readHandle logWriter (traceWith (const (pure ()))) lastOutput)
+    result <- try (copyLog 4242 False readHandle logWriter (traceWith (const (pure ()))) lastOutput (const (pure True)))
     putMVar done (result :: Either SomeException ())
   threadDelay 200000
   hPutStr writeHandle "builder says hi\n"
@@ -114,7 +114,7 @@ brokenPipeTraceIsQuiet = do
   let emit _ = B.hPutStr deadHandle "trace frame\n" >> hFlush deadHandle
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4243 False readHandle logWriter (traceWith emit) lastOutput)
+    result <- try (copyLog 4243 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)))
     putMVar done (result :: Either SomeException ())
   hPutStr writeHandle "builder says hi\n"
   hFlush writeHandle
@@ -147,7 +147,7 @@ realReadErrorStaysVisible = do
   let emit _ = B.hPutStr fullHandle "trace frame\n" >> hFlush fullHandle
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4244 False readHandle logWriter (traceWith emit) lastOutput)
+    result <- try (copyLog 4244 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)))
     putMVar done (result :: Either SomeException ())
   hPutStr writeHandle "builder says hi\n"
   hFlush writeHandle

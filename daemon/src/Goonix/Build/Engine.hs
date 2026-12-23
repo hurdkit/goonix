@@ -908,10 +908,18 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                     acceptOffload hook inputs outputPaths
                     bracket (openLog settings logPath) closeLog $ \logHandle -> do
                       outputLock <- newMVar ()
+                      (admit, logPassed) <- newLogLimit settings (killBuilder (fromIntegral (hookPid hook)))
                       let emit bytes = withMVar outputLock $ \_ -> writeLog logHandle bytes >> traceOutput trace bytes
-                      status <- finishOffload hook emit
+                          built bytes = admit bytes >>= \within -> when within (emit bytes)
+                      status <- finishOffload hook emit built
                       valid <- and <$> mapM (isValidPath store) outputPaths
-                      case (status, valid) of
+                      passed <- logPassed
+                      if passed then do
+                        let message = C.pack (logLimitMessage settings drvPath)
+                        traceError trace message
+                        traceFailed trace drvPath "timeout"
+                        throwIO (GoalFailure message False True)
+                      else case (status, valid) of
                         (HelperExited 0, True) -> traceSucceeded trace drvPath
                         _ -> offloadFailed settings store trace drvPath drv status)
                   (stopHook hook)
@@ -1351,7 +1359,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   forM_ early $ \line -> writeLog logHandle line >> traceOutput trace line
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
-  _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput `finally` putMVar drained ()
+  (admit, logPassed) <- newLogLimit settings (killBuilder childPid)
+  _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput admit `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
     (waitForBuilder settings childPid wait lastOutput `onException` do
       killBuilder childPid
@@ -1363,7 +1372,11 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   takeMVar drained `onException` hClose readHandle
   hClose readHandle
   closeLog logHandle
-  case status of
+  -- C++ ends the goal where the log passes its limit, as it does for a time
+  -- limit, whatever the builder does next.
+  passed <- logPassed
+  let stopped = if passed && isNothing timeoutReason then Just "log limit" else timeoutReason
+  case if isJust stopped then Exited (ExitFailure 1) else status of
     Exited ExitSuccess -> do
       -- The sandbox output copy is part of registration: a builder that exits
       -- 0 without producing an output fails here, and the failure must reach
@@ -1439,7 +1452,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       forM_ sandboxRoot $ \root -> do
         Files.setFileMode root 0o755
         deleteTree root
-      case timeoutReason of
+      case stopped of
         Just reason -> buildFailed work (timeoutMessage reason) False True False
         Nothing -> do
           -- C++ buildDone: a build that fails with the disk all but full may
@@ -1458,6 +1471,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       Just (StoreError message _) -> C.unpack message
       Nothing -> maybe (show exception) ioeGetErrorString (fromException exception)
     -- C++ Worker::waitForInput; the goal's name is "building of `DRV'".
+    timeoutMessage "log limit" = logLimitMessage settings drvPath
     timeoutMessage reason = "building of `" ++ C.unpack drvPath ++ "' timed out after "
       ++ if reason == "silence timeout"
            then show (settingInt "build-max-silent-time" 0 settings) ++ " seconds of silence"
@@ -1993,8 +2007,34 @@ closeLog (LogWriter kind writer) = do
   result <- c_close_log writer kind
   when (result < 0) (throwIO (storeError "cannot close build log"))
 
-copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> IO ()
-copyLog pid multiplexed input output trace lastOutput = loop
+-- | C++ handleChildOutput: a builder's output counts against
+-- build-max-log-size (0: no limit).  The first action of the result says
+-- whether a piece of output is still within it; what passes it is neither
+-- logged nor sent on, and ON_PASS runs the first time.  The second says
+-- whether the limit was passed.
+newLogLimit :: Settings -> IO () -> IO (ByteString -> IO Bool, IO Bool)
+newLogLimit settings onPass = do
+  written <- newIORef (0 :: Int)
+  passed <- newIORef False
+  let limit = settingInt "build-max-log-size" 0 settings
+      admit bytes = do
+        total <- atomicModifyIORef' written $ \before ->
+          let after = before + B.length bytes in (after, after)
+        if limit <= 0 || total <= limit then pure True else do
+          first <- atomicModifyIORef' passed (\already -> (True, not already))
+          when first onPass
+          pure False
+  pure (admit, readIORef passed)
+
+logLimitMessage :: Settings -> ByteString -> String
+logLimitMessage settings drvPath = "building of `" ++ C.unpack drvPath
+  ++ "' killed after writing more than "
+  ++ show (settingInt "build-max-log-size" 0 settings) ++ " bytes of log output"
+
+-- | Copy a builder's output to its log and to the client, until it ends or
+-- ADMIT refuses a piece of it.
+copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> (ByteString -> IO Bool) -> IO ()
+copyLog pid multiplexed input output trace lastOutput admit = loop
   where
     loop = do
       -- The build thread closes this handle under us on client cancel
@@ -2009,15 +2049,17 @@ copyLog pid multiplexed input output trace lastOutput = loop
         if isClosedHandle exception then pure B.empty else throwIO exception
       unless (B.null bytes) $ do
         getPOSIXTime >>= writeIORef lastOutput
-        writeLog output bytes
-        let prefix = if multiplexed
-              then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
-              else B.empty
-        -- A vanished client fails the trace write with EPIPE: also EOF for
-        -- the logger.  Any other trace failure propagates.
-        traceOutput trace (prefix <> bytes) `catch` \(exception :: IOException) ->
-          if isBrokenPipe exception then pure () else throwIO exception
-        loop
+        within <- admit bytes
+        when within $ do
+          writeLog output bytes
+          let prefix = if multiplexed
+                then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
+                else B.empty
+          -- A vanished client fails the trace write with EPIPE: also EOF for
+          -- the logger.  Any other trace failure propagates.
+          traceOutput trace (prefix <> bytes) `catch` \(exception :: IOException) ->
+            if isBrokenPipe exception then pure () else throwIO exception
+          loop
 
 -- | The handle was closed under the reader (hGetBufSome's IllegalOperation
 -- on a closed handle; GHC words it "handle is closed" or "handle is not
