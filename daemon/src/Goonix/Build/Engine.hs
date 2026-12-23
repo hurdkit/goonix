@@ -52,7 +52,7 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import System.IO (Handle, hClose, hPutStr, hPutStrLn, hSetBinaryMode, hWaitForInput, stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
@@ -1160,13 +1160,20 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- selected outputs are kept (C++ finaliseGoonixOutputs works on the
   -- missing paths only).  Repairs and checks keep their own ways.
   valid <- if mode == Normal then filterM (isValidPath store) outPaths else pure []
-  let rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
-      redirected = if mode == Check && not caCheck then map (redirectOutput store drvPath) outPaths
+  -- A check builds every output somewhere else, but for the content outputs
+  -- of a content-addressed derivation: those are built at their tokens.
+  let checked = if caCheck then [outputPath out | out <- Map.elems (outputs drv), not (B.null (outputHash out))]
+        else outPaths
+      checks = [(path, redirectOutput store drvPath path) | path <- checked]
+      rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
+      redirected = if mode == Check then [fromMaybe path (lookup path checks) | path <- outPaths]
         else [path | path <- outPaths, path `notElem` valid] ++ map snd rewrites
       replacements = zip outPaths redirected
-      actualDrv = if mode == Check && not caCheck then replaceDerivationPaths replacements drv
+      actualDrv = if mode == Check then replaceDerivationPaths checks drv
         else replaceDerivationPaths rewrites drv
-  mapM_ (appendTempRoot rootFd) outPaths
+  -- Also where --check builds them a second time, so that a collection that
+  -- runs meanwhile leaves them.
+  mapM_ (appendTempRoot rootFd) (outPaths ++ redirected)
   inputRoots <- derivationInputs store drvPath drv
   mapM_ (appendTempRoot rootFd) (Set.toList inputRoots)
   -- A repair rebuilds what is valid; nothing else removes a valid path.
@@ -1335,7 +1342,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         -- anything is removed to make room for a copy.
         let toCopy = case sandbox of
               Just (_, root) -> [(path, root <> path) | path <- sandboxOutputs, path `notElem` valid]
-              Nothing -> [(path, path) | path <- if mode == Check && not caCheck then redirected
+              Nothing -> [(path, path) | path <- if mode == Check then redirected
                                                  else [path | path <- outPaths, path `notElem` valid]]
         forM_ toCopy $ \(path, made) -> do
           registered <- if mode == Repair then pure False else isValidPath store path
@@ -1357,7 +1364,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         -- Not left to the end: the copies take room until then.
         forM_ sandbox (removeSandbox . fst)
         if caCheck
-          then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv
+          then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv checks
           else if mode == Check
           then checkBuiltOutputs store drvPath replacements (keepFailed settings)
           else do
@@ -1959,7 +1966,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPat
   -- allPaths: the input closure plus every output path (C++ goonixInputPaths).
   allPaths <- goonixReferenceCandidates store drv
   when (isContent && not (null contentOutputs)) $ do
-    order <- filter ((`notElem` kept) . snd) <$> contentOutputOrder drv allPaths ""
+    order <- filter ((`notElem` kept) . snd) <$> contentAddressedOrder drv allPaths
     (finals, finaliseds) <- foldM (finaliseOne allPaths) (Map.empty, Map.empty) order
     -- Register the finalised content outputs, then record facts and choices,
     -- each after the siblings it refers to (contentOutputOrder).
@@ -2027,15 +2034,17 @@ finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals out
 -- differs from the recorded choice, report non-reproducibility and keep both
 -- records (the choice is preserved).  The generic hash-redirect check is NOT
 -- used: it would delete/rewrite the valid final output.
-checkCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation -> IO ()
-checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv = do
+checkCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation
+                    -> [(RawFilePath, RawFilePath)] -> IO ()
+checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv elsewhere = do
   allPaths <- goonixReferenceCandidates store drv
-  order <- contentOutputOrder drv allPaths ""
+  order <- contentAddressedOrder drv allPaths
   (finals, _) <- foldM (checkOne allPaths) (Map.empty, Map.empty) order
-  -- Fixed and resolved-addressed outputs in a CA derivation: verify in place.
+  -- A fixed output in a CA derivation: verify what was built elsewhere; the
+  -- valid one is left as it is.
   forM_ (Map.toList (outputs drv)) $ \(output, out) ->
     when (not (B.null (outputHash out))) $ do
-      let path = outputPath out
+      let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
       exists <- Files.fileExist path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       verifyFixedOutput trace out path
@@ -2054,6 +2063,14 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
           ++ "' is not reproducible: output `" ++ C.unpack output ++ "' rebuilt to `"
           ++ C.unpack checkFinal ++ "', choice is `" ++ C.unpack chosen ++ "' (second record stored)")
       pure (Map.insert token checkFinal finals, Map.insert token finalised seen)
+
+-- | contentOutputOrder for the content outputs alone: C++
+-- finaliseGoonixOutputs passes over an output with a declared hash, whose
+-- path is that hash's.
+contentAddressedOrder :: Derivation -> [RawFilePath] -> IO [(ByteString, ByteString)]
+contentAddressedOrder drv allPaths = filter content <$> contentOutputOrder drv allPaths ""
+  where
+    content (output, _) = maybe False (B.null . outputHash) (Map.lookup output (outputs drv))
 
 -- | C++ checkGoonixReferences: an output-name reference specifier names that
 -- output's FINAL path (or the path being checked for the current token).

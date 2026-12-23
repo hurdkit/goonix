@@ -92,6 +92,8 @@ make_inputs() {
   mkdir -p "$dir/fixed"; echo full >"$dir/fixed/full"
   mkfifo "$dir/tick"
   chmod 666 "$dir/tick"
+  # Where a builder that is another user can leave a note.
+  mkdir -m 1777 "$dir/signals"
 }
 
 if test "$users" != pool; then
@@ -101,7 +103,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting valid}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting checked valid ca-check}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -134,7 +136,7 @@ for mode in direct sandbox; do
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
     sandbox:import | sandbox:new-files | sandbox:killed | sandbox:killed-waiting \
-    | sandbox:valid)
+    | sandbox:checked | sandbox:valid)
       echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
     esac
     # What becomes of a kept directory takes a client other than root.

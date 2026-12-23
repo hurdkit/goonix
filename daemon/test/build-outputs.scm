@@ -6,6 +6,7 @@
 ;;   daemon has build users, MODE "sandbox" or "direct".  Prints "CASE: pass".
 (use-modules (guix store) (guix derivations) (guix tests)
              ((guix hash) #:select (file-hash*))
+             ((gcrypt hash) #:select (sha256))
              (gnu packages bootstrap)
              (ice-9 binary-ports)
              (rnrs bytevectors)
@@ -522,6 +523,53 @@ if [ -e " go " ]; then exit 1; fi\n")
       (expect "out stays" (intact? out "out\n"))
       (expect "lib is not there" (not (present? lib)))
       (expect "nothing more" (equal? before (store-items))))))
+ ;; --check of a content-addressed derivation with a declared hash builds it
+ ;; somewhere else and leaves the valid output as it is.
+ ((string=? case-name "ca-check")
+  (let* ((builder (add-text-to-store store "outputs-ca-check.sh"
+                                     "printf full > \"$out\"\n"))
+         (drv (derivation store "outputs-ca-check" shell (list "-e" builder)
+                          #:addressing 'content
+                          #:hash (sha256 (string->utf8 "full"))
+                          #:hash-algo 'sha256
+                          #:sources (list shell builder)))
+         (out (output drv)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (let ((inode (stat:ino (lstat out)))
+          (before (store-items)))
+      (expect "the check succeeds"
+              (eq? #t (build drv store (build-mode check))))
+      (expect "the output is the same file"
+              (and (present? out) (= inode (stat:ino (lstat out)))))
+      (expect "it is valid" (valid-path? store out))
+      (expect "it holds what it held"
+              (equal? (false-if-exception (contents out)) "full"))
+      (expect "nothing more" (equal? before (store-items))))))
+ ;; A collection while --check builds a derivation again: what that writes in
+ ;; the store stays.
+ ((string=? case-name "checked")
+  (let* ((signals (string-append inputs "/signals/"))
+         (hold (string-append signals "hold"))
+         (drv (make (string-append "\"$mkdir\" \"$out\"; echo one > \"$out/one\"
+if [ -e " hold " ]; then
+  : > " signals "waiting
+  while [ ! -e " go " ]; do " (wait-on-tick) "; done
+fi
+echo two > \"$out/two\"\n")))
+         (collector (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+    (for-each (lambda (file) (false-if-exception (delete-file file)))
+              (list hold (string-append signals "waiting")))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (call-with-output-file hold (const #t))
+    (chmod hold #o644)
+    (let ((checking (client drv (build-mode check))))
+      (expect "the check builds"
+              (wait-until
+               (lambda () (present? (string-append signals "waiting")))))
+      (collect-garbage collector)
+      (let-go)
+      (expect "the check succeeds" (succeeded? checking)))
+    (delete-file hold)))
  (else (error "no such case" case-name)))
 
 (if (null? failures)
