@@ -102,6 +102,13 @@
                  (set-build-options store #:use-substitutes? #f #:offload? #f)
                  (eq? #t (build drv store))))))
 
+;; A file of a finished output is read-only, the daemon's and dated 1.
+(define (canonical? file mode)
+  (let ((st (lstat file)))
+    (and (= (stat:perms st) mode)
+         (= (stat:uid st) (getuid))
+         (= (stat:mtime st) 1))))
+
 ;; In the direct mode, a builder waits for the file GO.
 (define go (string-append inputs "/go-" case-name))
 (false-if-exception (delete-file go))
@@ -109,8 +116,10 @@
   (call-with-output-file go (const #t))
   (chmod go #o644))
 
+;; A pause; in the sandbox, which does not show the fifo, none.
 (define (wait-on-tick)
-  (string-append "read -t 0.05 _ <> " inputs "/tick || true"))
+  (string-append "[ ! -p " inputs "/tick ] || read -t 0.05 _ <> " inputs
+                 "/tick || true"))
 
 (define failures '())
 (define (expect what ok)
@@ -323,6 +332,85 @@ echo done > \"$out\"
     (expect "it does not wait for what is left"
             (< (- (current-time) start) 60))
     (expect "the output is valid" (valid-path? store (output drv)))))
+ ;; The second output has a named pipe: the build fails.
+ ((string=? case-name "pipe")
+  (let* ((drv (make "\"$mkdir\" \"$out\"; printf x > \"$out/file\"
+\"$mkdir\" \"$zz\"; \"$tar\" xf \"$input\" -C \"$zz\"\n"
+                    #:outputs '("out" "zz") #:input "pipe.tar"))
+         (result (build drv)))
+    (expect "the build fails for the type of the file"
+            (and (string? result) (string-contains result "unsupported")))
+    (expect "neither output is valid"
+            (not (or (valid-path? store (output drv))
+                     (valid-path? store (output drv "zz")))))))
+ ;; The modes the builder chose do not reach the store.
+ ((string=? case-name "modes")
+  (let* ((drv (make "\"$mkdir\" \"$out\"; \"$tar\" xpf \"$input\" -C \"$out\"\n"
+                    #:input "modes.tar"))
+         (out (output drv)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (expect "the output" (canonical? out #o555))
+    (expect "a private file" (canonical? (string-append out "/private") #o444))
+    (expect "a program" (canonical? (string-append out "/program") #o555))
+    (expect "a directory" (canonical? (string-append out "/dir") #o555))
+    (expect "a file in it" (canonical? (string-append out "/dir/inner") #o444))
+    (for-each (lambda (name)
+                (expect (string-append name " can be run")
+                        (canonical? (string-append out "/" name) #o555)))
+              '("run" "run2"))))
+ ;; A file that is mostly a hole takes no more room in the store.
+ ((string=? case-name "sparse")
+  (let* ((drv (make "\"$mkdir\" \"$out\"; \"$tar\" xf \"$input\" -C \"$out\"\n"
+                    #:input "sparse.tar"))
+         (file (string-append (output drv) "/file")))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (expect "the same bytes"
+            (equal? (false-if-exception (file-hash* file))
+                    (file-hash* (string-append inputs "/sparse/file"))))
+    (expect "the hole stays one"
+            (< (* 512 (stat:blocks (lstat file))) (* 1024 1024)))))
+ ;; One file under two names, and a symbolic link.
+ ((string=? case-name "links")
+  (let* ((drv (make "\"$mkdir\" \"$out\"; \"$tar\" xf \"$input\" -C \"$out\"\n"
+                    #:input "links.tar"))
+         (out (output drv)))
+    (expect "the build succeeds" (eq? #t (build drv)))
+    (for-each (lambda (name)
+                (let ((file (string-append out "/" name)))
+                  (expect name (and (canonical? file #o444)
+                                    (equal? (contents file) "a")))))
+              '("a" "b"))
+    (expect "the link" (equal? (readlink (string-append out "/c")) "a"))))
+ ;; An output that is a symbolic link into another one.
+ ((string=? case-name "sibling-link")
+  (let* ((drv (make "\"$mkdir\" \"$out\"; printf x > \"$out/x\"
+\"$tar\" xf \"$input\" -C \"$NIX_STORE\" --transform \"s|^link$|${lib##*/}|;s|TARGET|$out/x|\"\n"
+                    #:outputs '("out" "lib") #:input "link.tar"))
+         (result (build drv)))
+    (expect "the build succeeds" (eq? #t result))
+    (expect "the link"
+            (equal? (false-if-exception (readlink (output drv "lib")))
+                    (string-append (output drv) "/x")))))
+ ;; What is in the store when a build has ended are files of the daemon's own
+ ;; making, not the ones the builder worked on.  Without the sandbox, where the
+ ;; builder works in the store, that can be watched.
+ ((string=? case-name "new-files")
+  (let* ((drv (make (string-append "\"$mkdir\" \"$out\"; echo partial > \"$out/file\"
+while [ ! -e " go " ]; do " (wait-on-tick) "; done\n")))
+         (out (output drv))
+         (building (client drv)))
+    (expect "the builder runs"
+            (wait-until (lambda () (present? (string-append out "/file")))))
+    (let* ((inodes (lambda ()
+                     (map (lambda (file) (stat:ino (lstat file)))
+                          (list out (string-append out "/file")))))
+           (before (inodes)))
+      (let-go)
+      (expect "the build succeeds" (succeeded? building))
+      (expect "new files"
+              (not (any (lambda (inode) (memv inode before)) (inodes))))
+      (expect "as the store keeps them"
+              (canonical? (string-append out "/file") #o444)))))
  (else (error "no such case" case-name)))
 
 (if (null? failures)

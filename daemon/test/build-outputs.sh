@@ -69,6 +69,25 @@ make_inputs() {
   printf s >"$dir/bits/s"; chmod 4755 "$dir/bits/s"
   printf w >"$dir/bits/w"; chmod 666 "$dir/bits/w"
   tar -C "$dir/bits" -cf "$dir/bits.tar" s w
+  # A named pipe, modes, a file with two names, and a link for an output.
+  mkdir -p "$dir/pipe" "$dir/modes/dir" "$dir/links" "$dir/link"
+  mkfifo "$dir/pipe/pipe"
+  tar -C "$dir/pipe" -cf "$dir/pipe.tar" pipe
+  printf p >"$dir/modes/private"; chmod 600 "$dir/modes/private"
+  printf x >"$dir/modes/program"; chmod 700 "$dir/modes/program"
+  printf y >"$dir/modes/dir/inner"; chmod 700 "$dir/modes/dir"
+  tar -C "$dir/modes" -cf "$dir/modes.tar" private program dir
+  # A file that can only be run, under two names.
+  printf z >"$dir/modes/run"; ln "$dir/modes/run" "$dir/modes/run2"
+  tar -C "$dir/modes" --mode=0111 -rf "$dir/modes.tar" run run2
+  # A file that is mostly a hole.
+  mkdir -p "$dir/sparse"
+  truncate -s 16M "$dir/sparse/file"; printf end >>"$dir/sparse/file"
+  tar -C "$dir/sparse" --sparse -cf "$dir/sparse.tar" file
+  printf a >"$dir/links/a"; ln "$dir/links/a" "$dir/links/b"; ln -s a "$dir/links/c"
+  tar -C "$dir/links" -cf "$dir/links.tar" a b c
+  ln -s TARGET "$dir/link/link"
+  tar -C "$dir/link" -cf "$dir/link.tar" link
   # What a fixed-output derivation has to make, and a fifo to wait on.
   mkdir -p "$dir/fixed"; echo full >"$dir/fixed/full"
   mkfifo "$dir/tick"
@@ -82,7 +101,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -114,7 +133,8 @@ for mode in direct sandbox; do
     label="build outputs, $case, $mode, users $users"
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
-    sandbox:import) echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
+    sandbox:import | sandbox:new-files)
+      echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
     esac
     # What becomes of a kept directory takes a client other than root.
     if test "$users:$case" = none:directory && test "$(id -u)" = 0; then

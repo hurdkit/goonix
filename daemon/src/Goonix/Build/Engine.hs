@@ -25,7 +25,7 @@ import Data.Time.Clock.POSIX (POSIXTime)
 import Control.Exception (IOException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
-import Data.Bits ((.&.), (.|.))
+import Data.Bits ((.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -56,10 +56,10 @@ import Data.Maybe (isNothing)
 import System.IO (Handle, hClose, hPutStr, hPutStrLn, hSetBinaryMode, hWaitForInput, stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
-import System.Posix.Files (fileOwner, fileGroup, stdFileMode)
+import System.Posix.Files (fileGroup)
 import System.Posix.Process (getProcessID, ProcessStatus (Exited, Terminated, Stopped))
 import System.Posix.Signals (sigKILL, signalProcessGroup)
-import System.Posix.IO.ByteString (createPipe, fdToHandle, closeFd, openFd, fdRead, fdWrite, OpenMode (ReadOnly, WriteOnly), defaultFileFlags, OpenFileFlags (trunc, creat))
+import System.Posix.IO.ByteString (createPipe, fdToHandle)
 import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
@@ -69,7 +69,8 @@ import GHC.IO.Exception (IOErrorType (EOF), ioe_type)
 import System.Posix.Types (Fd (..), CUid (..), CGid (..), FileMode)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
-import Foreign.Marshal.Alloc (alloca)
+import Foreign.C.Error (Errno (..), getErrno)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (withArray, withArray0)
 import Foreign.Marshal.Utils (withMany)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
@@ -1318,23 +1319,31 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       registration <- try $ do
         forM_ left $ \reason -> throwIO (storeError
           (reason ++ "; nothing of this build is registered or removed"))
-        forM_ sandbox $ \(_, root) -> forM_ [path | path <- sandboxOutputs, path `notElem` valid] $ \path -> do
-          let produced = root <> path
-          exists <- Files.fileExist produced
-          unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-          checkOutputAttributes buildUser path produced
-          -- Validity is asked again before anything is removed.
+        -- C++ registerOutputs, and its copy of what a fixed-output builder
+        -- made: what a build made is checked and put in the store as new files
+        -- that are as the store keeps them.  Validity is asked again before
+        -- anything is removed to make room for a copy.
+        let toCopy = case sandbox of
+              Just (_, root) -> [(path, root <> path) | path <- sandboxOutputs, path `notElem` valid]
+              Nothing -> [(path, path) | path <- if mode == Check && not caCheck then redirected
+                                                 else [path | path <- outPaths, path `notElem` valid]]
+        forM_ toCopy $ \(path, made) -> do
           registered <- if mode == Repair then pure False else isValidPath store path
-          unless registered $ do
-            deleteTree path
-            makeParentsWritable root path
-            copyTree produced path
-        -- Without the sandbox the outputs are where the builder left them:
-        -- those built here, the redirected ones of a check.
-        case sandbox of
-          Nothing -> forM_ (if mode == Check && not caCheck then redirected else [path | path <- outPaths, path `notElem` valid]) $ \path ->
-            checkOutputAttributes buildUser path path
-          Just _ -> pure ()
+          unless registered $ withWritableStore (storeDirectory store) $ case sandbox of
+            Just _ -> do
+              deleteTree path
+              found <- copyOutput buildUser path made path
+              unless found $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+            -- The builder made it in its place: the copy is made beside that
+            -- and then takes it.
+            Nothing -> do
+              let beside = besidePath store "copy" path
+              appendTempRoot rootFd beside
+              deleteUnregistered store beside
+              found <- copyOutput buildUser path made beside `onException` deleteTree beside
+              when found $ do
+                deleteTree path
+                Files.rename beside path
         -- Not left to the end: the copies take room until then.
         forM_ sandbox (removeSandbox . fst)
         if caCheck
@@ -1398,24 +1407,39 @@ foreign import ccall unsafe "goonix_spawn_builtin"
   c_spawn_builtin :: CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
                   -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> IO CInt
 
--- | C++ registerOutputs: an output that its group or others can write to,
--- unless it is a symbolic link, or that is not the build user's, could have
--- been changed by someone else while it was built, and is rejected.  ACTUAL
--- is where the output is (in the sandbox, before it is copied out); one that
--- is missing is reported by the registration.
-checkOutputAttributes :: Maybe BuildUser -> ByteString -> RawFilePath -> IO ()
-checkOutputAttributes buildUser path actual = do
-  result <- try (Files.getSymbolicLinkStatus actual)
-  case result of
-    Left exception
-      | isDoesNotExistError exception -> pure ()
-      | otherwise -> throwIO exception
-    Right status -> do
-      let writable = not (Files.isSymbolicLink status)
-            && Files.fileMode status .&. 0o022 /= 0
-          notTheirs = maybe False ((/= Files.fileOwner status) . fromIntegral . buildUserUid) buildUser
-      when (writable || notTheirs) $ throwIO (storeError
-        ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+-- | Make at DESTINATION a copy of what a build made at SOURCE for the output
+-- PATH, as new files that are as the store keeps them.  False when nothing is
+-- at SOURCE; what the store cannot hold, or the builder does not own, is
+-- refused.  Without a build user anybody's file is taken, as in C++.
+copyOutput :: Maybe BuildUser -> ByteString -> RawFilePath -> RawFilePath -> IO Bool
+copyOutput buildUser path source destination =
+  allocaBytes 4096 $ \which -> do
+    result <- B.useAsCString source $ \from ->
+      B.useAsCString destination $ \to ->
+        c_copy_output from to (maybe (-1) (fromIntegral . buildUserUid) buildUser) which 4096
+    Errno failure <- getErrno
+    let output = "build output `" ++ C.unpack path ++ "'"
+        refused what = do
+          file <- C.unpack <$> B.packCString which
+          throwIO (storeError (what file))
+    case result of
+      0 -> pure True
+      1 -> pure False
+      2 -> refused (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+      3 -> refused (\file -> "invalid ownership on file `" ++ file ++ "' of " ++ output)
+      4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
+      5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+      _ -> ioError (userError ("cannot copy " ++ output ++ ": errno=" ++ show failure))
+
+-- | A name in the store beside PATH, of the same length, for PURPOSE.
+besidePath :: Store -> ByteString -> RawFilePath -> RawFilePath
+besidePath store purpose path =
+  let prefix = storeDirectory store <> "/"
+      name = B.drop (B.length prefix + 32) path
+  in prefix <> B.take 32 (encodeBase32 (sha256 (purpose <> ":" <> path))) <> name
+
+foreign import ccall safe "goonix_copy_output"
+  c_copy_output :: CString -> CString -> CInt -> CString -> CSize -> IO CInt
 
 -- | Do ACTION unless processes of the builder are left, which LEFT tells.
 unlessLeft :: IORef (Maybe String) -> IO () -> IO ()
@@ -1430,53 +1454,6 @@ deleteUnregistered store path = do
 topLevelStorePath :: Store -> RawFilePath -> RawFilePath
 topLevelStorePath store path =
   storeDirectory store <> "/" <> C.takeWhile (/= '/') (B.drop (B.length (storeDirectory store) + 1) path)
-
-makeParentsWritable :: RawFilePath -> RawFilePath -> IO ()
-makeParentsWritable root path = go (C.split '/' path) root
-  where
-    go [] _ = pure ()
-    go [_] _ = pure ()
-    go (component:rest) parent = do
-      let directory = parent <> "/" <> component
-      Files.setFileMode directory 0o755
-      go rest directory
-
-copyTree :: RawFilePath -> RawFilePath -> IO ()
-copyTree source destination = do
-  status <- Files.getSymbolicLinkStatus source
-  if Files.isSymbolicLink status
-    then do
-      target <- Files.readSymbolicLink source
-      Files.createSymbolicLink target destination
-    else if Files.isDirectory status
-      then do
-        Dir.createDirectory destination 0o755
-        entries <- directoryEntries source
-        forM_ entries $ \entry -> copyTree (source <> "/" <> entry) (destination <> "/" <> entry)
-        Files.setOwnerAndGroup destination (fileOwner status) (fileGroup status)
-        Files.setFileMode destination (Files.fileMode status)
-      else do
-        -- Stream the copy in bounded chunks (C++ copyFile uses a fixed buffer);
-        -- never B.readFile the whole output, which pins output-size bytes in the
-        -- heap and commits the high-water mark before registration.
-        copyFileContents source destination
-        Files.setOwnerAndGroup destination (fileOwner status) (fileGroup status)
-        Files.setFileMode destination (Files.fileMode status)
-
--- | Copy a regular file's contents in 1 MiB chunks, preserving nothing but the
--- bytes (the caller sets owner/group/mode).  Bounded working set regardless of
--- file size.
-copyFileContents :: RawFilePath -> RawFilePath -> IO ()
-copyFileContents source destination =
-  bracket (openFd source ReadOnly defaultFileFlags) closeFd $ \src ->
-  bracket (openFd destination WriteOnly defaultFileFlags { trunc = True, creat = Just stdFileMode }) closeFd $ \dst -> do
-    let loop = do
-          result <- try (fdRead src 1048576)
-          case result of
-            Left e | ioe_type e == EOF -> pure ()
-                   | otherwise -> throwIO (e :: IOException)
-            Right chunk -> unless (B.null chunk) (fdWrite dst chunk >> loop)
-    loop
 
 spawnSandboxedBuilder :: (IO () -> IO ()) -> Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Int, IO ExitCode, Maybe (RawFilePath, RawFilePath), [RawFilePath])
 spawnSandboxedBuilder atExit buildUser settings store work drvPath drv command env (Fd logFd) = do
