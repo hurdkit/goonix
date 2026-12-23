@@ -22,7 +22,8 @@ import qualified Data.Set as Set
 import Control.Monad (foldM)
 
 -- Pure per-request scheduling. Nothing here is shared between client
--- connections. Download slots default to the build slots, as in C++.
+-- connections. Download slots default to the build slots, as in C++; with
+-- slots of their own, downloads take no build slot.
 type JobId = ByteString
 
 data JobKind = BuildJob | DownloadJob | GraphJob deriving (Eq, Ord, Show)
@@ -233,6 +234,8 @@ schedule state =
       GraphJob -> True
       DownloadJob | separateDownloads current ->
         runningCount current DownloadJob < maybe 0 id (downloadSlots current)
+      BuildJob | separateDownloads current ->
+        runningCount current BuildJob < slots current
       _ -> runningCount current BuildJob + runningCount current DownloadJob < slots current
 
     start current key@(_, name) = case Map.lookup name (jobs current) of

@@ -158,6 +158,11 @@ main = do
     addJob "a-download" DownloadJob [] withBuild
   let (_, separateStarts) = step Tick separate
   assert "separate download slot overlaps build" (separateStarts == [Start "z-build", Start "a-download"])
+  downloadFirst <- either (error . ("add download first: " ++)) pure $ do
+    withDownload <- addJob "a-download" DownloadJob [] (initialState 1 (Just 1) True)
+    addJob "z-build" BuildJob [] withDownload
+  let (_, downloadFirstStarts) = step Tick downloadFirst
+  assert "a download with its own slot takes no build slot" (downloadFirstStarts == [Start "a-download", Start "z-build"])
   merged <- either (error . ("merge shared job: " ++)) pure $
     addJob "build" BuildJob [] (initialState 1 (Just 1) True)
   let (mergedRunning, _) = step Tick merged
