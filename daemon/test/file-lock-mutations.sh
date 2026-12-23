@@ -18,8 +18,10 @@ run_fault() {
   case $name in
     reader-closes)
       # A holder that leaves while others stay.  Named by the line before it:
-      # Files.hs has other releases which end in "pure Nothing".
-      perl -0pi -e 's/(\(holders - 1\) owner\) table\)\n            )pure Nothing/$1unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing/' \
+      # Files.hs has other releases which end in "pure Nothing".  The reader
+      # that leaves before the last one closes the descriptor: earlier ones
+      # would fail at their own release, before the expected assertion.
+      perl -0pi -e 's/(\(holders - 1\) owner\) table\)\n            )pure Nothing/$1(if holders == 2 then unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing else pure Nothing)/' \
         "$tmp/daemon/src/Goonix/Store/Files.hs"
       ;;
     busy-after-kill)
