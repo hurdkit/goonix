@@ -21,7 +21,8 @@ import qualified Data.Map.Strict as Map
 import Control.Monad (foldM)
 
 -- Pure per-request scheduling. Nothing here is shared between client
--- connections. Download slots default to the build slots, as in C++.
+-- connections. Download slots default to the build slots, as in C++; with
+-- slots of their own, downloads take no build slot.
 type JobId = ByteString
 
 data JobKind = BuildJob | DownloadJob | GraphJob deriving (Eq, Ord, Show)
@@ -126,7 +127,9 @@ schedule state =
         then True  -- A graph lookup holds no build slot (C++ Goal::key).
         else if separateDownloads current && kind job == DownloadJob
           then downloads < maybe 0 id (downloadSlots current)
-          else builds + downloads < slots current
+          else if separateDownloads current
+            then builds < slots current
+            else builds + downloads < slots current
 
     start current name =
       let job = jobs current Map.! name

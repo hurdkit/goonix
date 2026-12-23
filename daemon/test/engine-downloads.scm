@@ -39,36 +39,47 @@
 (define substituted
   (derivation store (string-append "download-slot-substituted-" mode-name) shell (list "-e" substituted-script)
               #:sources (list shell substituted-script)))
+;; The download is asked for by a second client, once the builder of the first
+;; holds the only build slot: asked for in one request, the two start in either
+;; order.  The daemon has one limit for all clients (DIFFERENCES.md).
+(define (build-in-thread drv)
+  (begin-thread
+    (let ((client (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+      (configure-downloads client)
+      (guard (condition
+              (else
+               (format #t "worker exception: ~s~%" condition)
+               (close-connection client)
+               (raise condition)))
+        (build-derivations client (list drv)))
+      (close-connection client))))
+(define (downloaded?)
+  (valid-path? store (derivation->output-path substituted)))
+
 (with-derivation-substitute substituted "substituted\n"
-  (let ((thread
-          (begin-thread
-            (let ((builder (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
-              (configure-downloads builder)
-              (guard (condition
-                      (else
-                        (format #t "worker exception: ~s~%" condition)
-                        (close-connection builder)
-                        (raise condition)))
-                (build-derivations builder (list waiting substituted)))
-              (close-connection builder)))))
-  (let loop ((n 0))
-    (unless (file-exists? (string-append fixture "/builder-started-" mode-name))
-      (when (> n 200) (error "independent builder did not start"))
-      (usleep 10000)
-      (loop (+ n 1))))
-  (if separate?
-      (let loop ((n 0))
-        (unless (valid-path? store (derivation->output-path substituted))
-          (when (> n 300) (error "download did not use its own slot"))
-          (usleep 10000)
-          (loop (+ n 1))))
-      (begin
-        (usleep 100000)
-        (when (valid-path? store (derivation->output-path substituted))
-          (error "default download escaped the occupied build slot"))))
-  (call-with-output-file (string-append fixture "/release-builder-" mode-name)
-    (lambda (port) (display "release\n" port)))
-  (join-thread thread)))
+  (let ((builder (build-in-thread waiting)))
+    (let loop ((n 0))
+      (unless (file-exists? (string-append fixture "/builder-started-" mode-name))
+        (when (> n 1000) (error "independent builder did not start"))
+        (usleep 10000)
+        (loop (+ n 1))))
+    (let ((download (build-in-thread substituted)))
+      (if separate?
+          (let loop ((n 0))
+            (unless (downloaded?)
+              (when (> n 1000) (error "download did not use its own slot"))
+              (usleep 10000)
+              (loop (+ n 1))))
+          (begin
+            ;; Long enough for a download that does not wait, as the separate
+            ;; mode shows.
+            (sleep 5)
+            (when (downloaded?)
+              (error "default download escaped the occupied build slot"))))
+      (call-with-output-file (string-append fixture "/release-builder-" mode-name)
+        (lambda (port) (display "release\n" port)))
+      (join-thread download))
+    (join-thread builder)))
 (unless (valid-path? store (derivation->output-path substituted))
   (error "substituted output was not registered"))
 (format #t "HS-4 download slots ~a: PASS~%"
