@@ -127,6 +127,50 @@
 (check-paths "add-text-to-store, reference" 8 text-with-reference)
 (check-good "add-text-to-store, reference" 8 text-with-reference real)
 
+;;;
+;;; One path.
+;;;
+
+(define (one-path path port)
+  (write-string path port))
+
+(define (path-unsigned path port)
+  (write-string path port)
+  (write-int 0 port))
+
+(check-paths "valid-path?" 1 one-path
+             #:beyond 'outside #:within 'empty #:reply read-int)
+(check-good "valid-path?" 1 one-path real read-int)
+(check-paths "has-substitutes?" 3 one-path)
+(check-good "has-substitutes?" 3 one-path real read-int 'empty)
+(check-paths "query-path-hash" 4 one-path)
+(check-good "query-path-hash" 4 one-path real)
+(check-paths "references" 5 one-path #:beyond 'outside)
+(check-good "references" 5 one-path real)
+(check-paths "referrers" 6 one-path
+             #:beyond 'outside #:within 'empty #:reply read-string-list)
+(check-good "referrers" 6 one-path real)
+(check-paths "ensure-path" 10 one-path)
+(check-good "ensure-path" 10 one-path real)
+;; Temporary roots need not be items: helpers root their temporary files.
+(check-paths "add-temp-root" 11 one-path #:beyond 'outside #:within 'accepted)
+(check-good "add-temp-root" 11 one-path real)
+(check-paths "export-path" 16 path-unsigned)
+(check-good "export-path" 16 path-unsigned real (const #t) 'accepted
+            (call-with-values open-bytevector-output-port
+              (lambda (port get) port)))
+(check-paths "query-deriver" 18 one-path)
+(check-good "query-deriver" 18 one-path real)
+(check-paths "query-derivation-outputs" 22 one-path #:beyond 'outside)
+(check-good "query-derivation-outputs" 22 one-path real)
+(check-paths "query-path-info" 26 one-path)
+(check-good "query-path-info" 26 one-path real)
+(check-paths "derivation-output-names" 28 one-path)
+(check-good "derivation-output-names" 28 one-path real)
+(check-paths "valid-derivers" 33 one-path
+             #:beyond 'outside #:within 'empty #:reply read-string-list)
+(check-good "valid-derivers" 33 one-path real)
+
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)
 (when (zero? failures)
