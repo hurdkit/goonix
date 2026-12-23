@@ -386,9 +386,12 @@ handleClient :: ServerConfig -> Session -> Socket -> IO ()
 handleClient config session client = do
   isTcpClient <- isTcp client
   credential <- peerUid client
+  group <- peerGid client
   uid <- getRealUserID
   let isTrusted = not isTcpClient && maybe False (\peer -> peer == 0 || fromIntegral peer == uid) credential
-      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient }
+      user = if isTcpClient then Nothing
+        else (\u g -> (fromIntegral u, fromIntegral g)) <$> credential <*> group
+      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient, clientUser = user }
   settingsRef <- newIORef settings
   pid <- getProcessID
   credentialId <- pure (maybe 0 id credential)

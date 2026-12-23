@@ -38,10 +38,12 @@ data Settings = Settings
   , buildVerbosity :: !Int
   , logType :: !Int
   , printBuildTrace :: !Bool
+  , clientUser :: !(Maybe (Word32, Word32))
+  -- ^ The user and group of a client on this machine, when the system tells.
   } deriving (Eq, Show)
 
 defaultSettings :: Bool -> Bool -> Settings
-defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False
+defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False Nothing
 
 setSetting :: ByteString -> ByteString -> Settings -> Settings
 setSetting key value settings = settings { values = Map.insert key value (values settings) }

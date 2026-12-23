@@ -64,6 +64,11 @@ make_inputs() {
   ln -s "$dir/sentinel" "$dir/tree/ro/outside"
   chmod 555 "$dir/tree/ro"
   tar -C "$dir/tree" -cf "$dir/tree.tar" ro
+  # Files with bits that a kept build directory does not have.
+  mkdir -p "$dir/bits"
+  printf s >"$dir/bits/s"; chmod 4755 "$dir/bits/s"
+  printf w >"$dir/bits/w"; chmod 666 "$dir/bits/w"
+  tar -C "$dir/bits" -cf "$dir/bits.tar" s w
 }
 
 if test "$users" != pool; then
@@ -73,7 +78,7 @@ fi
 make_inputs
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep}
+cases=${BUILD_OUTPUTS_CASES:-deep directory}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -103,6 +108,11 @@ for mode in direct sandbox; do
   test -S "$GUIX_DAEMON_SOCKET"
   for case in $cases; do
     label="build outputs, $case, $mode, users $users"
+    # What becomes of a kept directory takes a client other than root.
+    if test "$users:$case" = none:directory && test "$(id -u)" = 0; then
+      echo "$label: SKIP (run as root)"
+      continue
+    fi
     GOONIX_TEST_TIMEOUT=${BUILD_OUTPUTS_CASE_TIMEOUT:-300} \
       goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
       "$here/build-outputs.scm" "$case" "$fixture/inputs" "$users" "$mode" \

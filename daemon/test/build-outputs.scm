@@ -6,7 +6,8 @@
 ;;   daemon has build users, MODE "sandbox" or "direct".  Prints "CASE: pass".
 (use-modules (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
-             (ice-9 textual-ports)
+             ((guix build utils) #:select (delete-file-recursively))
+             (ice-9 ftw) (ice-9 textual-ports)
              (srfi srfi-1) (srfi srfi-34))
 
 (define case-name (cadr (command-line)))
@@ -37,6 +38,47 @@
                                  (if input (list input) '()))
                 #:env-vars `(("mkdir" . ,mkdir) ("tar" . ,tar)
                              ,@(if input `(("input" . ,input)) '())))))
+
+(define builds
+  (string-append (getenv "GUIX_STATE_DIRECTORY") "/build"))
+(define (entries prefix)
+  (map (lambda (name) (string-append builds "/" name))
+       (or (scandir builds (lambda (name) (string-prefix? prefix name)))
+           '())))
+
+(define (mode-of file) (stat:perms (lstat file)))
+(define (owner-of file) (stat:uid (lstat file)))
+(define (present? path)
+  (->bool (false-if-exception (lstat path))))
+
+;; A process that runs THUNK, as user ID when that is not #f; it exits with 0
+;; when THUNK returns true.
+(define (run-as id thunk)
+  (let ((pid (primitive-fork)))
+    (if (zero? pid)
+        (primitive-exit
+         (if (false-if-exception
+              (begin
+                (when id (setgroups #()) (setgid id) (setuid id))
+                (thunk)))
+             0 1))
+        pid)))
+
+(define (succeeded? pid)
+  (eqv? 0 (status:exit-val (cdr (waitpid pid)))))
+
+(define (wait-until done?)
+  (let loop ((n 0))
+    (cond ((done?) #t)
+          ((= n 600) #f)
+          (else (usleep 100000) (loop (+ n 1))))))
+
+;; Build DRV, which fails, with --keep-failed.
+(define (build-and-keep drv)
+  (let ((connection (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+    (set-build-options connection #:use-substitutes? #f #:offload? #f
+                       #:keep-failed? #t)
+    (string? (build drv connection))))
 
 (define* (output drv #:optional (name "out"))
   (derivation->output-path drv name))
@@ -78,6 +120,86 @@ echo deep > file\n")
     (expect "what a link pointed at is there"
             (equal? (contents (string-append inputs "/sentinel/file"))
                     "keep"))))
+ ;; Who can reach what a build has while it runs, and what --keep-failed
+ ;; leaves: for a client that is another user, and, with build users, for root.
+ ((string=? case-name "directory")
+  (let* ((script "cd \"$NIX_BUILD_TOP\"; \"$tar\" xpf \"$input\"
+s=$SECONDS; while [ $((SECONDS - s)) -lt 8 ]; do :; done
+exit 1\n")
+         (kept-by
+          (lambda (client script)
+            (let* ((drv (make script #:input "bits.tar"))
+                   (before (entries "goonix-build-"))
+                   (new (lambda ()
+                          (lset-difference string=? (entries "goonix-build-")
+                                           before)))
+                   (pid (run-as client (lambda () (build-and-keep drv)))))
+              (expect "one build directory"
+                      (wait-until (lambda () (= 1 (length (new))))))
+              (let* ((outer (car (new)))
+                     (top (string-append outer "/top")))
+                (expect "the builder's directory is below another"
+                        (wait-until
+                         (lambda () (present? (string-append top "/w")))))
+                (expect "the outer one is closed"
+                        (= (mode-of outer)
+                           (if (and build-users? (not sandbox?)) #o750 #o700)))
+                (expect "and the daemon's" (= (owner-of outer) (getuid)))
+                (expect "the builder's own is its alone"
+                        (= (mode-of top) #o700))
+                (expect "the builder owns it"
+                        (if build-users?
+                            (<= 1 (owner-of top) 3)
+                            (= (owner-of top) (getuid))))
+                (when build-users?
+                  (expect "another user cannot look in"
+                          (not (succeeded?
+                                (run-as 41 (lambda () (opendir top)))))))
+                ;; The builder runs: the sandbox helper has done all that it
+                ;; does to the root.
+                (when sandbox?
+                  (let ((sandbox (entries "goonix-sandbox-")))
+                    (expect "a sandbox and its plan" (= 2 (length sandbox)))
+                    (for-each
+                     (lambda (entry)
+                       (expect (string-append (basename entry)
+                                              " is closed to others")
+                               (zero? (logand (mode-of entry) #o077)))
+                       (when (and build-users?
+                                  (eq? 'directory (stat:type (lstat entry))))
+                         (expect "another user cannot reach the root"
+                                 (not (succeeded?
+                                       (run-as 41 (lambda ()
+                                                    (lstat (string-append
+                                                            entry "/top")))))))))
+                     sandbox)))
+                (expect "the build fails" (succeeded? pid))
+                (values outer top))))))
+    (call-with-values
+        (lambda () (kept-by (and build-users? 40) script))
+      (lambda (outer top)
+        (let ((kept (if sandbox? outer top))
+              (client (if build-users? 40 (getuid))))
+          (expect "it is kept" (present? (string-append kept "/w")))
+          (expect "readable" (= (mode-of kept) #o755))
+          (expect "the client's"
+                  (and (= (owner-of kept) client)
+                       (= (owner-of (string-append kept "/w")) client)))
+          (expect "no special bit"
+                  (= (mode-of (string-append kept "/s")) #o755))
+          (expect "not written by others"
+                  (= (mode-of (string-append kept "/w")) #o664)))))
+    (when build-users?
+      (call-with-values
+          (lambda () (kept-by #f (string-append "# root\n" script)))
+        (lambda (outer top)
+          (expect "root's is kept" (present? (string-append top "/w")))
+          (expect "readable for root" (= (mode-of top) #o755))
+          (expect "no special bit, root"
+                  (= (mode-of (string-append top "/s")) #o755))
+          (expect "closed to others in the sandbox"
+                  (= (mode-of outer) (if sandbox? #o700 #o755))))))
+    (for-each delete-file-recursively (entries "goonix-build-"))))
  (else (error "no such case" case-name)))
 
 (if (null? failures)

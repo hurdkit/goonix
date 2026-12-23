@@ -36,6 +36,10 @@ module Goonix.Store.Files
   , catchMissing
   , withWritableStore
   , writeBytes
+  , writePrivateBytes
+  , secureKeptTree
+  , giveKeptTree
+  , nodeKind
   ) where
 
 import Control.Exception (IOException, bracket, bracket_, finally, mask, onException, throwIO, try, uninterruptibleMask_)
@@ -54,7 +58,7 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CUInt (..), CSize (..))
-import Data.Word (Word64, Word8)
+import Data.Word (Word32, Word64, Word8)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable (peek, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
@@ -67,7 +71,7 @@ import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.IO.ByteString (closeFd, openFd, OpenMode (WriteOnly), OpenFileFlags (..), defaultFileFlags, fdWrite)
-import System.Posix.Types (Fd (..), FileMode)
+import System.Posix.Types (Fd (..), FileMode, UserID, GroupID, CUid (..), CGid (..))
 import System.Posix.Process (getProcessID)
 
 foreign import ccall unsafe "goonix_restore_node"
@@ -80,6 +84,7 @@ foreign import ccall unsafe "goonix_rename" c_rename :: CString -> CString -> IO
 foreign import ccall unsafe "goonix_node_kind" c_node_kind :: CString -> IO CInt
 foreign import ccall unsafe "goonix_make_writable" c_make_writable :: CString -> IO CInt
 foreign import ccall safe "goonix_delete_tree" c_delete_tree :: CString -> Word64 -> Ptr Word64 -> IO CInt
+foreign import ccall safe "goonix_keep_tree" c_keep_tree :: CString -> CInt -> CInt -> CUid -> CGid -> IO CInt
 foreign import ccall unsafe "goonix_mkdir_parents" c_mkdir_parents :: CString -> CUInt -> IO CInt
 foreign import ccall unsafe "goonix_open_lock" c_open_lock :: CString -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> IO CInt
@@ -153,7 +158,15 @@ withWritableDirectory path action = bracket_ acquire release action
         Files.setFileMode path original `finally` atomically (modifyTVar' writableDirectories (Map.delete path))
 
 writeBytes :: RawFilePath -> ByteString -> IO ()
-writeBytes path bytes = bracket (openFd path WriteOnly defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }) closeFd $ \fd -> do
+writeBytes = writeOpened defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }
+
+-- | Create PATH, which must not exist, for the daemon alone to read.
+writePrivateBytes :: RawFilePath -> ByteString -> IO ()
+writePrivateBytes = writeOpened defaultFileFlags
+  { System.Posix.IO.ByteString.creat = Just 0o600, System.Posix.IO.ByteString.exclusive = True }
+
+writeOpened :: OpenFileFlags -> RawFilePath -> ByteString -> IO ()
+writeOpened flags path bytes = bracket (openFd path WriteOnly flags) closeFd $ \fd -> do
   let writeAll rest
         | B.null rest = pure ()
         | otherwise = do
@@ -681,6 +694,22 @@ makeSymlinkAtomic target link = do
 
 mkdirParents :: RawFilePath -> IO ()
 mkdirParents path = withCStringBytes path $ \path' -> checkIO "cannot create directories" (c_mkdir_parents path' 0o755)
+
+-- | Take the set-id and write-by-others bits from the directory PATH and what
+-- is in it, C++ secureFilePerms.  A file with a name elsewhere too that is not
+-- the user BUILDER's stays as it is.
+secureKeptTree :: RawFilePath -> Maybe Word32 -> IO ()
+secureKeptTree path builder = keepTree path builder False 0 0
+
+-- | Give the directory PATH and what is in it to OWNER and GROUP (-1 leaves
+-- it), with the exception of 'secureKeptTree'.
+giveKeptTree :: RawFilePath -> Maybe Word32 -> UserID -> GroupID -> IO ()
+giveKeptTree path builder = keepTree path builder True
+
+keepTree :: RawFilePath -> Maybe Word32 -> Bool -> UserID -> GroupID -> IO ()
+keepTree path builder owning owner group = withCStringBytes path $ \path' -> do
+  done <- c_keep_tree path' (maybe (-1) fromIntegral builder) (if owning then 1 else 0) owner group
+  when (done < 0) $ errnoIO ("cannot keep `" ++ C.unpack path ++ "'")
 
 deleteTree :: RawFilePath -> IO ()
 deleteTree path = () <$ deleteTreeCounted 0 path

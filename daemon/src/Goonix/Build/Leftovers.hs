@@ -2,8 +2,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- | What a sandboxed build has in STATE/build beside its build directory: the
--- directory that becomes the builder's root, and beside it the plan that the
+-- | What a sandboxed build has in STATE/build beside its build directory: a
+-- directory with the builder's root in it, and beside it the plan that the
 -- sandbox helper reads.  Both go when the build ends, however it ends.  A
 -- daemon that is killed leaves them behind, and the next one removes them.
 module Goonix.Build.Leftovers
@@ -37,7 +37,7 @@ sandboxName pid stamp serial =
   prefix <> B.intercalate "-" (map (C.pack . show) [pid, stamp, serial])
 
 planFile :: RawFilePath -> RawFilePath
-planFile root = root <> ".plan"
+planFile directory = directory <> ".plan"
 
 -- | The sandbox name an entry of STATE/build belongs to and the daemon that
 -- made it, for names of 'sandboxName' only.
@@ -55,19 +55,14 @@ parseEntry entry = do
 -- namespace of a sandbox that was just killed can still be dying, and make
 -- files in it: the removal is tried again for a while.
 removeSandbox :: RawFilePath -> IO ()
-removeSandbox root = do
-  ignoringAbsence (Files.removeLink (planFile root))
+removeSandbox directory = do
+  Files.removeLink (planFile directory) `catch` \exception ->
+    unless (isDoesNotExistError exception) (throwIO exception)
   removing (50 :: Int)
   where
-    removing tries = ignoringAbsence (do
-        -- A builder may have taken write permission from its root.
-        Files.setFileMode root 0o700
-        deleteTree root)
-      `catch` \(exception :: IOException) ->
-        if tries == 0 then throwIO exception
-        else threadDelay 100000 >> removing (tries - 1)
-    ignoringAbsence action = action `catch` \exception ->
-      unless (isDoesNotExistError exception) (throwIO exception)
+    removing tries = deleteTree directory `catch` \(exception :: IOException) ->
+      if tries == 0 then throwIO exception
+      else threadDelay 100000 >> removing (tries - 1)
 
 -- | Remove what daemons that no longer run left in the build directory of
 -- STATE.  Kept are the names of a live daemon, and a sandbox that a build

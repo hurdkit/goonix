@@ -248,12 +248,11 @@ int goonix_dedup_link(const char *path, const char *link_path,
   return result;
 }
 
-/* Removal of a tree as C++ _deletePathAt does it (nix/libutil/util.cc):
-   every name is looked up in an open directory, no symbolic link is followed,
-   and the mode that is changed is that of the directory that was opened.
-   Only one directory is open at a time, however deep the tree is: it is
-   reached from the one above by name and left by "..", which has to lead back
-   where it came from.  */
+/* Walking a tree as C++ _deletePathAt does it (nix/libutil/util.cc): every
+   name is looked up in an open directory, no symbolic link is followed, and
+   what is changed is what was opened.  Only one directory is open at a time,
+   however deep the tree is: it is reached from the one above by name and left
+   by "..", which has to lead back where it came from.  */
 
 #if defined(__GNU__)
 /* In hurd.c: 0 when no translator is set or running on NAME, one name in the
@@ -264,6 +263,7 @@ int goonix_hurd_plain_node(int dirfd, const char *name);
 /* Not O_NOFOLLOW: with it the C library answers for links and translated
    nodes itself, and lets some of the latter through.  */
 #define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOLINK | O_NOTRANS | O_CLOEXEC)
+#define NODE_FLAGS (O_NOLINK | O_NOTRANS | O_CLOEXEC)
 /* 1: NAME has no translator, or is not there; 0: it has one; -1: cannot
    tell.  */
 static int plain_node(int at, const char *name) {
@@ -272,6 +272,7 @@ static int plain_node(int at, const char *name) {
 }
 #else
 #define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#define NODE_FLAGS (O_PATH | O_NOFOLLOW | O_CLOEXEC)
 #define plain_node(at, name) 1
 #endif
 
@@ -296,6 +297,18 @@ static int plain_path(const char *path) {
 #endif
 }
 
+/* What a walk does: remove the tree, or change what is in it.  */
+struct walk {
+  int removing;
+  uint64_t threshold, *freed;   /* removing: the sizes to add up */
+  int mounted;                  /* removing: a file system was left */
+  int builder_known;            /* changing: whose files have other names */
+  uid_t builder;
+  int owning;                   /* changing: owners, or else modes */
+  uid_t owner;
+  gid_t group;
+};
+
 /* Open the directory NAME in AT.  One that its owner may not read is made
    readable first, for a daemon that is not root.  */
 static int open_directory(int at, const char *name) {
@@ -315,10 +328,54 @@ static int open_directory(int at, const char *name) {
   return openat(at, name, DIRECTORY_FLAGS);
 }
 
+/* Take the set-id and write-by-others bits from the node FD, or give it to
+   the new owner.  */
+static int change_node(const struct walk *walk, int fd) {
+  struct stat st;
+  if (fstat(fd, &st) < 0) return -1;
+  if (!S_ISDIR(st.st_mode) && st.st_nlink > 1
+      && !(walk->builder_known && st.st_uid == walk->builder))
+    return 0;                   /* it is somebody's file elsewhere too */
+  if (walk->owning) {
+#if defined(__linux__)
+    return fchownat(fd, "", walk->owner, walk->group, AT_EMPTY_PATH);
+#else
+    return fchown(fd, walk->owner, walk->group);
+#endif
+  }
+  if (S_ISLNK(st.st_mode) || (st.st_mode & 07777) == (st.st_mode & 01775))
+    return 0;
+#if defined(__linux__)
+  char self[64];
+  snprintf(self, sizeof self, "/proc/self/fd/%d", fd);
+  return chmod(self, st.st_mode & 01775);
+#else
+  return fchmod(fd, st.st_mode & 01775);
+#endif
+}
+
+/* NAME, which is not a directory, in the directory AT.  Removing, it is
+   unlinked, and its size counted when it has at most as many links as the
+   threshold.  */
+static int visit_entry(const struct walk *walk, int at, const char *name,
+                       const struct stat *st) {
+  if (walk->removing) {
+    if ((uint64_t) st->st_nlink <= walk->threshold) *walk->freed += st->st_size;
+    return unlinkat(at, name, 0) < 0 && errno != ENOENT ? -1 : 0;
+  }
+  int fd = openat(at, name, NODE_FLAGS);
+  if (fd < 0) return -1;
+  int result = change_node(walk, fd);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return result;
+}
+
 struct level {
   dev_t dev;
   ino_t ino;
-  char **names;                 /* the directories in it that are still there */
+  char **names;                 /* the directories in it not yet walked */
   size_t count, next;
 };
 
@@ -329,19 +386,10 @@ static void free_level(struct level *level) {
   level->count = level->next = 0;
 }
 
-/* Unlink NAME, which is not a directory, from the directory FD, and add its
-   size to FREED when it has at most THRESHOLD links.  */
-static int delete_entry(int fd, const char *name, const struct stat *st,
-                        uint64_t threshold, uint64_t *freed) {
-  if ((uint64_t) st->st_nlink <= threshold) *freed += st->st_size;
-  return unlinkat(fd, name, 0) < 0 && errno != ENOENT ? -1 : 0;
-}
-
-/* Unlink what is in the directory FD but its directories, and remember the
-   names of those in LEVEL.  All names are read before the first is removed: a
+/* Visit what is in the directory FD but its directories, and remember the
+   names of those in LEVEL.  All names are read before the first is visited: a
    directory read while entries go from it can pass some over.  */
-static int empty_level(int fd, struct level *level, uint64_t threshold,
-                       uint64_t *freed, int *mounted) {
+static int walk_level(struct walk *walk, int fd, struct level *level) {
   struct stat st;
   level->names = NULL;
   level->count = level->next = 0;
@@ -350,7 +398,7 @@ static int empty_level(int fd, struct level *level, uint64_t threshold,
   level->dev = st.st_dev;
   level->ino = st.st_ino;
   /* Entries leave a directory that its owner may write.  */
-  if ((st.st_mode & S_IRWXU) != S_IRWXU
+  if (walk->removing && (st.st_mode & S_IRWXU) != S_IRWXU
       && fchmod(fd, (st.st_mode & 07777) | S_IRWXU) < 0)
     return -1;
   int copy = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -383,25 +431,92 @@ static int empty_level(int fd, struct level *level, uint64_t threshold,
     if (plain < 0)
       result = -1;
     else if (plain == 0) {
-      /* A node with a translator is removed, and not looked at.  */
-      if (unlinkat(fd, name, 0) < 0 && unlinkat(fd, name, AT_REMOVEDIR) < 0)
+      /* A node with a translator is not looked at; removing, it goes.  */
+      if (walk->removing && unlinkat(fd, name, 0) < 0
+          && unlinkat(fd, name, AT_REMOVEDIR) < 0)
         result = -1;
     } else if (result == 0) {
       if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
         result = errno == ENOENT ? 0 : -1;
-      else if (S_ISDIR(st.st_mode) && st.st_dev != level->dev)
-        *mounted = 1;           /* another file system: left as it is */
+      else if (S_ISDIR(st.st_mode) && walk->removing && st.st_dev != level->dev)
+        walk->mounted = 1;      /* another file system: left as it is */
       else if (S_ISDIR(st.st_mode)) {
         level->names[kept++] = name;
         continue;
       } else
-        result = delete_entry(fd, name, &st, threshold, freed);
+        result = visit_entry(walk, fd, name, &st);
     }
     saved = errno;
     free(name);
     errno = saved;
   }
   level->count = kept;
+  return result;
+}
+
+/* Walk the directory PATH, what is in a directory before it.  */
+static int walk_directory(struct walk *walk, const char *path) {
+  struct stat st;
+  int fd = open_directory(AT_FDCWD, path);
+  if (fd < 0) return -1;
+  struct level *levels = NULL;
+  size_t depth = 0, room = 0;
+  int result = -1;
+  for (;;) {
+    /* FD is a directory not yet listed: make it the next level.  */
+    if (depth == room) {
+      room = room ? 2 * room : 32;
+      struct level *grown = realloc(levels, room * sizeof *levels);
+      if (grown == NULL) goto out;
+      levels = grown;
+    }
+    if (walk_level(walk, fd, &levels[depth]) < 0) {
+      free_level(&levels[depth]);
+      goto out;
+    }
+    depth++;
+    /* Go up while there is nothing left to go down into.  */
+    while (levels[depth - 1].next == levels[depth - 1].count) {
+      free_level(&levels[--depth]);
+      if (depth == 0) {
+        if (walk->removing && walk->mounted)
+          errno = EBUSY;        /* what holds the file system stays */
+        else
+          result = walk->removing ? rmdir(path) : change_node(walk, fd);
+        goto out;
+      }
+      struct level *above = &levels[depth - 1];
+      int up = openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      if (up < 0) goto out;
+      int left = walk->removing ? 0 : change_node(walk, fd);
+      int saved = errno;
+      close(fd);
+      fd = up;
+      errno = saved;
+      if (left < 0 || fstat(fd, &st) < 0) goto out;
+      if (st.st_dev != above->dev || st.st_ino != above->ino) {
+        errno = ELOOP;
+        goto out;
+      }
+      char *name = above->names[above->next];
+      if (walk->removing && unlinkat(fd, name, AT_REMOVEDIR) < 0
+          && !(walk->mounted && (errno == ENOTEMPTY || errno == EEXIST)))
+        goto out;
+      above->next++;
+      free(name);
+    }
+    struct level *level = &levels[depth - 1];
+    int down = open_directory(fd, level->names[level->next]);
+    if (down < 0) goto out;
+    close(fd);
+    fd = down;
+  }
+out:;
+  int saved = errno;
+  while (depth > 0) free_level(&levels[--depth]);
+  free(levels);
+  close(fd);
+  errno = saved;
   return result;
 }
 
@@ -433,6 +548,7 @@ int goonix_node_kind(const char *path) {
 /* Remove what is at PATH; nothing there is no error.  Add to FREED the size of
    every file, directories apart, that had at most THRESHOLD links.  */
 int goonix_delete_tree(const char *path, uint64_t threshold, uint64_t *freed) {
+  struct walk walk = { .removing = 1, .threshold = threshold, .freed = freed };
   struct stat st;
   int plain = plain_path(path);
   if (plain < 0) return -1;
@@ -440,63 +556,21 @@ int goonix_delete_tree(const char *path, uint64_t threshold, uint64_t *freed) {
     return unlink(path) < 0 && rmdir(path) < 0 ? -1 : 0;
   if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
   if (!S_ISDIR(st.st_mode))
-    return delete_entry(AT_FDCWD, path, &st, threshold, freed);
-  int fd = open_directory(AT_FDCWD, path);
-  if (fd < 0) return -1;
-  struct level *levels = NULL;
-  size_t depth = 0, room = 0;
-  int result = -1, mounted = 0;
-  for (;;) {
-    /* FD is a directory not yet listed: make it the next level.  */
-    if (depth == room) {
-      room = room ? 2 * room : 32;
-      struct level *grown = realloc(levels, room * sizeof *levels);
-      if (grown == NULL) goto out;
-      levels = grown;
-    }
-    if (empty_level(fd, &levels[depth], threshold, freed, &mounted) < 0) {
-      free_level(&levels[depth]);
-      goto out;
-    }
-    depth++;
-    /* Go up while there is nothing left to go down into.  */
-    while (levels[depth - 1].next == levels[depth - 1].count) {
-      free_level(&levels[--depth]);
-      if (depth == 0) {
-        if (mounted)
-          errno = EBUSY;        /* what holds the file system stays */
-        else
-          result = rmdir(path);
-        goto out;
-      }
-      struct level *above = &levels[depth - 1];
-      int up = openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-      if (up < 0) goto out;
-      close(fd);
-      fd = up;
-      if (fstat(fd, &st) < 0) goto out;
-      if (st.st_dev != above->dev || st.st_ino != above->ino) {
-        errno = ELOOP;
-        goto out;
-      }
-      char *name = above->names[above->next];
-      if (unlinkat(fd, name, AT_REMOVEDIR) < 0
-          && !(mounted && (errno == ENOTEMPTY || errno == EEXIST)))
-        goto out;
-      above->next++;
-      free(name);
-    }
-    struct level *level = &levels[depth - 1];
-    int down = open_directory(fd, level->names[level->next]);
-    if (down < 0) goto out;
-    close(fd);
-    fd = down;
-  }
-out:;
-  int saved = errno;
-  while (depth > 0) free_level(&levels[--depth]);
-  free(levels);
-  close(fd);
-  errno = saved;
-  return result;
+    return visit_entry(&walk, AT_FDCWD, path, &st);
+  return walk_directory(&walk, path);
+}
+
+/* The directory PATH as C++ deleteTmpDir keeps one: with OWNING, give what is
+   in it to OWNER and GROUP, else take the set-id and write-by-others bits from
+   it.  A file with a name elsewhere too that is not BUILDER's (-1: nobody's)
+   stays as it is.  */
+int goonix_keep_tree(const char *path, int builder, int owning,
+                     uid_t owner, gid_t group) {
+  struct walk walk = { .builder_known = builder != -1,
+                       .builder = (uid_t) builder, .owning = owning,
+                       .owner = owner, .group = group };
+  int plain = plain_path(path);
+  if (plain < 0) return -1;
+  if (plain == 0) { errno = EPERM; return -1; }
+  return walk_directory(&walk, path);
 }
