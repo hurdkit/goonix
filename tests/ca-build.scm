@@ -448,49 +448,80 @@
            (build-derivations store (list ordinary))
            (string=? "ok" (read-all (realised ordinary)))))))
 
+;; Build ONE and TWO, which resolve to one derivation, at once from two
+;; connections.  Both must get the one result, and the daemon must start one
+;; build of it.  Count the daemon's build events, not a file hidden from the
+;; builder.
+(define (built-once-at-once? one two)
+  (let* ((one-connection (open-connection-for-tests))
+         (two-connection (open-connection-for-tests))
+         (one-log (open-output-string))
+         (two-log (open-output-string))
+         (request
+          (lambda (connection drv log)
+            (lambda ()
+              (dynamic-wind
+                (const #t)
+                (lambda ()
+                  (catch #t
+                    (lambda ()
+                      (parameterize ((current-build-output-port log))
+                        (build-derivations connection (list drv))
+                        (realised-output-path connection drv "out")))
+                    (lambda (key . args)
+                      (list 'failed key args (get-output-string log)))))
+                (lambda () (close-connection connection))))))
+         (first (call-with-new-thread
+                 (request one-connection one one-log)))
+         (second (call-with-new-thread
+                  (request two-connection two two-log)))
+         (one-result (join-thread first))
+         (two-result (join-thread second))
+         (valid-results?
+          (and (string? one-result) (string? two-result))))
+    (unless valid-results?
+      (format (current-error-port) "concurrent request results: ~s ~s\n"
+              one-result two-result))
+    (and valid-results?
+         (let* ((resolved (path-info-deriver
+                           (query-path-info store one-result)))
+                (started (string-append "@ build-started " resolved " "))
+                (logs (string-append (get-output-string one-log)
+                                     (get-output-string two-log)))
+                (starts (filter (lambda (line)
+                                  (string-prefix? started line))
+                                (string-split logs #\newline))))
+           (and (string=? one-result two-result)
+                (= 1 (length starts)))))))
+
 (test-assert "two goals for one resolved derivation build only once"
+  ;; Both requests carry the same unresolved derivation, so both goals
+  ;; resolve to the same R and must share the single recorded result.
   (let ((drv (shell-drv (fresh-name "ca-concurrent") (write-output "same"))))
-    ;; Both requests carry the same unresolved derivation, so both goals
-    ;; resolve to the same R and must share the single recorded result.
-    ;; Count the daemon's build events, not a file hidden from the builder.
-    (let* ((one (open-connection-for-tests))
-           (two (open-connection-for-tests))
-           (one-log (open-output-string))
-           (two-log (open-output-string))
-           (request
-            (lambda (connection log)
-              (lambda ()
-                (dynamic-wind
-                  (const #t)
-                  (lambda ()
-                    (catch #t
-                      (lambda ()
-                        (parameterize ((current-build-output-port log))
-                          (build-derivations connection (list drv))
-                          (realised-output-path connection drv "out")))
-                      (lambda (key . args)
-                        (list 'failed key args (get-output-string log)))))
-                  (lambda () (close-connection connection))))))
-           (first (call-with-new-thread (request one one-log)))
-           (second (call-with-new-thread (request two two-log)))
-           (one-result (join-thread first))
-           (two-result (join-thread second))
-           (valid-results?
-            (and (string? one-result) (string? two-result))))
-      (unless valid-results?
-        (format (current-error-port) "concurrent request results: ~s ~s\n"
-                one-result two-result))
-      (and valid-results?
-           (let* ((resolved (path-info-deriver
-                             (query-path-info store one-result)))
-                  (started (string-append "@ build-started " resolved " "))
-                  (logs (string-append (get-output-string one-log)
-                                       (get-output-string two-log)))
-                  (starts (filter (lambda (line)
-                                    (string-prefix? started line))
-                                  (string-split logs #\newline))))
-             (and (string=? one-result two-result)
-                  (= 1 (length starts))))))))
+    (built-once-at-once? drv drv)))
+
+(test-assert "two derivations resolving to one, built at once, build it once"
+  ;; Their inputs differ as derivations and give the same path, so the two
+  ;; consumers resolve to one R.  Each has a goal of its own: the second waits
+  ;; for R's outputs and must then take the result the first recorded.
+  (let* ((name (fresh-name "ca-concurrent-resolved"))
+         (input (lambda (version)
+                  (shell-drv (string-append name "-input")
+                             (write-output "same")
+                             #:env-vars `(("v" . ,version)))))
+         (consumer (lambda (input)
+                     (shell-drv name
+                                (string-append "(sleep 2)\n"
+                                               (write-output "top"))
+                                #:inputs (list (list input)))))
+         (one-input (input "one"))
+         (two-input (input "two"))
+         (one (consumer one-input))
+         (two (consumer two-input)))
+    (build-derivations store (list one-input two-input))
+    (and (not (string=? (derivation-file-name one)
+                        (derivation-file-name two)))
+         (built-once-at-once? one two))))
 
 (test-assert "a fixed output in a CA derivation obeys its declared hash"
   (let ((drv (derivation store "ca-fixed-hash" bash

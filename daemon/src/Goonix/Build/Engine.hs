@@ -104,7 +104,7 @@ import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
-import Goonix.Store.CaStore (chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
+import Goonix.Store.CaStore (chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
 import Goonix.Store.Records (chosenOutput, chooseOutput, allChoices)
 
 data BuildMode = Normal | Repair | Check deriving (Eq, Show)
@@ -699,6 +699,21 @@ resolvedBuildRealised store mode prepared
   | mode == Normal = allOutputsValid store prepared
   | otherwise = pure False
 
+-- | C++ goonixBuildAlreadyRealised: a resolved derivation is realised when
+-- each output has a valid choice, or a valid recorded result that then becomes
+-- the choice of ORIGINAL.  Its floating outputs stay at their tokens until a
+-- build ends, so whether those are valid says nothing about one.
+recordedRealisation :: Fd -> Store -> ByteString -> Derivation -> IO Bool
+recordedRealisation rootFd store originalPath drv
+  | not (resolvedDerivation (Map.lookup "goonixResolved" (environment drv)))
+      || addressingOf (Map.lookup "goonixAddressing" (environment drv)) == Right Input = pure False
+  | otherwise = every (Map.keys (outputs drv))
+  where
+    every [] = pure True
+    every (output : rest) = do
+      selected <- selectGoonixOutput store originalPath output (resolvedHashOf drv) B.empty False
+      if B.null selected then pure False else appendTempRoot rootFd selected >> every rest
+
 prepareLocalCaBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
 prepareLocalCaBuild report rootFd store mode originalPath resolved = do
   prepared <- prepareResolvedBuild report rootFd store mode originalPath resolved
@@ -890,12 +905,17 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
       withOutputLocks action =
         foldr (\path inner -> traceHolding trace (HeldLock (path <> ".lock")) (withPathLock path inner))
           action (map outputPath (Map.elems (outputs drv)))
+      -- C++ tryToBuild under the output locks: goonixRecheckRealised first,
+      -- then the validity of the outputs.
+      realisedUnderLocks = do
+        recorded <- if mode == Normal then recordedRealisation rootFd store originalPath drv else pure False
+        if recorded then pure True else allOutputsValid store drv
       tryBuild Nothing = withOutputLocks $ do
-        ready <- allOutputsValid store drv
+        ready <- realisedUnderLocks
         if ready && mode == Normal then pure () else localBuild
       tryBuild (Just currentPool)
         | mode /= Normal || willBuildLocally settings drv = withOutputLocks $ do
-            ready <- allOutputsValid store drv
+            ready <- realisedUnderLocks
             if ready && mode == Normal then pure () else localBuild
         | otherwise = withOutputLocks $ do
             outcome <- bracketOnError (acquireHook settings currentPool)
@@ -942,10 +962,10 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                 -- re-checks validity after acquiring the output locks and skips
                 -- a valid output (DerivationGoal::tryToBuild, "someone beat us
                 -- to it").
-                ready <- allOutputsValid store drv
+                ready <- realisedUnderLocks
                 if ready && mode == Normal then pure () else localBuild
       offer currentPool hook = do
-        ready <- allOutputsValid store drv
+        ready <- realisedUnderLocks
         if ready then releaseHook currentPool hook >> pure BuildLocally else do
           -- C++ holds the output locks while offering the job to the hook,
           -- and says whether it could run the builder itself.
