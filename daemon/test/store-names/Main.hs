@@ -94,6 +94,8 @@ main = do
 
   count <- readIORef failures
   unless (count == 0) $ die (show count ++ " failures")
+  -- Said at the end, so that a run which ends early is not taken for a pass.
+  putStrLn "store names: PASS"
 
 -- | A derivation with one output, no inputs, and the given environment.
 derivation :: [ByteString] -> [(ByteString, ByteString)] -> ByteString
