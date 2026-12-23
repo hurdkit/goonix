@@ -18,10 +18,11 @@
 (define failures '())
 
 ;; Building a derivation whose builder is BUILDER: it succeeds when SAYS is
-;; #f, else it fails for good and the build output holds SAYS.
-(define (check name builder arguments says)
+;; #f.  Else it fails for good and the build output holds SAYS, or, when REFUSED
+;; is true, no build is started and SAYS is the whole answer, with status 1.
+(define* (check name builder arguments says #:key refused)
   (let* ((drv (derivation store name builder arguments
-                          #:sources (if (absolute-file-name? builder)
+                          #:sources (if (store-path? builder)
                                         (list builder shell)
                                         (list shell))))
          (port (open-output-string))
@@ -33,14 +34,18 @@
               (build-derivations store (list drv))
               (cons 0 ""))))
          (output (get-output-string port))
-         (ok (if says
-                 (and (= 100 (car result))
-                      (string=? (cdr result)
-                                (string-append "build of `"
-                                               (derivation-file-name drv)
-                                               "' failed"))
-                      (string-contains output says))
-                 (= 0 (car result)))))
+         (ok (cond ((not says) (= 0 (car result)))
+                   (refused
+                    (and (= 1 (car result))
+                         (string=? (cdr result) says)
+                         (not (string-contains output "@ build-started"))))
+                   (else
+                    (and (= 100 (car result))
+                         (string=? (cdr result)
+                                   (string-append "build of `"
+                                                  (derivation-file-name drv)
+                                                  "' failed"))
+                         (string-contains output says))))))
     (format #t "~a: ~a (status ~a)~%" name (if ok "pass" "FAIL") (car result))
     (unless ok
       (format #t "  message ~s; output:~%~a~%" (cdr result) output)
@@ -50,12 +55,21 @@
 ;; The case of tests/derivations.scm, "builder is outside the store".  Inside
 ;; the chroot the target of that link is not there.
 (check "link-to-the-daemon" (link "/proc/self/exe") '("--no-such-option")
-       (if (string=? mode "direct")
-           "' is outside the store"
-           "in phase exec: getting status of `"))
+       (cond ((equal? (getenv "BUILDER_LOCATION_PROC_LINKS") "0")
+              (string-append "in phase exec: reading symbolic link "
+                             "'/proc/self': Invalid argument"))
+             ((string=? mode "direct") "' is outside the store")
+             (else "in phase exec: getting status of `")))
 (check "link-out-of-the-store" (link "/dev/null") '()
        "derivation builder `/dev/null' is outside the store")
-(check "relative-name" "bash" '() "not an absolute path: `bash'")
+;; C++ startBuilder takes the base name of the builder before anything else
+;; and throws for a name with no slash; one with a slash reaches the exec phase.
+(check "relative-name" "bash" '() "invalid file name `bash'" #:refused #t)
+(check "relative-name-with-a-directory" "bin/bash" '()
+       "not an absolute path: `bin/bash'")
+;; A name, not only a link, that is outside the store.
+(check "name-outside-the-store" "/dev/null" '()
+       "derivation builder `/dev/null' is outside the store")
 
 (close-connection store)
 (if (null? failures)

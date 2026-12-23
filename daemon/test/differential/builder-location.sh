@@ -7,12 +7,16 @@
 #
 # Usage: builder-location.sh [DAEMON] [FIXTURE]
 # Runs against DAEMON (default the daemon of this tree), with and without the
-# sandbox; both daemons must pass it.
+# sandbox; both daemons must pass it.  BUILDER_LOCATION_PROC_LINKS=0 for one
+# that cannot read a link of /proc, as C++: its readLink (nix/libutil/util.cc)
+# gives readlink a buffer of the link's st_size, which is 0 there, so it refuses
+# the builder that is a link to /proc/self/exe with what readlink answered.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$root/daemon/test/lib.sh"
 daemon=$(readlink -f "${1:-${GOONIX_TEST_DAEMON:-$root/guix-daemon}}")
 fixture=${2:-$root/.scratch/builder-location}
+export BUILDER_LOCATION_PROC_LINKS=${BUILDER_LOCATION_PROC_LINKS:-1}
 pid= scope=
 cleanup() {
   status=$?
