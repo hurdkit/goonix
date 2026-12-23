@@ -113,7 +113,11 @@ mkdir -p "$builds/goonix-sandbox-999999999-1-0/tmp"
 : >"$builds/goonix-sandbox-999999998-1-7.plan"
 sleep 1000 & others+=($!)
 : >"$builds/goonix-sandbox-$!-1-0.plan"
-(exec -a guix-daemon sleep 1000) & others+=($!)
+# A process that goes by a daemon's name and only waits.  Not sleep: a
+# coreutils that is one program for all its commands takes the command from
+# the name that it is run by, and ends at once under another one.
+mkfifo "$fixture/stand-in"
+(exec -a guix-daemon bash -c 'read -r -t 1000 <>"$0"' "$fixture/stand-in") & others+=($!)
 live=$!
 : >"$builds/goonix-sandbox-$live-1-0.plan"
 mkdir "$builds/goonix-build-999999999-1-0"
