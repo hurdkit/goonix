@@ -1189,7 +1189,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   (outer, work) <- mask_ $ do
     directories@(outer, work) <- makeBuildDirectory store sandboxed buildUser
     atExit $ unlessLeft processesLeft $ if keepFailed settings
-      then keepBuildDirectory sandboxed (clientUser settings) buildUser outer work
+      then keepBuildDirectory (traceNotice trace) sandboxed (clientUser settings) buildUser outer work
       else removeBuildDirectory outer
     pure directories
   -- However the build ends, what it was making and has not made valid goes:
@@ -2252,12 +2252,16 @@ removeBuildDirectory = deleteTree
 -- OUTER's name; one that stays root's stays behind OUTER, closed.  Without the
 -- sandbox it stays where the builder made it, so that the names the build
 -- wrote down still hold, and OUTER is opened.
-keepBuildDirectory :: Bool -> Maybe (Word32, Word32) -> Maybe BuildUser -> RawFilePath -> RawFilePath -> IO ()
-keepBuildDirectory sandboxed client buildUser outer work = do
+keepBuildDirectory :: (ByteString -> IO ()) -> Bool -> Maybe (Word32, Word32) -> Maybe BuildUser -> RawFilePath -> RawFilePath -> IO ()
+keepBuildDirectory notice sandboxed client buildUser outer work = do
   -- On the Hurd even lstat starts a translator the builder put there.
   kind <- nodeKind work
   when (kind /= 0) $ do
     let builder = buildUserUid <$> buildUser
+    -- C++ deleteTmpDir's words, which the manual quotes.  A client that is
+    -- gone does not get them; the directory is kept all the same.
+    notice ("note: keeping build directory `" <> (if sandboxed then outer else work) <> "'\n")
+      `catch` \(_ :: SomeException) -> pure ()
     secureKeptTree work builder
     Files.setFileMode work 0o755
     case client of

@@ -77,12 +77,20 @@
           ((= n 600) #f)
           (else (usleep 100000) (loop (+ n 1))))))
 
-;; Build DRV, which fails, with --keep-failed.
+;; Build DRV, which fails, with --keep-failed.  True when it does and the
+;; client is told where the build directory is kept.
 (define (build-and-keep drv)
-  (let ((connection (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+  (let ((connection (open-connection (getenv "GUIX_DAEMON_SOCKET")))
+        (log (open-output-string)))
     (set-build-options connection #:use-substitutes? #f #:offload? #f
                        #:keep-failed? #t)
-    (string? (build drv connection))))
+    (and (string? (parameterize ((current-build-output-port log))
+                    (build drv connection)))
+         (->bool (string-contains
+                  (get-output-string log)
+                  (string-append "note: keeping build directory `"
+                                 (getenv "GUIX_STATE_DIRECTORY")
+                                 "/build/goonix-build-"))))))
 
 (define* (output drv #:optional (name "out"))
   (derivation->output-path drv name))
@@ -218,7 +226,8 @@ exit 1\n")
                                                     (lstat (string-append
                                                             entry "/top")))))))))
                      sandbox)))
-                (expect "the build fails" (succeeded? pid))
+                (expect "the build fails and says where it is kept"
+                        (succeeded? pid))
                 (values outer top))))))
     (call-with-values
         (lambda () (kept-by (and build-users? 40) script))
