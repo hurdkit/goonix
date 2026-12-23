@@ -52,6 +52,11 @@
                            (string-contains result "is not in the store")))
             ('empty (member result '((0) (()))))
             ('accepted (pair? result))
+            ;; The answer to that request, or no connection left to ask on.
+            ('answered-or-ended
+             (or (equal? result '(0))
+                 (and (string? result)
+                      (string-prefix? "the connection broke" result))))
             (text (and (string? result) (string-contains result text))))
     (set! failures (+ failures 1))
     (format #t "FAIL ~a: expected ~a, got ~s~%" what expected result)))
@@ -271,6 +276,23 @@
  (list 7 8)
  (list file-under text-under)
  (list "add-to-store" "add-text-to-store"))
+
+;;;
+;;; A collection asked for by a remote client is refused, and nothing of the
+;;; request is left to be taken for the next ones.  The C++ daemon ends the
+;;; connection instead of serving it on.
+;;;
+
+(let ((client (open-connection (getenv "STRICT_PATHS_REMOTE"))))
+  (set-build-options client #:use-substitutes? #f)
+  (check "a remote collection" "disabled for remote hosts"
+         (send client 20
+               (lambda (port) ((collect 3) (in-store "..") port))
+               (const #t) #f))
+  (check "the request after a remote collection" 'answered-or-ended
+         (send client 1 (lambda (port) (write-string missing port))
+               read-int #f))
+  (false-if-exception (close-connection client)))
 
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)

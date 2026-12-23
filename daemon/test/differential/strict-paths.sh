@@ -18,11 +18,16 @@ export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/sock
 export GUIX_LOG_DIRECTORY="$fixture/var/log/guix"
 export GUIX="$root/scripts/guix"
 export XDG_CACHE_HOME="$fixture/cache" GUILE_AUTO_COMPILE=0
+# A TCP port makes a client a remote one: take one that nothing answers on.
+port=$((20000 + RANDOM % 20000))
+while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
+export STRICT_PATHS_REMOTE="guix://127.0.0.1:$port"
 goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot --no-substitutes \
-  --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
+  --listen="$GUIX_DAEMON_SOCKET" --listen="127.0.0.1:$port" >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 trap 'goonix_stop_capped "$pid" "$scope"' EXIT
 for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
+for i in $(seq 1 300); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep .01; done
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
   "$root/daemon/test/differential/strict-paths.scm"

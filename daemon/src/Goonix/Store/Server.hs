@@ -573,8 +573,6 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do
-    settings <- readIORef settingsRef
-    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
     action <- readIntSocket client
     paths <- readStringsSocket client
     ignoreLiveness <- readIntSocket client
@@ -584,11 +582,14 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       _obsolete2 <- readIntSocket client
       _obsolete3 <- readIntSocket client
       pure ()
-    -- C++ readStorePathsStrict, whatever the action.  Only after the whole
-    -- request is read, so that a refusal leaves nothing of it behind.
+    -- Nothing is refused until the whole request is read: what is left of it
+    -- would be taken for the next requests.  C++ refuses a remote client
+    -- before reading, and then ends the connection.
+    settings <- readIORef settingsRef
+    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
+    -- C++ readStorePathsStrict, whatever the action.
     mapM_ (assertStorePathStrict store) paths
     when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
-    settings <- readIORef settingsRef
     -- A client that goes away mid-collection ends it, as in C++ (the
     -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
     -- inside the collection, nix-daemon.cc:128 / gc.cc:406).  The watcher
