@@ -60,7 +60,7 @@ import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuild
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree, withPathLock)
 import System.Posix.IO (closeFd)
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
@@ -387,9 +387,12 @@ handleClient :: ServerConfig -> Session -> Socket -> IO ()
 handleClient config session client = do
   isTcpClient <- isTcp client
   credential <- peerUid client
+  group <- peerGid client
   uid <- getRealUserID
   let isTrusted = not isTcpClient && maybe False (\peer -> peer == 0 || fromIntegral peer == uid) credential
-      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient }
+      user = if isTcpClient then Nothing
+        else (\u g -> (fromIntegral u, fromIntegral g)) <$> credential <*> group
+      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient, clientUser = user }
   settingsRef <- newIORef settings
   pid <- getProcessID
   credentialId <- pure (maybe 0 id credential)
@@ -569,7 +572,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeSocket client (encodeInt 1)
   27 -> do
     settings <- readIORef settingsRef
-    (paths, _) <- importPathsFrom settings store (readArchiveChunk client)
+    (paths, _) <- importPathsFrom settings store (appendTempRoot rootFd) (readArchiveChunk client)
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do
@@ -792,6 +795,7 @@ buildTrace settings session client = BuildTrace
       -- then fails on a missing build id.
       when (verbosity settings >= buildVerbosity settings) $
         writeSocket client (encodeInt stderrNext <> encodeString bytes)
+  , traceNotice = stderrEmit client
   , traceHashMismatch = \path algorithm expected actual ->
       emit ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual)
   , traceHolding = holding session
@@ -839,6 +843,7 @@ repairStorePath config session rootFd store settings emit cancel path = do
           , traceFailed = \_ _ -> pure ()
           , traceError = \line -> emit (line <> "\n")
           , traceOutput = emit
+          , traceNotice = emit
           , traceHashMismatch = \_ _ _ _ -> pure ()
           , traceHolding = holding session
           }) [deriver] Repair cancel
@@ -858,17 +863,19 @@ repairStorePath config session rootFd store settings emit cancel path = do
             present <- mapM (isValidPath store) references
             if not (and present) then pure False else do
               appendTempRoot rootFd path
-              result <- substitutePath config settings emit path path
-              case result of
-                Left _ -> pure False
-                Right (printedHash, size) -> do
-                  digest <- case C.break (== ':') printedHash of
-                    ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
-                    _ -> throwIO (storeError "unsupported substitute hash")
-                  (actualHash, actualSize) <- canonicaliseAndHash store path
-                  if hashDigest actualHash /= digest
-                    then deleteTree path >> pure False
-                    else registerPath store path actualHash actualSize references deriver >> pure True
+              -- The path lock, as for any other writer of the path.
+              withPathLock path $ do
+                result <- substitutePath config settings emit path path
+                case result of
+                  Left _ -> pure False
+                  Right (printedHash, size) -> do
+                    digest <- case C.break (== ':') printedHash of
+                      ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
+                      _ -> throwIO (storeError "unsupported substitute hash")
+                    (actualHash, actualSize) <- canonicaliseAndHash store path
+                    if hashDigest actualHash /= digest
+                      then deleteTree path >> pure False
+                      else registerPath store path actualHash actualSize references deriver >> pure True
 
 readSetOptions :: Socket -> Word32 -> IO [ByteString]
 readSetOptions client clientVersion = do

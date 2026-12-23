@@ -475,12 +475,19 @@ load path must be adjusted as needed."
                   (primitive-exit 128)))))))      ;cannot happen
         thunk))
 
+  ;; goonix: what the caller gets back once the container ended.
+  (define waiting? #t)
+  (define initial-handlers
+    (map (lambda (signal)
+           (cons signal (sigaction signal)))
+         (cons SIGALRM relayed-signals)))
+
   (define (periodically-schedule-asyncs)
     ;; XXX: In Guile there's a time window where a signal-handling async could
     ;; be queued without being processed by the time we enter a blocking
     ;; syscall like waitpid(2) (info "(guile) Signals").  This terrible hack
     ;; ensures pending asyncs get a chance to run periodically.
-    (sigaction SIGALRM (lambda _ (alarm 1)))
+    (sigaction SIGALRM (lambda _ (when waiting? (alarm 1)))) ;goonix: 'when'
     (alarm 1))
 
   (define (install-signal-handlers pid)
@@ -505,7 +512,18 @@ load path must be adjusted as needed."
        (install-signal-handlers pid)
        (process-spawned-hook pid)
        (match (waitpid pid)
-         ((_ . status) status))))))
+         ((_ . status)
+          ;; goonix: the caller goes on, and may become another program, as
+          ;; 'guix run' does.  A pending alarm survives 'exec' and would kill
+          ;; that program; the handlers would swallow C-c, sending it to a
+          ;; process that is gone.
+          (set! waiting? #f)
+          (alarm 0)
+          (for-each (match-lambda
+                      ((signal handler . flags)
+                       (sigaction signal handler flags)))
+                    initial-handlers)
+          status))))))
 
 (define (container-excursion pid thunk)
   "Run THUNK as a child process within the namespaces of process PID and

@@ -16,7 +16,6 @@ import Foreign.C.Error (Errno (..), eNOSPC, eXDEV)
 import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
 import Control.Monad (filterM, foldM, forM_, liftM2, unless, when)
-import Data.Bits ((.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -26,7 +25,7 @@ import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
 import Goonix.Store.Base32 (encodeBase16)
-import Goonix.Store.Files (deleteTree, deleteTreeCounted, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
+import Goonix.Store.Files (deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Store.ReadOnly
@@ -407,7 +406,7 @@ deleteGarbageEntry totals store narSize threshold path = do
             -- entry, which needs write permission on the directory
             -- itself; store directories are 0555 (C++ chmods before the
             -- rename, gc.cc:445-446).
-            Files.setFileMode path (Files.fileMode st .|. 0o200)
+            makeWritable path
             moved <- try (Files.rename path (trashDir <> "/" <> baseName path))
             case moved of
               Right () -> modifyIORef' (totalsInvalidated totals) (+ narSize)

@@ -16,6 +16,7 @@ module Goonix.Store.Socket
   , readSocket
   , writeSocket
   , peerUid
+  , peerGid
   , peerPid
   , isTcp
   , isListening
@@ -52,6 +53,7 @@ foreign import ccall safe "goonix_listen_tcp" c_listen_tcp :: CString -> CString
 foreign import ccall safe "goonix_accept" c_accept :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_accept_ready" c_accept_ready :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_peer_uid" c_peer_uid :: CInt -> Ptr CUInt -> IO CInt
+foreign import ccall unsafe "goonix_peer_gid" c_peer_gid :: CInt -> Ptr CUInt -> IO CInt
 foreign import ccall unsafe "goonix_peer_pid" c_peer_pid :: CInt -> Ptr CInt -> IO CInt
 foreign import ccall unsafe "goonix_is_tcp" c_is_tcp :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_is_listening" c_is_listening :: CInt -> IO CInt
@@ -208,6 +210,11 @@ peerUid :: Socket -> IO (Maybe CUInt)
 peerUid (Socket (Fd fd) _) = alloca $ \uid -> do
   result <- c_peer_uid fd uid
   if result == 0 then Just <$> peek uid else pure Nothing
+
+peerGid :: Socket -> IO (Maybe CUInt)
+peerGid (Socket (Fd fd) _) = alloca $ \gid -> do
+  result <- c_peer_gid fd gid
+  if result == 0 then Just <$> peek gid else pure Nothing
 
 -- | The PID of the process at the other end of a Unix-domain socket, as it
 -- was when it connected (C++ acceptConnection, cred.pid).

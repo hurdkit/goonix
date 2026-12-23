@@ -32,10 +32,10 @@ import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMV
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
-import Data.Bits ((.&.), (.|.))
+import Data.Bits ((.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -62,25 +62,24 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import System.IO (Handle, hClose, hFlush, hIsEOF, hPutStrLn, stderr)
+import System.IO (Handle, hClose, hFlush, hIsEOF, hPutStr, hPutStrLn, hSetBinaryMode, hWaitForInput, stderr)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
-import System.Posix.Files (fileOwner, fileGroup, stdFileMode)
+import System.Posix.Files (fileGroup)
 import System.Posix.Process (getProcessID, ProcessStatus (Exited, Terminated, Stopped))
 import System.Posix.Signals (sigKILL, signalProcessGroup)
-import System.Posix.IO.ByteString (createPipe, fdToHandle, closeFd, openFd, fdRead, fdWrite, OpenMode (ReadOnly, WriteOnly), defaultFileFlags, OpenFileFlags (trunc, creat))
+import System.Posix.IO.ByteString (createPipe, fdToHandle)
 import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isUserError)
-import GHC.IO.Exception (IOErrorType (EOF, IllegalOperation), ioe_type, ioe_errno, ioe_description)
-import Foreign.C.Error (Errno (..), ePIPE)
+import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError, isUserError)
+import GHC.IO.Exception (IOErrorType (IllegalOperation), ioe_type, ioe_errno, ioe_description)
+import Foreign.C.Error (Errno (..), ePIPE, getErrno, throwErrnoIfMinus1_)
 import Data.List (isInfixOf)
-import Data.Functor ((<&>))
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word8, Word64)
-import System.Posix.Types (Fd (..), CUid (..), CGid (..))
+import System.Posix.Types (Fd (..), CPid (..), CUid (..), CGid (..), FileMode)
 import Foreign.C.String (CString, peekCString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
@@ -92,10 +91,12 @@ import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (GoalFailure (..), JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledReporting)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
+import Goonix.Build.AtExit (withAtExit)
+import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
 import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withDownloadSlot, withGoal, withSlot)
 import Goonix.Build.Offload
-import Goonix.Build.Wait (waitProcessStatusNonBlocking)
-import Goonix.Build.Users (BuildUser (..), UserPool, loadUserPool, withBuildUser)
+import Goonix.Build.Wait (waitEndedNonBlocking, waitProcessStatusNonBlocking)
+import Goonix.Build.Users (BuildUser (..), UserPool, beginUser, endProcessGroupSaying, killUser, killUserSaying, loadUserPool, withBuildUser)
 import Goonix.Build.Seccomp (nativeArchitecture, slirpSeccompFilter)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Posix.Env.ByteString (getEnv)
@@ -115,6 +116,9 @@ data BuildTrace = BuildTrace
   -- ^ A line of the daemon's own for the client (C++ printMsg at lvlError),
   -- sent whatever the client asked of the build's output and traces.
   , traceOutput :: ByteString -> IO ()
+  , traceNotice :: ByteString -> IO ()
+  -- ^ A line of the daemon's own that the client gets whatever its
+  -- verbosity, as with C++ printMsg at lvlError.
   , traceHashMismatch :: ByteString -> ByteString -> ByteString -> ByteString -> IO ()
   -- ^ PATH ALGORITHM EXPECTED ACTUAL of a fixed output that a build made
   -- with another hash than the declared one.
@@ -521,6 +525,7 @@ buildThings rootFd store settings things mode =
     , traceFailed = \_ _ -> pure ()
     , traceError = \_ -> pure ()
     , traceOutput = \_ -> pure ()
+    , traceNotice = \_ -> pure ()
     , traceHashMismatch = \_ _ _ _ -> pure ()
     , traceHolding = holdingNothing
     }) things mode
@@ -841,6 +846,7 @@ tolerantTrace trace = BuildTrace
   , traceFailed = \drv reason -> swallow (traceFailed trace drv reason)
   , traceError = \line -> swallow (traceError trace line)
   , traceOutput = \bytes -> swallow (traceOutput trace bytes)
+  , traceNotice = \line -> swallow (traceNotice trace line)
   , traceHashMismatch = \path algorithm expected actual ->
       swallow (traceHashMismatch trace path algorithm expected actual)
   -- What the goal holds stays on the record of the session that started it.
@@ -1202,7 +1208,7 @@ runBuilder userPool rootFd store settings trace mode originalPath drvPath drv =
       runBuilderWithUser (Just user) rootFd store settings trace mode originalPath drvPath drv
 
 runBuilderWithUser :: Maybe BuildUser -> Fd -> Store -> Settings -> BuildTrace -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
-runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPath drv = do
+runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPath drv = withAtExit $ \atExit -> do
   let isBuiltin = "builtin:" `B.isPrefixOf` builder drv
       isCaResolved = goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
         && resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
@@ -1234,17 +1240,48 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- selected outputs are kept (C++ finaliseGoonixOutputs works on the
   -- missing paths only).  Repairs and checks keep their own ways.
   valid <- if mode == Normal then filterM (isValidPath store) outPaths else pure []
-  let rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
-      redirected = if mode == Check && not caCheck then map (redirectOutput store drvPath) outPaths
+  -- A check builds every output somewhere else, but for the content outputs
+  -- of a content-addressed derivation: those are built at their tokens.
+  let checked = if caCheck then [outputPath out | out <- Map.elems (outputs drv), not (B.null (outputHash out))]
+        else outPaths
+      checks = [(path, redirectOutput store drvPath path) | path <- checked]
+      rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
+      redirected = if mode == Check then [fromMaybe path (lookup path checks) | path <- outPaths]
         else [path | path <- outPaths, path `notElem` valid] ++ map snd rewrites
       replacements = zip outPaths redirected
-      actualDrv = if mode == Check && not caCheck then replaceDerivationPaths replacements drv
+      actualDrv = if mode == Check then replaceDerivationPaths checks drv
         else replaceDerivationPaths rewrites drv
-  mapM_ (appendTempRoot rootFd) outPaths
+  -- Also where --check builds them a second time, so that a collection that
+  -- runs meanwhile leaves them.
+  mapM_ (appendTempRoot rootFd) (outPaths ++ redirected)
   inputRoots <- derivationInputs store drvPath drv
   mapM_ (appendTempRoot rootFd) (Set.toList inputRoots)
-  withWritableStore (storeDirectory store) $ mapM_ deleteTree redirected
-  work <- makeBuildDirectory store
+  -- A repair rebuilds what is valid; nothing else removes a valid path.
+  withWritableStore (storeDirectory store) $
+    mapM_ (if mode == Repair then deleteTree else deleteUnregistered store) redirected
+  -- The builder's processes: in the sandbox they end with its process
+  -- namespace.  Without it they are the build user's, or, with no build users,
+  -- the process group of the builder.  While some of them may be left, what
+  -- they can reach is not removed, given away or registered.
+  builderGroup <- newIORef Nothing
+  processesLeft <- newIORef Nothing
+  -- A build that ends without removing the directory has failed.
+  (outer, work) <- mask_ $ do
+    directories@(outer, work) <- makeBuildDirectory store sandboxed buildUser
+    atExit $ unlessLeft processesLeft $ if keepFailed settings
+      then keepBuildDirectory (traceNotice trace) sandboxed (clientUser settings) buildUser outer work
+      else removeBuildDirectory outer
+    pure directories
+  -- However the build ends, what it was making and has not made valid goes:
+  -- what a failed builder wrote in the store without the sandbox, where C++
+  -- leaves it until it builds or collects there again, and copies that were
+  -- not registered.  The builder's processes are ended first, and the
+  -- outputs' locks are held, so that a path that is valid here stays.  One
+  -- that the registration made valid stays too, as in C++, also when the
+  -- request is cancelled after that.
+  forM_ (redirected ++ map (besidePath store "copy") redirected) $ \path ->
+    atExit $ unlessLeft processesLeft $
+      withWritableStore (storeDirectory store) (deleteUnregistered store path)
   forM_ buildUser $ \user ->
     Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
   -- C++ startBuilder: a derivation it cannot start as asked is rejected for
@@ -1252,7 +1289,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   prepareReferenceGraphs store work drv `catch` \(StoreError message _) -> do
     traceError trace message
     traceFailed trace drvPath ("0 " ++ C.unpack message)
-    unless (keepFailed settings) $ removeBuildDirectory work
     throwIO (GoalFailure message True False)
   -- goonix: materialise the embedded builder files (__files) into the build
   -- directory and point $NIX_BUILD_TOP/<name> arguments at the HOST work path
@@ -1293,11 +1329,36 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
     -- C++ buildDone: a fixed-output failure is transient, any other one
     -- permanent; neither is a timeout.
-    if keepFailed settings then pure () else removeBuildDirectory work
     throwIO (GoalFailure (C.pack builderFailure) (not (isFixedOutput drv)) False)
+  let waiting message = do
+        let line = "guix-daemon: " ++ message ++ "\n"
+        hPutStr stderr line
+        traceNotice trace (C.pack line) `catch` \(_ :: SomeException) -> pure ()
+      endBuilderProcesses = do
+        outcome <- try $ uninterruptibleMask_ $ case buildUser of
+          Just user -> killUserSaying waiting user
+          Nothing -> readIORef builderGroup >>= mapM_ (endProcessGroupSaying waiting)
+        case outcome of
+          Right () -> pure ()
+          Left (exception :: SomeException) -> do
+            said <- readIORef processesLeft
+            writeIORef processesLeft (Just (show exception))
+            when (isNothing said) $ do
+              let message = "guix-daemon: " ++ show exception ++ "; what this build made is left as it is\n"
+              hPutStr stderr message
+              traceNotice trace (C.pack message) `catch` \(_ :: SomeException) -> pure ()
+      -- Without build users the builder's group is found by its number, which
+      -- is nobody else's while the builder is not reaped.
+      waitForGroupLeader pid = do
+        watched <- waitEndedNonBlocking (fromIntegral pid)
+        when watched $ endBuilderProcesses >> writeIORef builderGroup Nothing
+        status <- waitForSandbox pid
+        unless watched $ endBuilderProcesses >> writeIORef builderGroup Nothing
+        pure status
   (readFd, writeFd) <- createPipe
   writeHandle <- fdToHandle writeFd
   readHandle <- fdToHandle readFd
+  hSetBinaryMode readHandle True
   guixProgram' <- C.unpack <$> guixProgram
   let command = if "builtin:" `B.isPrefixOf` builder drv
         then proc guixProgram' ["perform-download", C.unpack drvPath, C.unpack (outputPath (outputs actualDrv Map.! "out"))]
@@ -1310,12 +1371,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         writeLog logHandle logText
         closeLog logHandle
         hClose readHandle
-        unless (keepFailed settings) $ removeBuildDirectory work
         throwIO (StoreError (C.dropWhileEnd (== '\n') message) 1)
-  (childPid, wait, sandboxRoot, sandboxOutputs, execFailure) <-
+  -- Also for a builder that cannot be started: this releases what beginUser
+  -- noted, and runs before the build directory is removed.
+  mask_ $ mapM_ beginUser buildUser >> atExit endBuilderProcesses
+  (childPid, wait, sandbox, sandboxOutputs, execFailure) <-
     try (mask $ \restore -> do
     spawned <- if sandboxed
-      then spawnSandboxedBuilder buildUser settings store work drvPath actualDrv command env writeFd
+      then spawnSandboxedBuilder atExit buildUser settings store work drvPath actualDrv command env writeFd
       else do
         -- As in builtins.cc, the downloader inherits the daemon's environment,
         -- plus NIX_STORE (for strip-store-file-name) and _NIX_OPTIONS (the packed
@@ -1328,8 +1391,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         case cmdspec command of
           RawCommand executable arguments ->
             spawnDirectBuilder buildUser (if isBuiltin then Nothing else Just (storeDirectory store))
-              executable arguments childEnvironment work writeFd <&> fmap
-              (\(pid, line) -> (pid, waitForSandbox pid, Nothing, [], line))
+              executable arguments childEnvironment work writeFd >>= traverse (\(pid, line) -> do
+                when (isNothing buildUser) $ writeIORef builderGroup (Just pid)
+                pure (pid, maybe (waitForGroupLeader pid) (const (waitForSandbox pid)) buildUser, Nothing, [], line))
           ShellCommand _ -> throwIO (storeError "shell builders are not supported")
     let handler = either (const (pure ())) (\(pid, _, _, _, _) -> killBuilder pid) spawned
     -- The child exists before this handler is installed only while masked.
@@ -1342,7 +1406,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         hClose writeHandle
         hClose readHandle
         closeLog logHandle
-        unless (keepFailed settings) $ removeBuildDirectory work
         throwIO exception
       Right (Left line) -> do
         hClose writeHandle
@@ -1354,64 +1417,97 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   hClose writeHandle
   -- The sandbox helper says whether its setup succeeded before anything of the
   -- builder can be read.
-  early <- if isNothing sandboxRoot then pure [] else
+  early <- if isNothing sandbox then pure [] else
     (awaitSetup readHandle `onException` (killBuilder childPid >> wait)) >>= \case
       Right warnings -> pure warnings
       Left (message, logText) -> do
         killBuilder childPid
         _ <- wait
-        forM_ sandboxRoot $ \root -> do
-          Files.setFileMode root 0o755
-          deleteTree root
         setupFailed message logText
+  -- A client that is gone fails this; nobody would wait for the builder.
   traceStarted trace drvPath (platform drv) logPath childPid
+    `onException` (killBuilder childPid >> wait)
   forM_ early $ \line -> writeLog logHandle line >> traceOutput trace line
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
   (admit, logPassed) <- newLogLimit settings (killBuilder childPid)
-  _ <- forkIO $ copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput admit `finally` putMVar drained ()
+  -- Without build users and without the sandbox, a process that has left the
+  -- builder's group is not found, and can hold the log open: what is left of
+  -- the log is waited for only for a while, from when this says.  C++ waits
+  -- for its end.
+  builderGone <- if isNothing buildUser && not sandboxed
+    then Just <$> newIORef Nothing else pure Nothing
+  abandoned <- newIORef False
+  _ <- forkIO $ (copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput admit builderGone
+    >>= writeIORef abandoned . not) `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
-    (waitForBuilder settings childPid wait lastOutput `onException` do
-      killBuilder childPid
-      unless (keepFailed settings) $ do
-        forM_ sandboxRoot $ \root -> do
-          Files.setFileMode root 0o755
-          deleteTree root
-        removeBuildDirectory work)
-  takeMVar drained `onException` hClose readHandle
-  hClose readHandle
-  closeLog logHandle
+    (waitForBuilder settings childPid wait lastOutput `onException` killBuilder childPid)
+  -- As C++ buildDone, which ends the build user's processes there, before the
+  -- end of the log is waited for: they can hold it open.  The builder's status
+  -- is taken by now, so that the SIGKILL the Hurd shows for what is ended
+  -- this way cannot pass for the builder's.
+  endBuilderProcesses
+  mapM_ (\gone -> getPOSIXTime >>= writeIORef gone . Just) builderGone
+  left <- readIORef processesLeft
+  case left of
+    Nothing -> do
+      takeMVar drained `onException` hClose readHandle
+      hClose readHandle
+      givenUp <- readIORef abandoned
+      when givenUp $ do
+        let note = "guix-daemon: a process that outlived the builder holds its log open; no more of it is taken\n"
+        writeLog logHandle note
+        traceNotice trace note `catch` \(_ :: SomeException) -> pure ()
+      closeLog logHandle
+    -- What is left can keep the log open; it is closed when they let go.
+    Just _ -> () <$ forkIO (takeMVar drained >> hClose readHandle >> closeLog logHandle)
   -- C++ ends the goal where the log passes its limit, as it does for a time
   -- limit, whatever the builder does next.
   passed <- logPassed
   let stopped = if passed && isNothing timeoutReason then Just "log limit" else timeoutReason
   case if isJust stopped then Exited (ExitFailure 1) else status of
     Exited ExitSuccess -> do
+      -- Processes that cannot be ended are the daemon's trouble, not the
+      -- build's (C++ killUser raises a plain Error): nothing is remembered.
+      forM_ left $ \reason -> do
+        let message = reason ++ "; nothing of this build is registered or removed"
+        traceFailed trace drvPath ("1 " ++ message)
+        throwIO (storeError message)
       -- The sandbox output copy is part of registration: a builder that exits
       -- 0 without producing an output fails here, and the failure must reach
       -- the client as "@ build-failed drv - 1 <msg>" (C++ checks the output in
       -- registerOutputs, build.cc:3196, inside the traced try/catch).  Throwing
       -- outside the try lost the trace and the client saw only @ build-started.
       registration <- try $ do
-        forM_ sandboxRoot $ \root -> forM_ [path | path <- sandboxOutputs, path `notElem` valid] $ \path -> do
-          let produced = root <> path
-          exists <- Files.fileExist produced
-          unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-          checkOutputAttributes buildUser path produced
-          deleteTree path
-          makeParentsWritable root path
-          copyTree produced path
-        -- Without the sandbox the outputs are where the builder left them:
-        -- those built here, the redirected ones of a check.
-        case sandboxRoot of
-          Nothing -> forM_ (if mode == Check && not caCheck then redirected else [path | path <- outPaths, path `notElem` valid]) $ \path ->
-            checkOutputAttributes buildUser path path
-          Just _ -> pure ()
-        forM_ sandboxRoot $ \root -> do
-          Files.setFileMode root 0o755
-          deleteTree root
+        -- C++ registerOutputs, and its copy of what a fixed-output builder
+        -- made: what a build made is checked and put in the store as new files
+        -- that are as the store keeps them.  Validity is asked again before
+        -- anything is removed to make room for a copy.
+        let toCopy = case sandbox of
+              Just (_, root) -> [(path, root <> path) | path <- sandboxOutputs, path `notElem` valid]
+              Nothing -> [(path, path) | path <- if mode == Check then redirected
+                                                 else [path | path <- outPaths, path `notElem` valid]]
+        forM_ toCopy $ \(path, made) -> do
+          registered <- if mode == Repair then pure False else isValidPath store path
+          unless registered $ withWritableStore (storeDirectory store) $ case sandbox of
+            Just _ -> do
+              deleteTree path
+              found <- copyOutput buildUser path made path
+              unless found $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+            -- The builder made it in its place: the copy is made beside that
+            -- and then takes it.
+            Nothing -> do
+              let beside = besidePath store "copy" path
+              appendTempRoot rootFd beside
+              deleteUnregistered store beside
+              found <- copyOutput buildUser path made beside `onException` deleteTree beside
+              when found $ do
+                deleteTree path
+                Files.rename beside path
+        -- Not left to the end: the copies take room until then.
+        forM_ sandbox (removeSandbox . fst)
         if caCheck
-          then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv
+          then checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv checks
           else if mode == Check
           then checkBuiltOutputs store drvPath replacements (keepFailed settings)
           else do
@@ -1423,54 +1519,33 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               if isCaResolved
                 then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
                 else registerBuiltOutputs settings store trace drvPath drv valid
-              -- C++ buildDone: delete unused redirected outputs.
-              mapM_ (deleteTree . snd) rewrites
       case registration of
-        Left (exception :: SomeException) -> do
-          -- The try block deletes the sandbox root after a successful copy; a
-          -- registration failure after that point must not touch it again
-          -- (setFileMode on a missing root would throw and lose the trace).
-          forM_ sandboxRoot $ \root -> do
-            exists <- Files.fileExist root
-            when exists $ do
-              Files.setFileMode root 0o755
-              deleteTree root
-          -- An output that the registration made valid stays, as in C++,
-          -- where registerOutputs puts each output in place before it
-          -- registers it and nothing deletes it afterwards.  This handler
-          -- also catches a cancelled request (an asynchronous exception),
-          -- which can arrive after an output's transaction.
-          uninterruptibleMask_ $ forM_ redirected $ \path -> do
-            registered <- isValidPath store path
-            unless registered (deleteTree path)
+        Left (exception :: SomeException) ->
+          -- What was made and is not valid goes at the end; an output that the
+          -- registration made valid stays, as in C++.
           if isRejection exception
             -- C++ BuildError from registerOutputs: OutputRejected, neither
             -- permanent nor a timeout, and remembered like any failure.
-            then buildFailed work (rejection exception) False False True
+            then buildFailed (rejection exception) False False True
             else do
               -- No failure of the build (C++ SysError, or a cancelled
               -- request): the error passes through and nothing is remembered.
               when (isNothing (fromException exception :: Maybe SomeAsyncException)) $
                 traceFailed trace drvPath ("1 " ++ show exception)
-              unless (keepFailed settings) $ removeBuildDirectory work
               throwIO exception
         Right () -> pure ()
-      removeBuildDirectory work
+      removeBuildDirectory outer
       traceSucceeded trace drvPath
-    _ -> do
-      forM_ sandboxRoot $ \root -> do
-        Files.setFileMode root 0o755
-        deleteTree root
-      case stopped of
-        Just reason -> buildFailed work (timeoutMessage reason) False True False
-        Nothing -> do
-          -- C++ buildDone: a build that fails with the disk all but full may
-          -- succeed later, so its failure is not a permanent one.
-          full <- anyM nearlyFull [storeDirectory store, work]
-          ended <- describeStatus status
-          when full $ traceError trace "note: build failure may have been caused by lack of free disk space"
-          buildFailed work ("builder for `" ++ C.unpack drvPath ++ "' " ++ ended)
-            (not (isFixedOutput drv) && not full) False (not full)
+    _ -> case stopped of
+      Just reason -> buildFailed (timeoutMessage reason) False True False
+      Nothing -> do
+        -- C++ buildDone: a build that fails with the disk all but full may
+        -- succeed later, so its failure is not a permanent one.
+        full <- anyM nearlyFull [storeDirectory store, work]
+        ended <- describeStatus status
+        when full $ traceError trace "note: build failure may have been caused by lack of free disk space"
+        buildFailed ("builder for `" ++ C.unpack drvPath ++ "' " ++ ended)
+          (not (isFixedOutput drv) && not full) False (not full)
   where
     -- What the daemon's own checks of a build's outputs raise: StoreError, or
     -- userError from the modules that have no store error.
@@ -1487,7 +1562,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
            else show (settingInt "build-timeout" 0 settings) ++ " seconds"
     nearlyFull path = B.useAsCString path $ \path' -> (/= 0) <$> c_less_free_than path' (8 * 1024 * 1024)
     anyM check = foldM (\found item -> if found then pure True else check item) False
-    buildFailed work failure permanent timedOut remember = do
+    buildFailed failure permanent timedOut remember = do
       -- C++ prints each failed goal's message and traces it; the request's
       -- answer then only names the goals.
       traceError trace (C.pack failure)
@@ -1499,9 +1574,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
       traceFailed trace drvPath (if timedOut then "timeout" else "1 " ++ failure)
       when (mode == Normal && remember && settingBool "build-cache-failures" False settings && not (isFixedOutput drv)) $
         mapM_ (registerFailedPath store . outputPath) (Map.elems (outputs drv))
-      if keepFailed settings
-        then pure ()
-        else removeBuildDirectory work
       throwIO (GoalFailure (C.pack failure) permanent timedOut)
 
 foreign import ccall unsafe "string.h strsignal"
@@ -1510,6 +1582,9 @@ foreign import ccall unsafe "string.h strsignal"
 foreign import ccall unsafe "goonix_less_free_than"
   c_less_free_than :: CString -> Word64 -> IO CInt
 
+foreign import ccall unsafe "goonix_kill_builder"
+  c_kill_builder :: CPid -> IO CInt
+
 foreign import ccall safe "goonix_spawn_sandbox"
   c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> CString -> CSize -> IO CInt
 
@@ -1517,78 +1592,56 @@ foreign import ccall safe "goonix_spawn_builtin"
   c_spawn_builtin :: CString -> CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
                   -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> CString -> CSize -> IO CInt
 
--- | C++ registerOutputs: an output that its group or others can write to,
--- unless it is a symbolic link, or that is not the build user's, could have
--- been changed by someone else while it was built, and is rejected.  ACTUAL
--- is where the output is (in the sandbox, before it is copied out); one that
--- is missing is reported by the registration.
-checkOutputAttributes :: Maybe BuildUser -> ByteString -> RawFilePath -> IO ()
-checkOutputAttributes buildUser path actual = do
-  result <- try (Files.getSymbolicLinkStatus actual)
-  case result of
-    Left exception
-      | isDoesNotExistError exception -> pure ()
-      | otherwise -> throwIO exception
-    Right status -> do
-      let writable = not (Files.isSymbolicLink status)
-            && Files.fileMode status .&. 0o022 /= 0
-          notTheirs = maybe False ((/= Files.fileOwner status) . fromIntegral . buildUserUid) buildUser
-      when (writable || notTheirs) $ throwIO (storeError
-        ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+-- | Make at DESTINATION a copy of what a build made at SOURCE for the output
+-- PATH, as new files that are as the store keeps them.  False when nothing is
+-- at SOURCE; what the store cannot hold, or the builder does not own, is
+-- refused.  Without a build user anybody's file is taken, as in C++.
+copyOutput :: Maybe BuildUser -> ByteString -> RawFilePath -> RawFilePath -> IO Bool
+copyOutput buildUser path source destination =
+  allocaBytes 4096 $ \which -> do
+    result <- B.useAsCString source $ \from ->
+      B.useAsCString destination $ \to ->
+        c_copy_output from to (maybe (-1) (fromIntegral . buildUserUid) buildUser) which 4096
+    Errno failure <- getErrno
+    let output = "build output `" ++ C.unpack path ++ "'"
+        refused what = do
+          file <- C.unpack <$> B.packCString which
+          throwIO (storeError (what file))
+    case result of
+      0 -> pure True
+      1 -> pure False
+      2 -> refused (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+      3 -> refused (\file -> "invalid ownership on file `" ++ file ++ "' of " ++ output)
+      4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
+      5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
+      _ -> ioError (userError ("cannot copy " ++ output ++ ": errno=" ++ show failure))
+
+-- | A name in the store beside PATH, of the same length, for PURPOSE.
+besidePath :: Store -> ByteString -> RawFilePath -> RawFilePath
+besidePath store purpose path =
+  let prefix = storeDirectory store <> "/"
+      name = B.drop (B.length prefix + 32) path
+  in prefix <> B.take 32 (encodeBase32 (sha256 (purpose <> ":" <> path))) <> name
+
+foreign import ccall safe "goonix_copy_output"
+  c_copy_output :: CString -> CString -> CInt -> CString -> CSize -> IO CInt
+
+-- | Do ACTION unless processes of the builder are left, which LEFT tells.
+unlessLeft :: IORef (Maybe String) -> IO () -> IO ()
+unlessLeft left action = readIORef left >>= maybe action (const (pure ()))
+
+-- | Remove what is at PATH unless it is a valid store path.
+deleteUnregistered :: Store -> RawFilePath -> IO ()
+deleteUnregistered store path = do
+  registered <- isValidPath store path
+  unless registered (deleteTree path)
 
 topLevelStorePath :: Store -> RawFilePath -> RawFilePath
 topLevelStorePath store path =
   storeDirectory store <> "/" <> C.takeWhile (/= '/') (B.drop (B.length (storeDirectory store) + 1) path)
 
-makeParentsWritable :: RawFilePath -> RawFilePath -> IO ()
-makeParentsWritable root path = go (C.split '/' path) root
-  where
-    go [] _ = pure ()
-    go [_] _ = pure ()
-    go (component:rest) parent = do
-      let directory = parent <> "/" <> component
-      Files.setFileMode directory 0o755
-      go rest directory
-
-copyTree :: RawFilePath -> RawFilePath -> IO ()
-copyTree source destination = do
-  status <- Files.getSymbolicLinkStatus source
-  if Files.isSymbolicLink status
-    then do
-      target <- Files.readSymbolicLink source
-      Files.createSymbolicLink target destination
-    else if Files.isDirectory status
-      then do
-        Dir.createDirectory destination 0o755
-        entries <- directoryEntries source
-        forM_ entries $ \entry -> copyTree (source <> "/" <> entry) (destination <> "/" <> entry)
-        Files.setOwnerAndGroup destination (fileOwner status) (fileGroup status)
-        Files.setFileMode destination (Files.fileMode status)
-      else do
-        -- Stream the copy in bounded chunks (C++ copyFile uses a fixed buffer);
-        -- never B.readFile the whole output, which pins output-size bytes in the
-        -- heap and commits the high-water mark before registration.
-        copyFileContents source destination
-        Files.setOwnerAndGroup destination (fileOwner status) (fileGroup status)
-        Files.setFileMode destination (Files.fileMode status)
-
--- | Copy a regular file's contents in 1 MiB chunks, preserving nothing but the
--- bytes (the caller sets owner/group/mode).  Bounded working set regardless of
--- file size.
-copyFileContents :: RawFilePath -> RawFilePath -> IO ()
-copyFileContents source destination =
-  bracket (openFd source ReadOnly defaultFileFlags) closeFd $ \src ->
-  bracket (openFd destination WriteOnly defaultFileFlags { trunc = True, creat = Just stdFileMode }) closeFd $ \dst -> do
-    let loop = do
-          result <- try (fdRead src 1048576)
-          case result of
-            Left e | ioe_type e == EOF -> pure ()
-                   | otherwise -> throwIO (e :: IOException)
-            Right chunk -> unless (B.null chunk) (fdWrite dst chunk >> loop)
-    loop
-
-spawnSandboxedBuilder :: Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Either ByteString (Int, IO ProcessStatus, Maybe RawFilePath, [RawFilePath], ByteString))
-spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd logFd) = do
+spawnSandboxedBuilder :: (IO () -> IO ()) -> Maybe BuildUser -> Settings -> Store -> RawFilePath -> RawFilePath -> Derivation -> CreateProcess -> [(String, String)] -> Fd -> IO (Either ByteString (Int, IO ProcessStatus, Maybe (RawFilePath, RawFilePath), [RawFilePath], ByteString))
+spawnSandboxedBuilder atExit buildUser settings store work drvPath drv command env (Fd logFd) = do
   helper <- do
     explicit <- getEnv "GUIX_SANDBOX"
     case explicit of
@@ -1596,7 +1649,13 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
       Nothing -> do
         executable <- getExecutablePath
         pure (C.pack (takeDirectory executable) <> "/guix-sandbox")
-  root <- makeSandboxRoot store
+  (sandboxDirectory, root) <- mask_ $ do
+    directories@(directory, _) <- makeSandboxRoot store
+    atExit $ do
+      -- A builder of another user can outlive the helper that was killed.
+      mapM_ killUser buildUser
+      removeSandbox directory
+    pure directories
   mkdirParents (root <> "/tmp")
   Files.setFileMode (root <> "/tmp") 0o1777
   hostUid <- fromIntegral <$> getEffectiveUserID
@@ -1700,7 +1759,7 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
         , planSeccomp = []
         , planSlirpProgram = slirpProgram, planSlirpSeccomp = slirpFilter
         }
-      planPath = root <> ".plan"
+      planPath = planFile sandboxDirectory
   mkdirParents (root <> "/etc")
   B.writeFile (C.unpack (root <> "/etc/passwd"))
     (C.pack ("nixbld:x:" ++ show insideUid ++ ":" ++ show insideGid ++ ":Nix build user:/:/noshell\n") <> "nobody:x:65534:65534:Nobody:/:/noshell\n")
@@ -1732,17 +1791,17 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
             hosts <- B.readFile "/etc/hosts" `catch` \(_ :: SomeException) -> pure "127.0.0.1 localhost\n::1 localhost\n"
             B.writeFile (C.unpack (root <> "/etc/hosts"))
               (replaceBytes "::1" "fd00::2" (replaceBytes "127.0.0.1" "10.0.2.2" hosts))
-  B.writeFile (C.unpack planPath) (encodeSandboxPlan plan)
+  -- The builder's whole environment, with what impureEnvVars took from the
+  -- daemon's own: for the daemon alone.
+  writePrivateBytes planPath (encodeSandboxPlan plan)
   withCString (C.unpack helper) $ \program' -> withCString (C.unpack planPath) $ \path' -> alloca $ \pidPointer ->
     withFailureLine $ \line lineSize -> do
       result <- c_spawn_sandbox program' path' logFd (maybe (-1) fromIntegral hostKvm) pidPointer line lineSize
       case result of
         0 -> do
           pid <- fromIntegral <$> peek pidPointer
-          pure (Right (pid, waitForSandbox pid, Just root, map outputPath (Map.elems (outputs drv)), B.empty))
-        1 -> do
-          deleteTree root
-          Left <$> B.packCString line
+          pure (Right (pid, waitForSandbox pid, Just (sandboxDirectory, root), map outputPath (Map.elems (outputs drv)), B.empty))
+        1 -> Left <$> B.packCString line
         _ -> throwIO (storeError "cannot spawn sandbox helper")
 
 -- | A buffer for the line that the C spawn shim words a failed child in.
@@ -1816,8 +1875,7 @@ fixedOutputNetwork settings drv
         _ -> False) (C.lines contents))
 
 killBuilder :: Int -> IO ()
-killBuilder pid = signalProcessGroup sigKILL (fromIntegral pid) `catch` \exception ->
-  if isDoesNotExistError exception then pure () else throwIO exception
+killBuilder pid = throwErrnoIfMinus1_ "kill builder" (c_kill_builder (fromIntegral pid))
 
 waitForBuilder :: Settings -> Int -> IO ProcessStatus -> IORef POSIXTime -> IO (ProcessStatus, Maybe String)
 waitForBuilder settings pid wait lastOutput = do
@@ -1902,18 +1960,22 @@ spawnDirectBuilder buildUser store executable arguments environment work (Fd log
         1 -> Left <$> B.packCString line
         _ -> throwIO (storeError "cannot spawn builder")
 
-makeSandboxRoot :: Store -> IO RawFilePath
+-- | A new directory for a sandbox, and the root in it with the mode of the C++
+-- chroot.  The sandbox helper takes write access from the root, which opens it
+-- to all who can reach it: the outer directory is what keeps them out, as the
+-- one C++ makes around its chroot.
+makeSandboxRoot :: Store -> IO (RawFilePath, RawFilePath)
 makeSandboxRoot store = do
   let parent = storeStateDirectory store <> "/build"
   mkdirParents parent
   pid <- getProcessID
   stamp <- getPOSIXTime
   serial <- atomicModifyIORef' buildDirectoryCounter (\n -> (n + 1, n))
-  let path = parent <> "/goonix-sandbox-" <> C.pack (show pid) <> "-" <> C.pack (show (floor stamp :: Integer)) <> "-" <> C.pack (show serial)
+  let path = parent <> "/" <> sandboxName (toInteger pid) (floor stamp) (toInteger serial)
   -- This unique name has never belonged to another builder.  Do not delete a
   -- directory before recreating it: another thread must never lose its root.
-  Dir.createDirectory path 0o755
-  pure path
+  root <- makeClosedDirectory path Nothing 0o750
+  pure (path, root)
 
 redirectOutput :: Store -> ByteString -> RawFilePath -> RawFilePath
 redirectOutput store drvPath path =
@@ -2040,12 +2102,26 @@ logLimitMessage settings drvPath = "building of `" ++ C.unpack drvPath
   ++ "' killed after writing more than "
   ++ show (settingInt "build-max-log-size" 0 settings) ++ " bytes of log output"
 
--- | Copy a builder's output to its log and to the client, until it ends or
--- ADMIT refuses a piece of it.
-copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> (ByteString -> IO Bool) -> IO ()
-copyLog pid multiplexed input output trace lastOutput admit = loop
+-- | Pass what the builder writes to its log on to the log and the client,
+-- until the end of it or until ADMIT refuses a piece.  With BUILDERGONE, once
+-- that says when the builder was ended, the end is waited for only while
+-- output comes, and not for long at all: False when it is given up.
+copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> (ByteString -> IO Bool) -> Maybe (IORef (Maybe POSIXTime)) -> IO Bool
+copyLog pid multiplexed input output trace lastOutput admit builderGone = go
   where
-    loop = do
+    go = do
+      ready <- case builderGone of
+        Nothing -> pure True
+        -- At the end, the read says so.
+        Just _ -> hWaitForInput input 200 `catch` \(exception :: IOException) ->
+          if isEOFError exception || isClosedHandle exception then pure True else throwIO exception
+      if ready then takeSome else do
+        since <- maybe (pure Nothing) readIORef builderGone
+        now <- getPOSIXTime
+        latest <- readIORef lastOutput
+        if maybe False (\gone -> now - max gone latest >= 10 || now - gone >= 60) since
+          then pure False else go
+    takeSome = do
       -- The build thread closes this handle under us on client cancel
       -- (hClose in buildDerivationNow's onException path, then again after
       -- the drained wait).  A read racing that close fails IllegalOperation
@@ -2056,10 +2132,10 @@ copyLog pid multiplexed input output trace lastOutput admit = loop
       -- errors are real log failures and propagate.
       bytes <- B.hGetSome input 32768 `catch` \(exception :: IOException) ->
         if isClosedHandle exception then pure B.empty else throwIO exception
-      unless (B.null bytes) $ do
+      if B.null bytes then pure True else do
         getPOSIXTime >>= writeIORef lastOutput
         within <- admit bytes
-        when within $ do
+        if not within then pure True else do
           writeLog output bytes
           let prefix = if multiplexed
                 then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
@@ -2068,7 +2144,7 @@ copyLog pid multiplexed input output trace lastOutput admit = loop
           -- the logger.  Any other trace failure propagates.
           traceOutput trace (prefix <> bytes) `catch` \(exception :: IOException) ->
             if isBrokenPipe exception then pure () else throwIO exception
-          loop
+          go
 
 -- | The handle was closed under the reader (hGetBufSome's IllegalOperation
 -- on a closed handle; GHC words it "handle is closed" or "handle is not
@@ -2171,7 +2247,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPat
   -- allPaths: the input closure plus every output path (C++ goonixInputPaths).
   allPaths <- goonixReferenceCandidates store drv
   when (isContent && not (null contentOutputs)) $ do
-    order <- filter ((`notElem` kept) . snd) <$> contentOutputOrder drv allPaths ""
+    order <- filter ((`notElem` kept) . snd) <$> contentAddressedOrder drv allPaths
     (finals, finaliseds) <- foldM (finaliseOne allPaths) (Map.empty, Map.empty) order
     -- Register the finalised content outputs, then record facts and choices,
     -- each after the siblings it refers to (contentOutputOrder).
@@ -2241,15 +2317,17 @@ finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals out
 -- differs from the recorded choice, report non-reproducibility and keep both
 -- records (the choice is preserved).  The generic hash-redirect check is NOT
 -- used: it would delete/rewrite the valid final output.
-checkCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation -> IO ()
-checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv = do
+checkCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation
+                    -> [(RawFilePath, RawFilePath)] -> IO ()
+checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv elsewhere = do
   allPaths <- goonixReferenceCandidates store drv
-  order <- contentOutputOrder drv allPaths ""
+  order <- contentAddressedOrder drv allPaths
   (finals, _) <- foldM (checkOne allPaths) (Map.empty, Map.empty) order
-  -- Fixed and resolved-addressed outputs in a CA derivation: verify in place.
+  -- A fixed output in a CA derivation: verify what was built elsewhere; the
+  -- valid one is left as it is.
   forM_ (Map.toList (outputs drv)) $ \(output, out) ->
     when (not (B.null (outputHash out))) $ do
-      let path = outputPath out
+      let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
       exists <- Files.fileExist path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       verifyFixedOutput trace out path
@@ -2268,6 +2346,14 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
           ++ "' is not reproducible: output `" ++ C.unpack output ++ "' rebuilt to `"
           ++ C.unpack checkFinal ++ "', choice is `" ++ C.unpack chosen ++ "' (second record stored)")
       pure (Map.insert token checkFinal finals, Map.insert token finalised seen)
+
+-- | contentOutputOrder for the content outputs alone: C++
+-- finaliseGoonixOutputs passes over an output with a declared hash, whose
+-- path is that hash's.
+contentAddressedOrder :: Derivation -> [RawFilePath] -> IO [(ByteString, ByteString)]
+contentAddressedOrder drv allPaths = filter content <$> contentOutputOrder drv allPaths ""
+  where
+    content (output, _) = maybe False (B.null . outputHash) (Map.lookup output (outputs drv))
 
 -- | C++ checkGoonixReferences: an output-name reference specifier names that
 -- output's FINAL path (or the path being checked for the current token).
@@ -2403,21 +2489,84 @@ parseReferenceSpecifiers store drv final specification =
       | otherwise = throwIO (storeError ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'"))
 
 
-makeBuildDirectory :: Store -> IO RawFilePath
-makeBuildDirectory store = do
+-- | Make OUTER, which other users cannot enter, and in it the directory "top"
+-- with MODE, for what a builder gets; a builder can change that one, not
+-- OUTER.  With GROUP, its members may search and list OUTER.  Returns the
+-- inner directory.
+makeClosedDirectory :: RawFilePath -> Maybe Word32 -> FileMode -> IO RawFilePath
+makeClosedDirectory outer group mode = do
+  Dir.createDirectory outer 0o700
+  let inner = outer <> "/top"
+  Dir.createDirectory inner mode
+  forM_ group $ \gid -> do
+    Files.setOwnerAndGroup outer (-1) (fromIntegral gid)
+    Files.setFileMode outer 0o750
+  pure inner
+
+-- | The build directory, below one closed to other users; C++ startBuilder has
+-- this for the sandbox, where the builder sees the inner one under a fixed
+-- name and the outer one is the daemon's alone.  Without the sandbox the
+-- builder reaches its directory by its whole name, so the build group may
+-- search the outer one, and list it, as getcwd does on the Hurd; C++ has no
+-- outer directory there.  Returns the outer and the inner one.
+makeBuildDirectory :: Store -> Bool -> Maybe BuildUser -> IO (RawFilePath, RawFilePath)
+makeBuildDirectory store sandboxed buildUser = do
   let parent = storeStateDirectory store <> "/build"
   mkdirParents parent
   pid <- getProcessID
   stamp <- getPOSIXTime
   serial <- atomicModifyIORef' buildDirectoryCounter (\n -> (n + 1, n))
-  let path = parent <> "/goonix-build-" <> C.pack (show pid) <> "-" <> C.pack (show (floor stamp :: Integer)) <> "-" <> C.pack (show serial)
-  deleteTree path
-  Dir.createDirectory path 0o700
-  pure path
+  let outer = parent <> "/goonix-build-" <> C.pack (show pid) <> "-" <> C.pack (show (floor stamp :: Integer)) <> "-" <> C.pack (show serial)
+  deleteTree outer
+  work <- makeClosedDirectory outer (if sandboxed then Nothing else buildUserGid <$> buildUser) 0o700
+  pure (outer, work)
 
 {-# NOINLINE buildDirectoryCounter #-}
 buildDirectoryCounter :: IORef Word
 buildDirectoryCounter = unsafePerformIO (newIORef 0)
 
 removeBuildDirectory :: RawFilePath -> IO ()
-removeBuildDirectory path = deleteTree path
+removeBuildDirectory = deleteTree
+
+-- | C++ deleteTmpDir with --keep-failed, once the builder's processes are
+-- gone.  No set-user-id, set-group-id or write-by-others bit stays in WORK,
+-- which becomes readable, and the client's when that is a user other than
+-- root and the daemon may give it away.  In the sandbox WORK then takes
+-- OUTER's name; one that stays root's stays behind OUTER, closed.  Without the
+-- sandbox it stays where the builder made it, so that the names the build
+-- wrote down still hold, and OUTER is opened.
+keepBuildDirectory :: (ByteString -> IO ()) -> Bool -> Maybe (Word32, Word32) -> Maybe BuildUser -> RawFilePath -> RawFilePath -> IO ()
+keepBuildDirectory notice sandboxed client buildUser outer work = do
+  -- On the Hurd even lstat starts a translator the builder put there.
+  kind <- nodeKind work
+  when (kind /= 0) $ do
+    let builder = buildUserUid <$> buildUser
+    -- C++ deleteTmpDir's words, which the manual quotes.  A client that is
+    -- gone does not get them; the directory is kept all the same.
+    notice ("note: keeping build directory `" <> (if sandboxed then outer else work) <> "'\n")
+      `catch` \(_ :: SomeException) -> pure ()
+    secureKeptTree work builder
+    Files.setFileMode work 0o755
+    case client of
+      Just (uid, gid) | uid /= 0 -> do
+        self <- getEffectiveUserID
+        let owner = fromIntegral uid
+            group = if gid == 0 then -1 else fromIntegral gid
+        given <- try (giveKeptTree work builder owner group)
+        case given of
+          Left (exception :: IOException) ->
+            hPutStrLn stderr ("guix-daemon: cannot change the owner of `" ++ C.unpack work ++ "': " ++ show exception)
+          Right () -> pure ()
+        when sandboxed $ do
+          -- Moving a directory takes write access to it: C++ takes it back
+          -- for a moment when the daemon is not root.
+          let ours = self /= 0 && either (const False) (const True) given
+              pivot = outer <> ".pivot"
+          when ours $ Files.setOwnerAndGroup work self (-1)
+          Files.rename outer pivot
+          Files.rename (pivot <> "/top") outer
+          when ours $ Files.setOwnerAndGroup outer owner group
+          Dir.removeDirectory pivot
+      _ -> pure ()
+    unless sandboxed $ Files.setFileMode outer 0o755
+

@@ -27,7 +27,7 @@ import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
 import Goonix.Store.Writing
-import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree)
+import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree, withPathLock)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
@@ -92,14 +92,16 @@ exportPathTo store path sign emit = do
   let trailer = encodeInt (if sign then 1 else 0) <> if sign then encodeString signature else B.empty
   emit (encodeInt stderrWrite <> encodeString trailer)
 
-importPaths :: Settings -> Store -> ByteString -> IO [ByteString]
-importPaths settings store input = do
-  (paths, rest) <- importPathsFrom settings store (byteStringSource input)
+importPaths :: Settings -> Store -> (ByteString -> IO ()) -> ByteString -> IO [ByteString]
+importPaths settings store addRoot input = do
+  (paths, rest) <- importPathsFrom settings store addRoot (byteStringSource input)
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
-importPathsFrom :: Settings -> Store -> IO ByteString -> IO ([ByteString], ByteString)
-importPathsFrom settings store readMore = do
+-- | Import the items that READMORE gives.  ADDROOT makes a path a temporary
+-- root of the caller's before the store is looked at for it.
+importPathsFrom :: Settings -> Store -> (ByteString -> IO ()) -> IO ByteString -> IO ([ByteString], ByteString)
+importPathsFrom settings store addRoot readMore = do
   state <- newIORef B.empty
   let ensure count = do
         bytes <- readIORef state
@@ -132,7 +134,7 @@ importPathsFrom settings store readMore = do
         if n == 0 then pure (reverse acc) else if n /= 1
           then throwIO (storeError "input doesn't look like something created by `nix-store --export'")
           else do
-            path <- importFromSource settings store consume integer string strings
+            path <- importFromSource settings store addRoot consume integer string strings
             loop (path:acc)
   paths <- loop []
   rest <- readIORef state
@@ -181,8 +183,8 @@ rewriteNarPaths path replacements = do
 type Consume = Int -> IO ByteString
 type ReadString = IO ByteString
 
-importFromSource :: Settings -> Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
-importFromSource settings store consume integer string strings = do
+importFromSource :: Settings -> Store -> (ByteString -> IO ()) -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
+importFromSource settings store addRoot consume integer string strings = do
   captured <- newIORef ([] :: [ByteString])
   let capture count = do
         bytes <- consume count
@@ -198,7 +200,7 @@ importFromSource settings store consume integer string strings = do
   deriver <- string
   hasSignature <- integer
   signature <- if hasSignature == 1 then string else pure B.empty
-  registerImported settings store nar tree magic path references deriver signature
+  registerImported settings store addRoot nar tree magic path references deriver signature
   pure path
 
 readInteger :: Consume -> IO Word32
@@ -279,8 +281,8 @@ readNar consume string = do
         (rest, children) <- readEntries depth (Just name) ((name, child):acc)
         pure (encodeString tag <> open <> nameTag <> encodeString name <> nodeTag <> childBytes <> close <> rest, children)
 
-registerImported :: Settings -> Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
-registerImported settings store nar tree magic path references deriver signature = do
+registerImported :: Settings -> Store -> (ByteString -> IO ()) -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
+registerImported settings store addRoot nar tree magic path references deriver signature = do
   -- C++ importPath: readStorePathStrict, readStorePathsStrict, and the same
   -- for a deriver.
   _ <- assertStorePathStrict store path
@@ -298,15 +300,22 @@ registerImported settings store nar tree magic path references deriver signature
     Left exception -> do
       unless (B.null deriver && contentAddressed store path nar tree references) $
         throwIO (exception :: SomeException)
+  -- As C++ importPath: the path is a temporary root from before it is looked
+  -- at, so that a collection leaves it while it is made and registered; then
+  -- under the path lock, which whoever is building or substituting the path
+  -- holds, and only if it is still not valid then.
+  addRoot path
   valid <- isValidPath store path
-  unless valid $ do
-    deleteTree path
-    restoreNar path tree
-    _ <- canonicaliseAndHash store path
-    when (deduplicateOnRegistration settings) $
-      deduplicateTree (storeDirectory store) path
-    narHash <- hashNar path
-    registerPath store path narHash (fromIntegral (B.length nar)) references deriver
+  unless valid $ withPathLock path $ do
+    validNow <- isValidPath store path
+    unless validNow $ do
+      deleteTree path
+      restoreNar path tree
+      _ <- canonicaliseAndHash store path
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree (storeDirectory store) path
+      narHash <- hashNar path
+      registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
 contentAddressed store path narBytes nar references =

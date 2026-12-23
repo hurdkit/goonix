@@ -49,6 +49,7 @@ traceWith emit = BuildTrace
   , traceFailed = \_ _ -> pure ()
   , traceError = \_ -> pure ()
   , traceOutput = emit
+  , traceNotice = \_ -> pure ()
   , traceHashMismatch = \_ _ _ _ -> pure ()
   , traceHolding = \_ action -> action
   }
@@ -76,8 +77,8 @@ closedUnderReaderIsQuiet = do
   lastOutput <- newIORef =<< getPOSIXTime
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4242 False readHandle logWriter (traceWith (const (pure ()))) lastOutput (const (pure True)))
-    putMVar done (result :: Either SomeException ())
+    result <- try (copyLog 4242 False readHandle logWriter (traceWith (const (pure ()))) lastOutput (const (pure True)) Nothing)
+    putMVar done (result :: Either SomeException Bool)
   threadDelay 200000
   hPutStr writeHandle "builder says hi\n"
   hFlush writeHandle
@@ -89,7 +90,10 @@ closedUnderReaderIsQuiet = do
   closeFd readFd `catchQuiet` ()
   closeFd writeFd `catchQuiet` ()
   case outcome of
-    Just (Right ()) -> pure True
+    Just (Right True) -> pure True
+    Just (Right False) -> do
+      putStrLn "case1 FAIL: copyLog gave up on an open log"
+      pure False
     Just (Left exception) -> do
       putStrLn ("case1 FAIL: copyLog threw: " ++ show exception)
       pure False
@@ -114,8 +118,8 @@ brokenPipeTraceIsQuiet = do
   let emit _ = B.hPutStr deadHandle "trace frame\n" >> hFlush deadHandle
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4243 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)))
-    putMVar done (result :: Either SomeException ())
+    result <- try (copyLog 4243 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)) Nothing)
+    putMVar done (result :: Either SomeException Bool)
   hPutStr writeHandle "builder says hi\n"
   hFlush writeHandle
   hClose writeHandle
@@ -124,7 +128,10 @@ brokenPipeTraceIsQuiet = do
   hClose readHandle `catchQuiet` ()
   hClose deadHandle `catchQuiet` ()
   case outcome of
-    Just (Right ()) -> pure True
+    Just (Right True) -> pure True
+    Just (Right False) -> do
+      putStrLn "case2 FAIL: copyLog gave up on an open log"
+      pure False
     Just (Left exception) -> do
       putStrLn ("case2 FAIL: copyLog threw: " ++ show exception)
       pure False
@@ -147,8 +154,8 @@ realReadErrorStaysVisible = do
   let emit _ = B.hPutStr fullHandle "trace frame\n" >> hFlush fullHandle
   done <- newEmptyMVar
   _ <- forkIO $ do
-    result <- try (copyLog 4244 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)))
-    putMVar done (result :: Either SomeException ())
+    result <- try (copyLog 4244 False readHandle logWriter (traceWith emit) lastOutput (const (pure True)) Nothing)
+    putMVar done (result :: Either SomeException Bool)
   hPutStr writeHandle "builder says hi\n"
   hFlush writeHandle
   hClose writeHandle
@@ -164,7 +171,7 @@ realReadErrorStaysVisible = do
       | otherwise -> do
           putStrLn ("case3 FAIL: wrong exception type: " ++ show exception)
           pure False
-    Just (Right ()) -> do
+    Just (Right _) -> do
       putStrLn "case3 FAIL: real read error was swallowed as EOF"
       pure False
     Nothing -> do

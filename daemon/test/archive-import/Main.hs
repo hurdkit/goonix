@@ -60,7 +60,7 @@ runChecks root = do
       archive = encodeArchive fixtures <> remainder
   paths <- withStore root $ \store -> do
     source <- chunkSource archive
-    (paths, rest) <- importPathsFrom (defaultSettings True False) store source
+    (paths, rest) <- importPathsFrom (defaultSettings True False) store (\_ -> pure ()) source
     check "the archive remainder is retained" (rest == remainder)
     check "every item is imported" (paths == map expectedPath fixtures)
     registered <- queryAllValidPaths store
@@ -81,7 +81,7 @@ runSpeed root size fileCount = do
   start <- getCPUTime
   withStore root $ \store -> do
     source <- chunkSource archive
-    (paths, rest) <- importPathsFrom (defaultSettings True False) store source
+    (paths, rest) <- importPathsFrom (defaultSettings True False) store (\_ -> pure ()) source
     check "speed probe consumes every item" (B.null rest && paths == map expectedPath fixtures)
     forM_ paths $ \path -> do
       valid <- isValidPath store path
