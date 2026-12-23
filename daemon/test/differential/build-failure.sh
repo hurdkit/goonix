@@ -8,6 +8,12 @@
 # daemon's checks reject are not.  The Haskell daemon answered 1 for every
 # failure of a local builder, and 100 for every failure under --keep-going.
 #
+# The answer names the goals asked for that failed (C++ buildPaths: "build of
+# `a', `b' failed"), and each failed goal's own message and "@ build-failed"
+# line go to the client while it is built.  The Haskell daemon answered
+# "build of DRV failed: builder failed", naming one dependency or one of the
+# failures.
+#
 # Usage: build-failure.sh [DAEMON] [FIXTURE]
 # Runs against DAEMON (default the daemon of this tree); both daemons must
 # pass it.

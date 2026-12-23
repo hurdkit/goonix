@@ -47,6 +47,7 @@ traceWith emit = BuildTrace
   { traceStarted = \_ _ _ _ -> pure ()
   , traceSucceeded = \_ -> pure ()
   , traceFailed = \_ _ -> pure ()
+  , traceError = \_ -> pure ()
   , traceOutput = emit
   , traceHashMismatch = \_ _ _ _ -> pure ()
   , traceHolding = \_ action -> action

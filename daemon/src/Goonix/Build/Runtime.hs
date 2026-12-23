@@ -40,7 +40,8 @@ data Outcome a = Done | Need a deriving (Eq, Show)
 
 -- | A derivation goal that failed, as C++ done() records it
 -- (nix/libstore/build.cc).  The two flags are what Worker::exitStatus makes a
--- failed request's status of.
+-- failed request's status of; the message is what C++ prints for the goal,
+-- which the request's answer does not repeat.
 data GoalFailure = GoalFailure
   { goalFailureMessage :: !ByteString
   , goalFailurePermanent :: !Bool
@@ -65,6 +66,8 @@ data Runtime = Runtime
   , rtShared :: !(Maybe Shared)
   , rtRestart :: !(TVar (Set.Set ByteString))
   -- ^ HS-12: the process-wide shared job limit, if this request runs under one.
+  , rtRequested :: ![ByteString]
+  -- ^ The jobs the client asked for.
   }
 
 -- The callback creates a newly discovered job, or adds its wanted outputs
@@ -89,7 +92,7 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
   state <- foldM add (initialState (max 0 slots) downloadLimit keepGoing) initialSpecs
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
-    <*> newTVarIO Set.empty
+    <*> newTVarIO Set.empty <*> pure (map jobId initialSpecs)
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
   finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
@@ -130,11 +133,12 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
         Stalled waiting -> throwIO (storeError ("build cannot continue; waiting jobs: " <> C.unpack (C.intercalate ", " waiting)))
 
     finish runtime state = do
-      failures <- Map.elems <$> atomically (readTVar (rtFailures runtime))
-      case failures of
+      failures <- atomically (readTVar (rtFailures runtime))
+      case Map.elems failures of
         [] -> pure state
-        exception:_ -> throwIO $ case mapM fromException failures of
-          Just goals -> (originalError exception) { storeErrorStatus = exitStatus goals }
+        exception:_ -> throwIO $ case mapM fromException (Map.elems failures) of
+          -- C++ buildPaths names the goals asked for that failed.
+          Just goals -> requestFailed [name | name <- rtRequested runtime, Map.member name failures] goals
           Nothing -> originalError exception
 
     handleResult runtime state (Result name result) = do
@@ -151,7 +155,11 @@ runScheduledCounted shared slots downloadSlots keepGoing discover initialSpecs c
           forM_ actions (perform runtime)
           unless (rtKeepGoing runtime) $ uninterruptibleMask_ $ do
             cancelActive runtime
-            throwIO (originalError exception)
+            -- Without keep-going C++ ends with the first goal asked for that
+            -- fails, the failed one or one that needs it.
+            throwIO $ case fromException exception of
+              Just goal -> requestFailed [requestedNeeding next (rtRequested runtime) name] [goal]
+              Nothing -> originalError exception
           pure next
         Right Done -> do
           (next, actions) <- atomically $ do
@@ -255,6 +263,29 @@ originalError exception
   | Just stored <- fromException exception = stored
   | Just goal <- fromException exception = StoreError (goalFailureMessage goal) (exitStatus [goal])
   | otherwise = StoreError (C.pack (show exception)) 1
+
+-- | C++ LocalStore::buildPaths: "build of `a', `b' failed", with the goals in
+-- the order of their names.
+requestFailed :: [ByteString] -> [GoalFailure] -> StoreError
+requestFailed names goals = StoreError
+  ("build of " <> C.intercalate ", " ["`" <> name <> "'" | name <- Set.toAscList (Set.fromList names)] <> " failed")
+  (exitStatus goals)
+
+-- | NAME itself when the client asked for it, else the first by name of the
+-- goals asked for that need it.
+requestedNeeding :: State -> [ByteString] -> ByteString -> ByteString
+requestedNeeding state requested name
+  | name `elem` requested = name
+  | otherwise = case filter needs (Set.toAscList (Set.fromList requested)) of
+      goal : _ -> goal
+      [] -> name
+  where
+    needs goal = Set.member name (reach Set.empty [goal])
+    reach seen [] = seen
+    reach seen (next : rest)
+      | Set.member next seen = reach seen rest
+      | otherwise = reach (Set.insert next seen)
+          (maybe [] dependencies (Map.lookup next (jobs state)) ++ rest)
 
 -- | C++ Worker::exitStatus (nix/libstore/build.cc): 101 when a build timed
 -- out, else 100 when one failed permanently, else 1.

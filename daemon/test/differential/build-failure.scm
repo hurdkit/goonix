@@ -39,76 +39,148 @@
 
 (define failures '())
 
-;; Building DRVS with OPTIONS is answered with STATUS.
-(define (check name status drvs . options)
+;; C++ buildPaths: "build of `a', `b' failed", in the order of the names.
+(define (failed-message drvs)
+  (string-append
+   "build of "
+   (string-join (map (lambda (name) (string-append "`" name "'"))
+                     (sort (map derivation-file-name drvs) string<?))
+                ", ")
+   " failed"))
+
+;; Building DRVS with OPTIONS is answered with STATUS and a message naming the
+;; derivations NAMED, and the build output holds each string of OUTPUT.
+(define* (check name status drvs #:key (options '()) (named drvs) (output '()))
   (call-with-values (lambda () (attempt drvs options))
-    (lambda (got message output)
-      (let ((ok (= status got)))
+    (lambda (got message text)
+      (let* ((expected (failed-message named))
+             (missing (remove (lambda (part) (string-contains text part))
+                              output))
+             (ok (and (= status got) (string=? expected message)
+                      (null? missing))))
         (format #t "~a: ~a (status ~a)~%" name (if ok "pass" "FAIL") got)
         (unless ok
-          (format #t "  expected status ~a; message ~s; output:~%~a~%"
-                  status message output)
+          (format #t "  expected status ~a, message ~s, output with ~s~%"
+                  status expected missing)
+          (format #t "  got message ~s; output:~%~a~%" message text)
           (set! failures (cons name failures)))))))
 
+;; What C++ prints and traces for a failed goal.
+(define (says drv . parts)
+  (apply string-append "builder for `" (derivation-file-name drv) "' " parts))
+(define (traces drv . parts)
+  (apply string-append "@ build-failed " (derivation-file-name drv) " - " parts))
+(define (built drv how)
+  (list (says drv how) (traces drv "1 " (says drv how))))
+
+(define (timed-out drv after)
+  (list (string-append "building of `" (derivation-file-name drv)
+                       "' timed out after " after)
+        (traces drv "timeout")))
+
 (define (main-cases)
-  (check "missing builder" 100
-         (list (derivation store "missing-builder"
-                           (string-append (dirname shell) "/no-such-builder") '()
-                           #:sources (list shell))))
-  (check "builder exits 1" 100 (list (drv "exit-1" "exit 1\n")))
-  (check "builder killed" 100 (list (drv "killed" "kill -KILL $$\n")))
-  (check "fixed-output builder exits 1" 1 (list (fixed "fixed-exit" "exit 1\n")))
-  (check "fixed-output hash mismatch" 1
-         (list (fixed "fixed-mismatch" "printf other > \"$out\"\n")))
-  (check "output not produced" 1 (list (drv "no-output" ":\n")))
-  (check "input rejected" 100
-         (list (drv "bad-graph" "echo > \"$out\"\n"
-                    #:env-vars '(("exportReferencesGraph" . "graph /etc")))))
-  (check "build timeout" 101 (list (drv "slow" "while :; do :; done\n"))
-         #:timeout 2)
-  (check "silence timeout" 101 (list (drv "silent" "while :; do :; done\n"))
-         #:max-silent-time 2)
-  (let ((top (drv "top" "echo > \"$out\"\n"
-                  #:inputs (list (list (drv "dependency" "exit 1\n"))))))
-    (check "failed dependency" 100 (list top)))
-  (check "keep going, two failures" 100
-         (list (drv "two-a" "exit 1\n") (drv "two-b" "exit 2\n"))
-         #:keep-going? #t)
-  (check "keep going, timeout and failure" 101
-         (list (drv "mixed-slow" "while :; do :; done\n")
-               (drv "mixed-exit" "exit 1\n"))
-         #:keep-going? #t #:timeout 2)
+  (let ((missing (derivation store "missing-builder"
+                             (string-append (dirname shell) "/no-such-builder")
+                             '() #:sources (list shell))))
+    (check "missing builder" 100 (list missing)
+           #:output (built missing "failed with exit code 1")))
+  (let ((d (drv "exit-3" "exit 3\n")))
+    (check "builder exits 3" 100 (list d)
+           #:output (built d "failed with exit code 3")))
+  (let ((d (drv "killed" "kill -KILL $$\n")))
+    (check "builder killed" 100 (list d)
+           #:output (built d "failed due to signal 9 (Killed)")))
+  (let ((d (fixed "fixed-exit" "exit 1\n")))
+    (check "fixed-output builder exits 1" 1 (list d)
+           #:output (built d "failed with exit code 1")))
+  (let ((d (fixed "fixed-mismatch" "printf other > \"$out\"\n")))
+    (check "fixed-output hash mismatch" 1 (list d)
+           #:output (list (string-append "@ hash-mismatch "
+                                         (derivation->output-path d) " sha256 ")
+                          (string-append
+                           "hash mismatch for store item '"
+                           (derivation->output-path d) "'")
+                          (traces d "1 "))))
+  (let ((d (drv "no-output" ":\n")))
+    (check "output not produced" 1 (list d)
+           #:output (list (says d "failed to produce output path `"
+                                (derivation->output-path d) "'")
+                          (traces d "1 "))))
+  (let ((d (drv "bad-graph" "echo > \"$out\"\n"
+                #:env-vars '(("exportReferencesGraph" . "graph /etc")))))
+    (check "input rejected" 100 (list d) #:output (list (traces d "0 "))))
+  (let ((d (drv "slow" "while :; do :; done\n")))
+    (check "build timeout" 101 (list d) #:options '(#:timeout 2)
+           #:output (timed-out d "2 seconds")))
+  (let ((d (drv "silent" "while :; do :; done\n")))
+    (check "silence timeout" 101 (list d) #:options '(#:max-silent-time 2)
+           #:output (timed-out d "2 seconds of silence")))
+  (let* ((dependency (drv "dependency" "exit 1\n"))
+         (top (drv "top" "echo > \"$out\"\n"
+                   #:inputs (list (list dependency)))))
+    (check "failed dependency" 100 (list top)
+           #:output (built dependency "failed with exit code 1")))
+  (let ((a (drv "two-a" "exit 1\n"))
+        (b (drv "two-b" "exit 2\n")))
+    (check "keep going, two failures" 100 (list a b)
+           #:options '(#:keep-going? #t)
+           #:output (append (built a "failed with exit code 1")
+                            (built b "failed with exit code 2"))))
+  (let ((slow (drv "mixed-slow" "while :; do :; done\n"))
+        (quick (drv "mixed-exit" "exit 1\n")))
+    (check "keep going, timeout and failure" 101 (list slow quick)
+           #:options '(#:keep-going? #t #:timeout 2)))
   (check "keep going, two fixed-output failures" 1
          (list (fixed "fixed-a" "exit 1\n") (fixed "fixed-b" "exit 2\n"))
-         #:keep-going? #t)
+         #:options '(#:keep-going? #t))
   (check "keep going, fixed-output and other failure" 100
          (list (fixed "fixed-c" "exit 1\n") (drv "other" "exit 1\n"))
-         #:keep-going? #t)
-  (check "keep going, failed dependency of fixed-output" 1
-         (list (drv "over-fixed" "echo > \"$out\"\n"
-                    #:inputs (list (list (fixed "fixed-dependency" "exit 1\n"))))
-               (drv "beside" "echo > \"$out\"\n"))
-         #:keep-going? #t)
+         #:options '(#:keep-going? #t))
+  (let* ((over (drv "over-fixed" "echo > \"$out\"\n"
+                    #:inputs (list (list (fixed "fixed-dependency" "exit 1\n")))))
+         (beside (drv "beside" "echo > \"$out\"\n")))
+    (check "keep going, failed dependency of fixed-output" 1 (list over beside)
+           #:options '(#:keep-going? #t) #:named (list over)))
   ;; The daemon runs with --cache-failures.
   (let ((again (drv "remembered" "exit 1\n")))
     (check "failure, first time" 100 (list again))
-    (check "failure, remembered" 100 (list again)))
+    (check "failure, remembered" 100 (list again)
+           #:output (list (string-append
+                           "builder for `" (derivation->output-path again)
+                           "' failed previously (cached)")
+                          (traces again "cached"))))
   (let ((again (drv "remembered-rejection" ":\n")))
     (check "rejected output, first time" 1 (list again))
-    (check "rejected output, remembered" 100 (list again)))
-  (for-each (lambda (code status)
-              (check (string-append "build hook exits " code) status
-                     (list (drv (string-append "h-hook-exit-" code)
-                                "echo > \"$out\"\n"))
-                     #:offload? #t))
-            '("100" "101" "1" "0" "signal")
-            '(100 101 1 1 1)))
+    (check "rejected output, remembered" 100 (list again)
+           #:output (list (traces again "cached"))))
+  (for-each
+   (lambda (code status output)
+     (let ((d (drv (string-append "h-hook-exit-" code) "echo > \"$out\"\n")))
+       (check (string-append "build hook exits " code) status (list d)
+              #:options '(#:offload? #t) #:output (output d))))
+   '("100" "101" "1" "0" "signal")
+   '(100 101 1 1 1)
+   (list (lambda (d) (list (traces d "1 " (says d "failed with exit code 100"))))
+         (lambda (d) (list (traces d "timeout")))
+         (lambda (d) (list (string-append
+                            "@ hook-failed " (derivation-file-name d) " - 256 "
+                            (says d "failed with exit code 1"))))
+         (lambda (d) (list (string-append
+                            "@ hook-failed " (derivation-file-name d) " - 0 "
+                            (says d "failed to produce output path `"
+                                  (derivation->output-path d) "'"))))
+         (lambda (d) (list (string-append
+                            "@ hook-failed " (derivation-file-name d) " - 9 "
+                            (says d "failed due to signal 9 (Killed)")))))))
 
 (define (disk-cases)
   (let ((full (drv "disk-full" "exit 1\n")))
-    (check "failure with the disk full" 1 (list full))
+    (check "failure with the disk full" 1 (list full)
+           #:output (list (string-append "note: build failure may have been "
+                                         "caused by lack of free disk space")))
     ;; Not remembered: it may succeed later.
-    (check "failure with the disk full, again" 1 (list full))))
+    (check "failure with the disk full, again" 1 (list full)
+           #:output (built full "failed with exit code 1"))))
 
 (define scenario (getenv "BUILD_FAILURE_SCENARIO"))
 (if (string=? scenario "disk") (disk-cases) (main-cases))
