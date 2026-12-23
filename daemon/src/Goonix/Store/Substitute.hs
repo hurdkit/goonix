@@ -13,13 +13,15 @@ module Goonix.Store.Substitute
 
 import Control.Exception (SomeException, bracket, catch, throwIO, finally)
 import Control.Concurrent.STM (atomically, orElse)
+import Control.Monad (unless)
 import GHC.Conc (threadWaitReadSTM)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word64)
-import Goonix.Store.ReadOnly (StoreError (..), storeError)
+import Goonix.Store.ReadOnly (StoreError (..), storeError, storePathStrictIn)
 import Goonix.Store.Config (ServerConfig (..))
 import Goonix.Store.Settings
 import System.IO (Handle, hClose, hFlush)
@@ -99,8 +101,9 @@ substitutablePaths :: ServerConfig -> Settings -> (ByteString -> IO ()) -> [Byte
 substitutablePaths config settings emit paths
   | null paths = pure []
   | otherwise = withAgent config settings "--query" emit $ \agent -> do
-      sendLine agent ("have" <> foldMap (" " <>) paths <> " ")
-      readPaths agent []
+      let asked = Set.fromList paths
+      sendLine agent ("have" <> foldMap (" " <>) (Set.toList asked) <> " ")
+      readPaths (configStore config) asked agent []
 
 substitutableInfo :: ServerConfig -> Settings -> (ByteString -> IO ()) -> ByteString -> IO (Maybe (ByteString, [ByteString], Word64, Word64))
 substitutableInfo config settings emit path = do
@@ -113,8 +116,9 @@ substitutableInfos :: ServerConfig -> Settings -> (ByteString -> IO ()) -> [Byte
 substitutableInfos config settings emit paths
   | null paths = pure []
   | otherwise = withAgent config settings "--query" emit $ \agent -> do
-      sendLine agent ("info" <> foldMap (" " <>) paths <> " ")
-      readInfos agent []
+      let asked = Set.fromList paths
+      sendLine agent ("info" <> foldMap (" " <>) (Set.toList asked) <> " ")
+      readInfos (configStore config) asked agent []
 
 substitutePath :: ServerConfig -> Settings -> (ByteString -> IO ()) -> ByteString -> ByteString -> IO (Either ByteString (ByteString, Word64))
 substitutePath config settings emit path destination = withAgent config settings "--substitute" emit $ \agent -> do
@@ -126,21 +130,42 @@ substitutePath config settings emit path destination = withAgent config settings
       _ -> pure (Left "invalid nar size from substituter")
     _ -> pure (Left status)
 
-readPaths :: Agent -> [ByteString] -> IO [ByteString]
-readPaths agent acc = do
-  line <- receiveLine agent
-  if B.null line then pure (reverse acc) else readPaths agent (line:acc)
+-- What the substituter reports goes into file operations and the database, so
+-- it is held to what C++ LocalStore::querySubstitutablePaths and
+-- querySubstitutablePathInfos require: a path reported is one asked about and
+-- not reported yet, and every path names a store item.
 
-readInfos :: Agent -> [SubstitutableInfo] -> IO [SubstitutableInfo]
-readInfos agent acc = do
+requireItem :: ByteString -> ByteString -> IO ()
+requireItem directory path =
+  either (throwIO . storeError) (const (pure ())) (storePathStrictIn directory path)
+
+requireAsked :: Set.Set ByteString -> ByteString -> IO ()
+requireAsked asked path = unless (Set.member path asked) $
+  throwIO (storeError ("got unexpected path `" ++ C.unpack path ++ "' from substituter"))
+
+readPaths :: ByteString -> Set.Set ByteString -> Agent -> [ByteString] -> IO [ByteString]
+readPaths directory asked agent acc = do
+  line <- receiveLine agent
+  if B.null line then pure (reverse acc) else do
+    requireItem directory line
+    requireAsked asked line
+    readPaths directory (Set.delete line asked) agent (line:acc)
+
+readInfos :: ByteString -> Set.Set ByteString -> Agent -> [SubstitutableInfo] -> IO [SubstitutableInfo]
+readInfos directory asked agent acc = do
   path <- receiveLine agent
   if B.null path then pure (reverse acc) else do
+    requireAsked asked path
+    requireItem directory path
     deriver <- receiveLine agent
+    unless (B.null deriver) (requireItem directory deriver)
     count <- readCount agent
     references <- mapM (const (receiveLine agent)) [1 .. count]
+    mapM_ (requireItem directory) references
     downloadSize <- readCount agent
     narSize <- readCount agent
-    readInfos agent ((path, deriver, references, fromIntegral downloadSize, fromIntegral narSize):acc)
+    readInfos directory (Set.delete path asked) agent
+      ((path, deriver, references, fromIntegral downloadSize, fromIntegral narSize):acc)
 
 sendLine :: Agent -> ByteString -> IO ()
 sendLine agent line = do

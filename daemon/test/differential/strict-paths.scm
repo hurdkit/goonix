@@ -52,6 +52,7 @@
                            (string-contains result "is not in the store")))
             ('empty (member result '((0) (()))))
             ('accepted (pair? result))
+            ('one (equal? result '(1)))
             ;; The answer to that request, or no connection left to ask on.
             ('answered-or-ended
              (or (equal? result '(0))
@@ -293,6 +294,69 @@
          (send client 1 (lambda (port) (write-string missing port))
                read-int #f))
   (false-if-exception (close-connection client)))
+
+;;;
+;;; What a substituter reports is held to the same rules: it reports only what
+;;; it was asked about, and every path it names is a store item.
+;;;
+
+;; What the substituter answers to COMMAND from now on.
+(define (answer command . lines)
+  (call-with-output-file
+      (string-append (getenv "STRICT_PATHS_REPLIES") "/" command)
+    (lambda (port)
+      (for-each (lambda (line) (display line port) (newline port)) lines)
+      (newline port))))
+
+(define (info path deriver . references)
+  (append (list path deriver (length references))
+          references
+          (list 1 1)))                          ;download and NAR sizes
+
+;; Ask operation OP about MISSING, substitutes on.
+(define (query op read-reply)
+  (let ((client (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+    (set-build-options client #:use-substitutes? #t)
+    (let ((result (send client op
+                        (lambda (port) (write-string-list (list missing) port))
+                        read-reply #f)))
+      (false-if-exception (close-connection client))
+      result)))
+
+(define unasked (item-name "unasked"))
+(define bad-reports
+  (list (in-store "..") (in-store ".links") "/etc/passwd"))
+(define unexpected "got unexpected path")
+
+(define (check-info what expected . lines)
+  (apply answer "info" lines)
+  (check (format #f "substituter info, ~a" what) expected (query 30 read-int)))
+
+(define (check-have what expected . lines)
+  (apply answer "have" lines)
+  (check (format #f "substituter have, ~a" what) expected
+         (query 32 read-string-list)))
+
+(define deriver (item-name "missing.drv"))
+
+;; Good answers, to see that the substituter is asked and understood.
+(apply check-info "a good answer" 'one (info missing deriver missing real))
+(check-have "a good answer" 'accepted missing)
+
+(for-each
+ (lambda (bad)
+   (apply check-info (format #f "path ~s" bad) unexpected (info bad ""))
+   (apply check-info (format #f "deriver ~s" bad) 'invalid (info missing bad))
+   (apply check-info (format #f "reference ~s" bad) 'invalid
+          (info missing "" real bad))
+   (check-have (format #f "path ~s" bad) 'invalid bad))
+ bad-reports)
+
+(apply check-info "a path not asked about" unexpected (info unasked ""))
+(apply check-info "a path reported twice" unexpected
+       (append (info missing "") (info missing "")))
+(check-have "a path not asked about" unexpected unasked)
+(check-have "a path reported twice" unexpected missing missing)
 
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)

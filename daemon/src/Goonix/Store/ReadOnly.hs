@@ -26,6 +26,7 @@ module Goonix.Store.ReadOnly
   , storePath
   , assertStorePath
   , storePathStrict
+  , storePathStrictIn
   , assertStorePathStrict
   , storeError
   ) where
@@ -92,7 +93,11 @@ assertStorePath store path = either (throwIO . storeError) pure (storePath store
 -- hash part uses the base32 alphabet and whose name is valid.  Stricter than
 -- storePath (which only checks the prefix); used by the strict single-path reads.
 storePathStrict :: Store -> ByteString -> Either String ByteString
-storePathStrict store path
+storePathStrict store = storePathStrictIn (storeDirectory store)
+
+-- | 'storePathStrict' for the store in a directory, where none is open.
+storePathStrictIn :: ByteString -> ByteString -> Either String ByteString
+storePathStrictIn dir path
   | B.length path > B.length dir + 1
     && B.take (B.length dir + 1) path == dir <> "/"
     && let basename = B.drop (B.length dir + 1) path
@@ -101,7 +106,6 @@ storePathStrict store path
           && B.all (`B.elem` base32Alphabet) hash
           && either (const False) (const True) (validateStoreName (B.drop 33 basename)) = Right path
   | otherwise = Left ("path `" ++ C.unpack path ++ "' is not a valid store path")
-  where dir = storeDirectory store
 
 assertStorePathStrict :: Store -> ByteString -> IO ByteString
 assertStorePathStrict store path = either (throwIO . storeError) pure (storePathStrict store path)
