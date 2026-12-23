@@ -35,7 +35,7 @@ import qualified Data.Set as Set
 import Data.Word (Word32)
 #if defined(gnu_HOST_OS)
 import Control.Monad (unless)
-import Foreign.C.Error (Errno (..), eBUSY, getErrno, throwErrno)
+import Foreign.C.Error (throwErrno)
 #endif
 import Foreign.C.Types (CChar, CInt (..), CSize (..))
 import Foreign.C.String (CString, peekCString)
@@ -214,18 +214,15 @@ waitedFor end whom say = allocaBytes 1024 $ \diag -> do
 endUser :: CUid -> CInt -> CString -> CSize -> IO CInt
 endGroup :: CPid -> CInt -> CString -> CSize -> IO CInt
 #if defined(gnu_HOST_OS)
-endUser uid = hurdEnding (c_hurd_end_user uid)
-endGroup group = hurdEnding (c_hurd_end_group group)
+-- The Hurd's two functions wait for two minutes themselves before they give
+-- up, and say on stderr what they still wait for: one call is all.
+endUser uid _ = hurdEnding (c_hurd_end_user uid)
+endGroup group _ = hurdEnding (c_hurd_end_group group)
 
--- | One call of the Hurd's two functions waits up to 30 s itself, and they may
--- be called again.
-hurdEnding :: (CString -> CSize -> IO CInt) -> CInt -> CString -> CSize -> IO CInt
-hurdEnding call seconds diag size = do
+hurdEnding :: (CString -> CSize -> IO CInt) -> CString -> CSize -> IO CInt
+hurdEnding call diag size = do
   result <- call diag size
-  if result == 0 then pure 0 else do
-    Errno failure <- getErrno
-    if Errno failure /= eBUSY then pure (-1)
-      else if seconds > 30 then hurdEnding call (seconds - 30) diag size else pure 1
+  pure (if result == 0 then 0 else -1)
 #else
 endUser = c_kill_user
 endGroup = c_end_group
