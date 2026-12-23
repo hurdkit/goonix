@@ -161,6 +161,10 @@ cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding ap
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
+  # The daemon signs the record of a content-addressed build.
+  cp "$root/tests/keys/openpgp/signing-key.sec" \
+    "$root/tests/keys/openpgp/signing-key.pub" "$fixture/s/etc/"
+  chmod 400 "$fixture/s/etc/signing-key.sec"
   export NIX_STORE_DIR="$fixture/s/store" GUIX_DATABASE_DIRECTORY="$fixture/s/db"
   export GUIX_STATE_DIRECTORY="$fixture/s/var" GUIX_DAEMON_SOCKET="$fixture/s/var/socket"
   export GUIX_LOG_DIRECTORY="$fixture/s/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/s/etc"
