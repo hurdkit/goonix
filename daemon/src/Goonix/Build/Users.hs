@@ -35,7 +35,9 @@ import qualified Data.Set as Set
 import Data.Word (Word32)
 #if defined(gnu_HOST_OS)
 import Control.Monad (unless)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Foreign.C.Error (throwErrno)
+import System.IO.Unsafe (unsafePerformIO)
 #endif
 import Foreign.C.Types (CChar, CInt (..), CSize (..))
 import Foreign.C.String (CString, peekCString)
@@ -228,6 +230,34 @@ endUser = c_kill_user
 endGroup = c_end_group
 #endif
 
+-- | On the Hurd the first failed ending of a user stands for as long as the
+-- daemon runs.  A later look can miss what the first one counted: a process
+-- that does not answer is known to be the user's by its process group, which
+-- is learned from the processes ended in the same call.  So the user is not
+-- looked at again and is not given out again.  A daemon started anew knows
+-- nothing of it, which the report says.  On other systems the processes are
+-- found by the user's id, and a later success is a real one.
+stickingFailure :: BuildUser -> IO (Maybe String) -> IO (Maybe String)
+#if defined(gnu_HOST_OS)
+stickingFailure user ending = readIORef failedEndings >>= \earlier ->
+  case Map.lookup (buildUserUid user) earlier of
+    Just report -> pure (Just report)
+    Nothing -> do
+      failed <- fmap leftOver <$> ending
+      forM_ failed $ \report -> atomicModifyIORef' failedEndings
+        (\reports -> (Map.insert (buildUserUid user) report reports, ()))
+      pure failed
+  where
+    leftOver detail = detail ++ "; build user " ++ C.unpack (buildUserName user)
+      ++ " may have processes left, restart the system before restarting the daemon"
+
+{-# NOINLINE failedEndings #-}
+failedEndings :: IORef (Map.Map Word32 String)
+failedEndings = unsafePerformIO (newIORef Map.empty)
+#else
+stickingFailure _ ending = ending
+#endif
+
 -- | End what is left of the process group that the builder PID led, where the
 -- builder ran as the daemon's own user, so that it cannot be found by user.
 endProcessGroupSaying :: (String -> IO ()) -> Int -> IO ()
@@ -265,7 +295,7 @@ killUser = killUserSaying (\message -> hPutStrLn stderr ("guix-daemon: " ++ mess
 
 killUserSaying :: (String -> IO ()) -> BuildUser -> IO ()
 killUserSaying say user = do
-  failed <- waitedFor (endUser (fromIntegral (buildUserUid user)))
+  failed <- stickingFailure user $ waitedFor (endUser (fromIntegral (buildUserUid user)))
     (" of build user " ++ C.unpack (buildUserName user)) say
   forM_ failed $ \detail -> do
     let suffix = if null detail then "" else ": " ++ detail

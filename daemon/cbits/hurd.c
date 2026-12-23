@@ -23,7 +23,12 @@
    alone.  What escapes by that: a process whose maker has passed to another
    user through a setuid program, or has given up its user ids while another
    build is noted, when it has left the group or nothing else of UID was in
-   the group any more.  */
+   the group any more.
+
+   The groups are learned anew by each call, so one that follows a failed one
+   does not count such a process: a caller has to keep the failure.  The
+   daemon keeps it for as long as it runs; started anew, it finds the group
+   without anything of UID's and gives the user out again.  */
 
 #ifdef __GNU__
 #define _GNU_SOURCE 1
