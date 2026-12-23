@@ -1541,10 +1541,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
                 else registerBuiltOutputs settings store trace drvPath drv valid
       case registration of
         Left (exception :: SomeException)
-          -- C++ registerOutputs throws a plain Error, not a BuildError, when
-          -- a check build's output differs: the request ends with that
-          -- message, and nothing is remembered.
-          | Just (CheckDiffers difference) <- fromException exception -> throwIO difference
+          | Just (PlainError failure) <- fromException exception -> throwIO failure
           | otherwise ->
             -- What was made and is not valid goes at the end; an output that the
             -- registration made valid stays, as in C++.
@@ -1629,13 +1626,15 @@ copyOutput buildUser path source destination =
         c_copy_output from to (maybe (-1) (fromIntegral . buildUserUid) buildUser) which 4096
     Errno failure <- getErrno
     let output = "build output `" ++ C.unpack path ++ "'"
-        refused what = do
+        rejected what = do
           file <- C.unpack <$> B.packCString which
-          throwIO (storeError (what file))
+          pure (storeError (what file))
+        refused what = rejected what >>= throwIO
     case result of
       0 -> pure True
       1 -> pure False
-      2 -> refused (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+      2 -> rejected (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+        >>= throwIO . PlainError
       3 -> refused (\file -> "invalid ownership on file `" ++ file ++ "' of " ++ output)
       4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
       5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
@@ -2026,11 +2025,14 @@ splitBytes separator input = case B.breakSubstring separator input of
   (before, after) | B.null after -> [before]
                   | otherwise -> before : splitBytes separator (B.drop (B.length separator) after)
 
--- | A check build made something else than what is valid.
-newtype CheckDiffers = CheckDiffers StoreError
+-- | What C++ registerOutputs raises as a plain Error, not a BuildError: an
+-- output holds a file of a type the store cannot, or a check build made
+-- something else than what is valid.  The request ends with that message, the
+-- build is not traced as failed and nothing is remembered.
+newtype PlainError = PlainError StoreError
   deriving Show
 
-instance Exception CheckDiffers
+instance Exception PlainError
 
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
@@ -2057,7 +2059,7 @@ checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(ori
             deleteTree (original <> "-check")
             Files.rename temporary (original <> "-check")
           unless retain $ deleteTree temporary
-          throwIO (CheckDiffers (storeError ("derivation `" ++ C.unpack drvPath ++ "' may not be deterministic: output `" ++ C.unpack original ++ "' differs"
+          throwIO (PlainError (storeError ("derivation `" ++ C.unpack drvPath ++ "' may not be deterministic: output `" ++ C.unpack original ++ "' differs"
             ++ if retain then " from `" ++ C.unpack original ++ "-check'" else "")))
 
 buildLogPath :: Settings -> Store -> ByteString -> IO RawFilePath
