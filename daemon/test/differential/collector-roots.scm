@@ -100,6 +100,16 @@
             (check "a rooted item outlives the collection" (intact? item) item))
           kept)
 
+;; A client's temporary root counts before its path is there: deleting that
+;; path by name is refused.
+(let ((holder (open-connection (getenv "GUIX_DAEMON_SOCKET")))
+      (pending (string-append store-directory "/" (make-string 32 #\0) "-pending")))
+  (add-temp-root holder pending)
+  (let ((result (on-store (lambda (store) (delete-paths store (list pending))))))
+    (check "a path that a client holds is not deleted by name"
+           (refused? result "still alive") result))
+  (close-connection holder))
+
 ;; A link that cannot be followed for another reason: no list, no collection.
 (define late (text "unused-later"))
 (symlink (scratch "loop/below") (root "beyond-a-loop"))

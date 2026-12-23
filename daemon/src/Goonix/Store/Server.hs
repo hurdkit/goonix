@@ -617,8 +617,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
         let rootPaths = map snd roots ++ busy ++ temporary
         if action == 3
           then do
-            live <- Collector.livePaths rootPaths store
-            Collector.deleteSpecificPaths settings live paths minFreed store rootPath gone
+            Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
           else do
             allPaths <- queryAllValidPaths store
             case action of

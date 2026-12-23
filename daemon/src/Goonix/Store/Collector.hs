@@ -2,8 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 module Goonix.Store.Collector
-  ( livePaths
-  , livePathsWithSettings
+  ( livePathsWithSettings
   , GCLimitReached (..)
   , ClientGone (..)
   , collectPaths
@@ -57,18 +56,6 @@ busyItems store = do
     ExitFailure code -> throwIO (storeError ("program `" ++ program ++ "' "
       ++ if code < 0 then "failed due to signal " ++ show (negate code)
          else "failed with exit code " ++ show code))
-
-livePaths :: [ByteString] -> Store -> IO [ByteString]
-livePaths roots store = Set.toAscList <$> go Set.empty roots
-  where
-    go seen [] = pure seen
-    go seen (path:rest)
-      | Set.member path seen = go seen rest
-      | otherwise = do
-          valid <- isValidPath store path
-          if not valid then go seen rest else do
-            references <- queryReferences store path
-            go (Set.insert path seen) (references ++ rest)
 
 -- | The live set as C++ collectGarbage computes it for gcReturnLive /
 -- gcReturnDead: every valid path that canReachRoot (which honours
