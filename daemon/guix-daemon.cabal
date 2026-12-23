@@ -54,7 +54,7 @@ library
         Goonix.Build.Shared
         Goonix.Build.Users
         Goonix.Build.Wait
-    c-sources: cbits/sockets.c cbits/files.c cbits/helpers.c cbits/logs.c
+    c-sources: cbits/sockets.c cbits/files.c cbits/helpers.c cbits/logs.c cbits/hurd.c
     extra-libraries: gcrypt sqlite3 z bz2
     build-depends:
         base >=4.20 && <5,
