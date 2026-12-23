@@ -103,7 +103,8 @@ canReachRoot settings roots store before from = do
   pure (if live then state else state { deadSet = Set.union (deadSet state) visited }, live)
   where
     keepOutputs = settingBool "gc-keep-outputs" False settings
-    keepDerivations = settingBool "gc-keep-derivations" False settings
+    -- On unless the daemon is told otherwise, as in C++ (globals.cc).
+    keepDerivations = settingBool "gc-keep-derivations" True settings
     go state visited path
       | Set.member path visited = pure (state, visited, False)
       | Set.member path (liveSet state) = pure (state, visited, True)
