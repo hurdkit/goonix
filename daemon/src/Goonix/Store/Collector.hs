@@ -337,13 +337,16 @@ deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
   mapM_ (assertStorePath store) paths
   totals <- newTotals
   prepareTrash totals store
-  handle (\GCLimitReached -> finishCollection totals store) $ do
-    forM_ paths $ \path -> do
-      checkClientGone gone
-      live <- canReachRootMemo settings rootSet store totals path
-      when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
-      deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
-    finishCollection totals store
+  -- GCLimitReached is not caught here.  C++ catches it only around a whole
+  -- collection, so an explicit deletion which passes the limit gives the
+  -- client no result: the server ends the connection, and the next
+  -- collection empties the trash.
+  forM_ paths $ \path -> do
+    checkClientGone gone
+    live <- canReachRootMemo settings rootSet store totals path
+    when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
+    deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
+  finishCollection totals store
 
 -- | C++ deletePathRecursive: the referrers of a path first.  ABOVE holds the
 -- paths whose referrers are being deleted; one of them again means that paths
