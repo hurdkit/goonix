@@ -195,6 +195,47 @@
      (,(string-append missing "!") "outputs requested for non-derivation")
      (,(string-append (in-store "..") "!out") invalid))))
 
+;;;
+;;; Imported archives: the path, its references and its deriver.
+;;;
+
+(define (write-regular-file port)
+  (write-file-tree "file" port
+                   #:file-type+size (lambda (_) (values 'regular 4))
+                   #:file-port
+                   (lambda (_) (open-bytevector-input-port
+                                (string->utf8 "data")))))
+
+;; An unsigned export of one file under the name PATH.
+(define (archive path references deriver)
+  (open-bytevector-input-port
+   (call-with-values open-bytevector-output-port
+     (lambda (port get)
+       (write-int 1 port)
+       (write-regular-file port)
+       (write-int #x4558494e port)
+       (write-string path port)
+       (write-string-list references port)
+       (write-string deriver port)
+       (write-int 0 port)                       ;no signature
+       (write-int 0 port)
+       (get)))))
+
+(define (import path references deriver)
+  (request 27 (const #t) (const #t) (archive path references deriver)))
+
+(for-each (lambda (path)
+            (check (format #f "import ~s" path) 'invalid
+                   (import path '() ""))
+            (check (format #f "import with reference ~s" path) 'invalid
+                   (import missing (list path) ""))
+            (check (format #f "import with deriver ~s" path) 'invalid
+                   (import missing '() path)))
+          (append outside malformed))
+;; Good paths come as far as the signature.
+(check "unsigned import of good paths" "lacks a signature"
+       (import missing (list real) (item-name "missing.drv")))
+
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)
 (when (zero? failures)
