@@ -1310,7 +1310,8 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               else env
         case cmdspec command of
           RawCommand executable arguments ->
-            spawnDirectBuilder buildUser executable arguments childEnvironment work writeFd <&> fmap
+            spawnDirectBuilder buildUser (if isBuiltin then Nothing else Just (storeDirectory store))
+              executable arguments childEnvironment work writeFd <&> fmap
               (\(pid, line) -> (pid, waitForSandbox pid, Nothing, [], line))
           ShellCommand _ -> throwIO (storeError "shell builders are not supported")
     let handler = either (const (pure ())) (\(pid, _, _, _, _) -> killBuilder pid) spawned
@@ -1490,7 +1491,7 @@ foreign import ccall safe "goonix_spawn_sandbox"
   c_spawn_sandbox :: CString -> CString -> CInt -> CGid -> Ptr CInt -> CString -> CSize -> IO CInt
 
 foreign import ccall safe "goonix_spawn_builtin"
-  c_spawn_builtin :: CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
+  c_spawn_builtin :: CString -> CString -> Ptr CString -> Ptr CString -> CString -> CInt -> CInt
                   -> CUid -> CGid -> Ptr CGid -> CInt -> Ptr CInt -> CString -> CSize -> IO CInt
 
 -- | C++ registerOutputs: an output that its group or others can write to,
@@ -1662,7 +1663,9 @@ spawnSandboxedBuilder buildUser settings store work drvPath drv command env (Fd 
           -- declared synthetic identity and plan groups as well as a real
           -- build user's; clearGroups alone cannot do so when setgroups is
           -- denied by an unprivileged uid/gid mapping.
-          sandboxFlagSetIds .|. sandboxFlagSetupSuccess .|. networkFlags
+          sandboxFlagSetIds .|. sandboxFlagSetupSuccess .|. networkFlags .|.
+          -- Never a builtin builder here: those are not sandboxed.
+          sandboxFlagStoreProgram
         , planProgram = program, planArguments = arguments', planEnvironment = environment'
         , planWorkingDirectory = sandboxWork, planStdinFile = "/dev/null"
         , planUid = insideUid, planGid = insideGid, planStdinFd = maxBound, planLogFd = maxBound
@@ -1847,8 +1850,11 @@ describeStatus status = case status of
 -- ("refusing to run with elevated privileges").  The C shim drops supplementary
 -- groups, gid, then uid (C++ setIDsAction order) between fork and exec; with no
 -- build user the child keeps the daemon's identity (C++ build-users-group empty).
-spawnDirectBuilder :: Maybe BuildUser -> FilePath -> [String] -> [(String, String)] -> RawFilePath -> Fd -> IO (Either ByteString (Int, ByteString))
-spawnDirectBuilder buildUser executable arguments environment work (Fd logFd) = do
+-- | Start a builder without a sandbox.  STORE is the store directory for a
+-- derivation's builder, which has to be in it, and Nothing for the program of
+-- a builtin one.
+spawnDirectBuilder :: Maybe BuildUser -> Maybe ByteString -> FilePath -> [String] -> [(String, String)] -> RawFilePath -> Fd -> IO (Either ByteString (Int, ByteString))
+spawnDirectBuilder buildUser store executable arguments environment work (Fd logFd) = do
   let argv = executable : arguments
       envStrings = map (\(name, value) -> name ++ "=" ++ value) environment
       dropIds = maybe 0 (const 1) buildUser
@@ -1856,6 +1862,7 @@ spawnDirectBuilder buildUser executable arguments environment work (Fd logFd) = 
       gid = maybe 0 (fromIntegral . buildUserGid) buildUser
       groups = maybe [] (map fromIntegral . buildUserGroups) buildUser
   withCString executable $ \program' ->
+    maybe ($ nullPtr) (withCString . C.unpack) store $ \store' ->
     withMany withCString argv $ \argvPtrs ->
     withArray0 nullPtr argvPtrs $ \argv' ->
     withMany withCString envStrings $ \envPtrs ->
@@ -1863,7 +1870,7 @@ spawnDirectBuilder buildUser executable arguments environment work (Fd logFd) = 
     withCString (C.unpack work) $ \work' ->
     withArray groups $ \groups' ->
     alloca $ \pidPointer -> withFailureLine $ \line lineSize -> do
-      result <- c_spawn_builtin program' argv' env' work' logFd dropIds uid gid groups'
+      result <- c_spawn_builtin program' store' argv' env' work' logFd dropIds uid gid groups'
         (fromIntegral (length groups)) pidPointer line lineSize
       case result of
         0 -> do

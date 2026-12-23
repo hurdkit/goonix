@@ -8,12 +8,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-int goonix_spawn_builtin(const char *program, char *const argv[],
-                         char *const envp[], const char *work_dir,
+int goonix_spawn_builtin(const char *program, const char *store,
+                         char *const argv[], char *const envp[],
+                         const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
                          int *pid_out, char *message, size_t message_size);
@@ -56,18 +58,18 @@ int main(void)
   char message[1024], wanted[1024];
   int pid = 0, result;
 
-  result = goonix_spawn_builtin("/bin/sh", argv, envp, NULL, log_fd, 0, 0, 0,
+  result = goonix_spawn_builtin("/bin/sh", NULL, argv, envp, NULL, log_fd, 0, 0, 0,
                                 NULL, 0, &pid, message, sizeof message);
   expect("a builder that starts", result, 0, message, "", pid, 7);
 
-  result = goonix_spawn_builtin("/nonexistent/builder", argv, envp, NULL,
+  result = goonix_spawn_builtin("/nonexistent/builder", NULL, argv, envp, NULL,
                                 log_fd, 0, 0, 0, NULL, 0, &pid, message,
                                 sizeof message);
   expect("a missing builder", result, 0, message,
          "while setting up the child process: in phase exec: getting status of "
          "`/nonexistent/builder': No such file or directory\n", pid, 1);
 
-  result = goonix_spawn_builtin(plain, argv, envp, NULL, log_fd, 0, 0, 0,
+  result = goonix_spawn_builtin(plain, NULL, argv, envp, NULL, log_fd, 0, 0, 0,
                                 NULL, 0, &pid, message, sizeof message);
   snprintf(wanted, sizeof wanted,
            "while setting up the child process: in phase exec: executing "
@@ -75,7 +77,7 @@ int main(void)
   expect("a builder that cannot be executed", result, 0, message, wanted, pid,
          1);
 
-  result = goonix_spawn_builtin("/bin/sh", argv, envp, "/nonexistent/build",
+  result = goonix_spawn_builtin("/bin/sh", NULL, argv, envp, "/nonexistent/build",
                                 log_fd, 0, 0, 0, NULL, 0, &pid, message,
                                 sizeof message);
   expect("a missing build directory", result, 1, message,
@@ -83,13 +85,53 @@ int main(void)
          "`/nonexistent/build': No such file or directory\n", pid, -1);
 
   if (getuid() != 0) {
-    result = goonix_spawn_builtin("/bin/sh", argv, envp, NULL, log_fd, 1, 0, 0,
+    result = goonix_spawn_builtin("/bin/sh", NULL, argv, envp, NULL, log_fd, 1, 0, 0,
                                   NULL, 0, &pid, message, sizeof message);
     expect("a build user that cannot be taken", result, 1, message,
            "while setting up the child process: in phase setIDs: cannot set "
            "supplementary groups: Operation not permitted\n", pid, -1);
   } else
     puts("a build user that cannot be taken: SKIP (run as root)");
+
+  /* With a store, the builder is canonicalised and must be in it. */
+  char made[] = "/tmp/goonix-spawn-store.XXXXXX";
+  if (!mkdtemp(made)) { perror("mkdtemp"); return 1; }
+  char *store = realpath(made, NULL);
+  if (!store) { perror("realpath"); return 1; }
+  char script[512], inside[512], outside[512];
+  snprintf(script, sizeof script, "%s/script", store);
+  snprintf(inside, sizeof inside, "%s/inside", store);
+  snprintf(outside, sizeof outside, "%s/outside", store);
+  FILE *file = fopen(script, "w");
+  if (!file || fputs("#!/bin/sh\nexit 7\n", file) == EOF || fclose(file) != 0 ||
+      chmod(script, 0755) != 0 || symlink("script", inside) != 0 ||
+      symlink("/dev/null", outside) != 0) {
+    perror("store"); return 1;
+  }
+  char *const run[] = { (char *)"builder", NULL };
+
+  result = goonix_spawn_builtin(inside, store, run, envp, NULL, log_fd, 0, 0,
+                                0, NULL, 0, &pid, message, sizeof message);
+  expect("a builder linked to another file of the store", result, 0, message,
+         "", pid, 7);
+
+  result = goonix_spawn_builtin(outside, store, run, envp, NULL, log_fd, 0, 0,
+                                0, NULL, 0, &pid, message, sizeof message);
+  expect("a builder outside the store", result, 0, message,
+         "while setting up the child process: in phase exec: derivation "
+         "builder `/dev/null' is outside the store\n", pid, 1);
+
+  result = goonix_spawn_builtin("script", store, run, envp, store, log_fd, 0,
+                                0, 0, NULL, 0, &pid, message, sizeof message);
+  expect("a builder that is not an absolute name", result, 0, message,
+         "while setting up the child process: in phase exec: not an absolute "
+         "path: `script'\n", pid, 1);
+
+  unlink(script);
+  unlink(inside);
+  unlink(outside);
+  rmdir(store);
+  free(store);
 
   result = goonix_spawn_sandbox("/nonexistent/guix-sandbox", "plan", log_fd,
                                 (gid_t)-1, &pid, message, sizeof message);

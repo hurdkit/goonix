@@ -38,6 +38,7 @@ module Goonix.Build.Sandbox
   , sandboxFlagAllowAslr
   , sandboxFlagOomSacrifice
   , sandboxFlagDropAmbient
+  , sandboxFlagStoreProgram
   ) where
 
 import Data.ByteString (ByteString)
@@ -118,7 +119,7 @@ sandboxFlagHostIdentities = 33554432
 -- (--allow-aslr); OOM sacrifice; dropping ambient capabilities.
 sandboxFlagDevshm, sandboxFlagPersonality, sandboxFlagLinux32,
   sandboxFlagUname26, sandboxFlagAllowAslr, sandboxFlagOomSacrifice,
-  sandboxFlagDropAmbient :: Word64
+  sandboxFlagDropAmbient, sandboxFlagStoreProgram :: Word64
 sandboxFlagDevshm = 67108864
 sandboxFlagPersonality = 134217728
 sandboxFlagLinux32 = 268435456
@@ -126,6 +127,8 @@ sandboxFlagUname26 = 536870912
 sandboxFlagAllowAslr = 1073741824
 sandboxFlagOomSacrifice = 2147483648
 sandboxFlagDropAmbient = 4294967296
+-- | The program is a derivation's builder, which has to be in the store.
+sandboxFlagStoreProgram = 8589934592
 
 encodeSandboxPlan :: SandboxPlan -> ByteString
 encodeSandboxPlan plan = B.concat

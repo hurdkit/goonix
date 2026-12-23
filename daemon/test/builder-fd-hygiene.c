@@ -12,7 +12,8 @@
 #include <unistd.h>
 #include <poll.h>
 
-int goonix_spawn_builtin(const char *program, char *const argv[],
+int goonix_spawn_builtin(const char *program, const char *store,
+                         char *const argv[],
                          char *const envp[], const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
@@ -37,7 +38,7 @@ int main(void) {
   };
   pid_t pid;
   char message[512];
-  if (goonix_spawn_builtin("/bin/sh", argv, envp, NULL, logpipe[1], 0,
+  if (goonix_spawn_builtin("/bin/sh", NULL, argv, envp, NULL, logpipe[1], 0,
                            0, 0, NULL, 0, &pid, message,
                            sizeof message) != 0) fail("spawn");
   close(logpipe[1]);

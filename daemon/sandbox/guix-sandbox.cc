@@ -139,10 +139,12 @@ constexpr uint64_t uname26Flag = 536870912;
 constexpr uint64_t allowAslrFlag = 1073741824;
 constexpr uint64_t oomSacrificeFlag = 2147483648;
 constexpr uint64_t dropAmbientFlag = 4294967296;
+/* The program is a derivation's builder, which has to be in the store. */
+constexpr uint64_t storeProgramFlag = 8589934592;
 constexpr uint64_t knownExtendedFlags = sandboxFlags | slirpNetworkFlag |
     isolateHostLoopbackFlag | ipv6NetworkFlag | hostIdentitiesFlag |
     devshmFlag | personalityFlag | linux32Flag | uname26Flag | allowAslrFlag |
-    oomSacrificeFlag | dropAmbientFlag;
+    oomSacrificeFlag | dropAmbientFlag | storeProgramFlag;
 
 class Error : public std::runtime_error {
 public:
@@ -1305,13 +1307,31 @@ void execAction(Plan & plan)
         environment = envPointers.data();
     }
     std::vector<char *> arguments = stringPointers(plan.args);
-    /* execBuilderOrBuiltin canonicalises the builder before it executes it,
-       and so words a builder that is not there. */
+    Bytes program = plan.program;
+    if (plan.has(storeProgramFlag)) {
+        /* C++ execBuilderOrBuiltin: the builder's name is canonicalised, here
+           inside the chroot, the result must be in the store, and that is
+           what is executed. */
+        if (program.empty() || program[0] != '/')
+            throw Error("not an absolute path: `" + program + "'");
+        char * canonical = realpath(program.c_str(), nullptr);
+        if (canonical == nullptr)
+            sysError("getting status of `" + program + "'");
+        program = canonical;
+        free(canonical);
+        const Bytes prefix = plan.storeDirectory + "/";
+        if (program.size() <= prefix.size() ||
+            program.compare(0, prefix.size(), prefix) != 0)
+            throw Error("derivation builder `" + program +
+                        "' is outside the store");
+    }
+    /* C++ canonicalises the builder before it executes it, and so words a
+       builder that is not there. */
     struct stat status;
-    if (stat(plan.program.c_str(), &status) == -1)
-        sysError("getting status of `" + plan.program + "'");
-    execvpe(plan.program.c_str(), arguments.data(), environment);
-    sysError("executing `" + plan.program + "'");
+    if (stat(program.c_str(), &status) == -1)
+        sysError("getting status of `" + program + "'");
+    execvpe(program.c_str(), arguments.data(), environment);
+    sysError("executing `" + program + "'");
 }
 
 pid_t pidNamespaceChild = -1;

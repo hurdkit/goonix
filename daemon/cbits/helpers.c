@@ -273,7 +273,7 @@ int goonix_less_free_than(const char *path, uint64_t limit)
    parent words it as C++ runChildSetup does (nix/libutil/spawn.cc). */
 enum spawn_step {
   step_setsid, step_stdout, step_stderr, step_chdir, step_groups, step_gid,
-  step_uid, step_lstat, step_exec
+  step_uid, step_lstat, step_exec, step_relative, step_outside
 };
 
 struct spawn_failure { int step; int error; };
@@ -300,7 +300,8 @@ static int read_child_failure(int report, const char *program,
   close(report);
   if (count != (ssize_t)sizeof(failure)) return 0;
 
-  const char *phase = "exec", *what = "", *operand = NULL;
+  const char *phase = "exec", *what = "", *operand = NULL, *after = "";
+  int system_error = 1;
   switch (failure.step) {
   case step_setsid: phase = "setsid"; what = "creating a new session"; break;
   case step_stdout:
@@ -315,11 +316,17 @@ static int read_child_failure(int report, const char *program,
   case step_uid: phase = "setIDs"; what = "setuid failed"; break;
   case step_lstat: what = "getting status of"; operand = program; break;
   case step_exec: what = "executing"; operand = program; break;
+  case step_relative:
+    what = "not an absolute path:"; operand = program; system_error = 0; break;
+  case step_outside:
+    what = "derivation builder"; operand = program;
+    after = " is outside the store"; system_error = 0; break;
   }
   snprintf(message, size,
-    "while setting up the child process: in phase %s: %s%s%s%s: %s\n",
+    "while setting up the child process: in phase %s: %s%s%s%s%s%s%s\n",
     phase, what, operand ? " `" : "", operand ? operand : "",
-    operand ? "'" : "", strerror(failure.error));
+    operand ? "'" : "", after, system_error ? ": " : "",
+    system_error ? strerror(failure.error) : "");
   *step = failure.step;
   return 1;
 }
@@ -562,9 +569,15 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
    0: the child runs, or it could not execute the program and MESSAGE holds the
    line for its log, after which it exits with status 1 as a C++ child whose
    exec phase failed does.  1: it failed before exec and MESSAGE says why.
-   -1: no child. */
-int goonix_spawn_builtin(const char *program, char *const argv[],
-                         char *const envp[], const char *work_dir,
+   -1: no child.
+
+   STORE is the store directory for a derivation's builder, NULL for the
+   program of a builtin one.  As in C++ execBuilderOrBuiltin, a builder's name
+   is canonicalised, the result must be in the store, and that is what is
+   executed. */
+int goonix_spawn_builtin(const char *program, const char *store,
+                         char *const argv[], char *const envp[],
+                         const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
                          int *pid_out, char *message, size_t message_size)
@@ -572,11 +585,30 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
   long max_fd = builder_max_fd();
   int report[2];
   message[0] = '\0';
-  if (pipe2(report, O_CLOEXEC) < 0) return -1;
+  /* Decided here, as realpath is not for the child; the child reports it at
+     the point where C++ would. */
+  char *canonical = NULL;
+  int refusal = -1, refusal_error = 0;
+  if (store) {
+    size_t length = strlen(store);
+    if (program[0] != '/')
+      refusal = step_relative;
+    else if (!(canonical = realpath(program, NULL))) {
+      refusal = step_lstat;
+      refusal_error = errno;
+    } else if (strncmp(canonical, store, length) != 0 ||
+               canonical[length] != '/' || canonical[length + 1] == '\0')
+      refusal = step_outside;
+  }
+  if (pipe2(report, O_CLOEXEC) < 0) {
+    free(canonical);
+    return -1;
+  }
   pid_t pid = fork();
   if (pid < 0) {
     close(report[0]);
     close(report[1]);
+    free(canonical);
     return -1;
   }
   if (pid == 0) {
@@ -595,19 +627,28 @@ int goonix_spawn_builtin(const char *program, char *const argv[],
         fail_child(report[1], step_uid);
     }
     builder_signals();
+    if (refusal >= 0) {
+      errno = refusal_error;
+      fail_child(report[1], refusal);
+    }
+    const char *executable = canonical ? canonical : program;
     /* C++ canonicalises the builder before it executes it, and so words a
        builder that is not there. */
-    if (stat(program, &status) < 0) fail_child(report[1], step_lstat);
-    execve(program, argv, envp);
+    if (stat(executable, &status) < 0) fail_child(report[1], step_lstat);
+    execve(executable, argv, envp);
     fail_child(report[1], step_exec);
   }
   close(report[1]);
   *pid_out = (int)pid;
   int step;
-  if (!read_child_failure(report[0], program, work_dir, message, message_size,
-                          &step))
+  /* C++ names the canonical file where it has one. */
+  int failed = read_child_failure(report[0], canonical ? canonical : program,
+                                  work_dir, message, message_size, &step);
+  free(canonical);
+  if (!failed) return 0;
+  if (step == step_lstat || step == step_exec || step == step_relative ||
+      step == step_outside)
     return 0;
-  if (step == step_lstat || step == step_exec) return 0;
   while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
   return 1;
 }

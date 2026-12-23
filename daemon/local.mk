@@ -192,6 +192,8 @@ EXTRA_DIST += \
   daemon/test/differential/reference-specifier.scm \
   daemon/test/differential/build-failure.sh \
   daemon/test/differential/build-failure.scm \
+  daemon/test/differential/builder-location.sh \
+  daemon/test/differential/builder-location.scm \
   daemon/test/differential/build-failure-hook.sh \
   daemon/test/differential/child-setup.sh \
   daemon/test/differential/child-setup.scm \
