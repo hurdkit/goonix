@@ -77,6 +77,7 @@ import Goonix.Build.Sandbox
 import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledWithCancel, runScheduledShared)
 import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
+import Goonix.Build.AtExit (withAtExit)
 import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
 import Goonix.Build.Shared (Shared, raiseLimit, withGoal, withSlot)
 import Goonix.Build.Offload
@@ -2187,13 +2188,3 @@ keepBuildDirectory sandboxed client buildUser outer work = do
       _ -> pure ()
     unless sandboxed $ Files.setFileMode outer 0o755
 
--- | Run a build with a way to register what has to be done when it ends,
--- however it ends; the last registered is done first.  What fails is said and
--- left: the build's own result stands.
-withAtExit :: ((IO () -> IO ()) -> IO a) -> IO a
-withAtExit build = bracket (newIORef []) finish $ \actions ->
-  build $ \action -> atomicModifyIORef' actions (\registered -> (action : registered, ()))
-  where
-    finish actions = uninterruptibleMask_ $ readIORef actions >>= mapM_ (\action ->
-      action `catch` \(exception :: IOException) ->
-        hPutStrLn stderr ("guix-daemon: after a build: " ++ show exception))

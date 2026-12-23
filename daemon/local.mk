@@ -114,7 +114,7 @@ EXTRA_DIST += \
   daemon/test/record-signature/Main.hs \
   daemon/src/Goonix/Build/CaDecision.hs daemon/src/Goonix/Build/Runtime.hs \
   daemon/src/Goonix/Build/Graph.hs daemon/src/Goonix/Build/Scheduler.hs \
-  daemon/src/Goonix/Build/Leftovers.hs \
+  daemon/src/Goonix/Build/Leftovers.hs daemon/src/Goonix/Build/AtExit.hs \
   daemon/test/scheduler/Main.hs \
   daemon/test/shared-scheduler/Main.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
@@ -127,6 +127,7 @@ EXTRA_DIST += \
   daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
   daemon/test/build-outputs.scm daemon/test/build-outputs.sh \
   daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
+  daemon/test/at-exit.hs daemon/test/at-exit.sh \
   daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \

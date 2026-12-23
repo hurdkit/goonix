@@ -41,6 +41,7 @@ library
         Goonix.Store.DeepScan
         Goonix.Store.Records
         Goonix.Store.RecordSignature
+        Goonix.Build.AtExit
         Goonix.Build.CaDecision
         Goonix.Build.Engine
         Goonix.Build.Graph
