@@ -60,7 +60,9 @@ clientMain store state client = do
   query store state client 33 [encodeString (C.pack (store ++ "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo"))]
   query store state client 19 [encodeInt 0, encodeInt 0, encodeInt 1, encodeInt 1, encodeInt 0, encodeInt 0, encodeInt 0, encodeInt 1, encodeInt 1, encodeInt 1, encodeString "substitute-urls", encodeString ""]
   query store state client 81 []
-  query store state client 4 [encodeString (C.pack (store ++ "/does-not-exist"))]
+  -- A name that a store path could have: C++ refuses another one before it
+  -- starts to answer this request, and then ends the connection.
+  query store state client 4 [encodeString (C.pack (store ++ "/dddddddddddddddddddddddddddddddd-does-not-exist"))]
   query store state client 1 [encodeString (C.pack (store ++ "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo"))]
   query store state client 1 [encodeString (C.pack (store ++ "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo/child"))]
 
