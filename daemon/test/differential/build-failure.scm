@@ -1,5 +1,5 @@
 ;; Regression: what a failed build is answered with (see build-failure.sh).
-(use-modules (guix store) (guix derivations)
+(use-modules (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (gcrypt hash) (rnrs bytevectors)
              (srfi srfi-1) (srfi srfi-34))
@@ -8,7 +8,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" (%current-system))))
+               (search-bootstrap-binary "bash" "x86_64-linux")))
 
 (define* (drv name body #:key (inputs '()) hash (env-vars '()))
   (let ((builder (add-text-to-store store (string-append name ".sh") body)))

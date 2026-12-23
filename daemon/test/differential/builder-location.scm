@@ -1,6 +1,6 @@
 ;; Regression: a builder that is outside the store is refused (see
 ;; builder-location.sh).
-(use-modules (guix store) (guix derivations)
+(use-modules (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (srfi srfi-1) (srfi srfi-34))
 
@@ -9,7 +9,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" (%current-system))))
+               (search-bootstrap-binary "bash" "x86_64-linux")))
 
 ;; A store item that is a link to TARGET.
 (define (link target)

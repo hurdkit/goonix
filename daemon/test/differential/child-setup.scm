@@ -1,6 +1,6 @@
 ;; Regression: what a daemon answers when it cannot set up or execute a
 ;; builder (see child-setup.sh).
-(use-modules (guix store) (guix derivations)
+(use-modules (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (srfi srfi-34))
 
@@ -12,7 +12,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" (%current-system))))
+               (search-bootstrap-binary "bash" "x86_64-linux")))
 
 ;; Build DRV: (STATUS . MESSAGE), and what came as build output.
 (define (attempt drv)

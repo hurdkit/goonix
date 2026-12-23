@@ -1,6 +1,6 @@
 ;; Regression: each file name of exportReferencesGraph is checked as a store
 ;; name, as C++ startBuilder does with checkStoreName.
-(use-modules (guix store) (guix derivations)
+(use-modules (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 textual-ports)
              (srfi srfi-13)
