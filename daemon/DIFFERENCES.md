@@ -273,6 +273,15 @@ the inputs again, which are valid by then, and tries the substitution
 again, without end.  Later Nix builds, as this daemon does
 (`RetrySubstitution::AlreadyRetried`).
 
+## Embedded builder files of an output built under another name
+
+A check, a repair, and a build beside an output that is valid already may
+make an output under another name, which the builder is told in its
+environment and arguments.  Outside a chroot the C++ daemon rewrites the
+files embedded in the derivation (`__files`) as well; this daemon writes them
+as the derivation has them.  Only a fixed output's embedded file can hold the
+path of its own output, so no other derivation can see the difference.
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,
