@@ -48,7 +48,7 @@ echo "CXX_PROBE_RC=$?"
 chmod -R u+w "$scratch/cxx-run" 2>/dev/null
 
 # --- Haskell side: build against the daemon modules (ca0-run pattern) ---
-GHC=$PWD/hs0-tools/ghc/bin/ghc
+GHC=$(sed -n 's/^GHC = //p' Makefile)  # the compiler configure chose
 line=$(make -B -n guix-daemon 2>/dev/null | grep -m1 -- '--make')
 flags=$(printf '%s\n' "$line" | sed -e 's/.*--make //' \
   -e 's/-outputdir [^ ]*//' -e 's/-o [^ ]*//' \

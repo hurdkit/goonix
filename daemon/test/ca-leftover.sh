@@ -15,7 +15,7 @@ nix develop .#default -c bash -s "$root" "$scratch" <<'INNER'
 set -uo pipefail
 root=$1; scratch=$2
 cd "$root" || exit 1
-GHC=$PWD/hs0-tools/ghc/bin/ghc
+GHC=$(sed -n 's/^GHC = //p' Makefile)  # the compiler configure chose
 # Take the ghc --make line from the daemon recipe, strip the recipe prefix, drop
 # -outputdir/-o and the daemon's own sources (we supply our own Main.hs).
 line=$(make -B -n guix-daemon 2>/dev/null | grep -m1 -- '--make')
