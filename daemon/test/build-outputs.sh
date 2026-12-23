@@ -156,6 +156,18 @@ client() { # case phase
     >"$fixture/client.log" 2>&1
 }
 
+# The build users, once for both modes.  A second mount on the same name would
+# sit on the file mounted before, which could then not be removed.
+if test "$users" = pool; then
+  printf 'root:x:0:0::/tmp:/bin/sh\n' >"$fixture/passwd"
+  printf 'root:x:0:\n%s:x:30:builder1,builder2,builder3\n' "$group" >"$fixture/group"
+  for n in 1 2 3; do
+    printf 'builder%s:x:%s:30::/var/empty:/bin/sh\n' "$n" "$n" >>"$fixture/passwd"
+  done
+  mount --bind "$fixture/passwd" /etc/passwd
+  mount --bind "$fixture/group" /etc/group
+fi
+
 failed=0
 cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
 for mode in direct sandbox; do
@@ -172,13 +184,6 @@ for mode in direct sandbox; do
   options=()
   if test "$mode" = direct; then options+=(--disable-chroot); fi
   if test "$users" = pool; then
-    printf 'root:x:0:0::/tmp:/bin/sh\n' >"$fixture/passwd"
-    printf 'root:x:0:\n%s:x:30:builder1,builder2,builder3\n' "$group" >"$fixture/group"
-    for n in 1 2 3; do
-      printf 'builder%s:x:%s:30::/var/empty:/bin/sh\n' "$n" "$n" >>"$fixture/passwd"
-    done
-    mount --bind "$fixture/passwd" /etc/passwd
-    mount --bind "$fixture/group" /etc/group
     chgrp "$group" "$fixture/s/store"
     chmod 1775 "$fixture/s/store"
     options+=(--build-users-group="$group")
