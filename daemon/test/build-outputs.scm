@@ -7,6 +7,7 @@
 (use-modules (guix store) (guix derivations) (guix tests)
              ((guix hash) #:select (file-hash*))
              ((gcrypt hash) #:select (sha256))
+             (sqlite3)
              (gnu packages bootstrap)
              (ice-9 binary-ports)
              (rnrs bytevectors)
@@ -312,6 +313,74 @@ echo full > \"$out/full\"\n")))
                 (and (valid-path? store out)
                      (equal? (contents (string-append out "/full"))
                              "full\n")))))))
+ ;; A collection runs while a path is imported, after the path is made and
+ ;; before it is registered: it is not taken.  The database is held so that the
+ ;; import stays there while the collection runs.
+ ((string=? case-name "collected")
+  (let* ((name (string-append "outputs-" case-name))
+         (directory (string-append inputs "/fixed"))
+         (archive (string-append inputs "/" case-name ".nar"))
+         (named (string-append inputs "/" case-name ".path"))
+         (ready (string-append inputs "/" case-name ".ready"))
+         (socket (getenv "GUIX_DAEMON_SOCKET")))
+    (for-each (lambda (file) (false-if-exception (delete-file file)))
+              (list named ready))
+    ;; The item from a source, exported by a process of its own, whose
+    ;; temporary root ends with it.
+    (expect "the item is exported"
+            (succeeded?
+             (run-as #f (lambda ()
+                          (let* ((store (open-connection socket))
+                                 (item (add-to-store store name #t "sha256"
+                                                     directory)))
+                            (call-with-output-file archive
+                              (lambda (port)
+                                (export-paths store (list item) port
+                                              #:sign? #f))
+                              #:binary #t)
+                            (call-with-output-file named
+                              (lambda (port) (display item port)))
+                            #t)))))
+    (let ((out (contents named))
+          (collector (open-connection socket)))
+      ;; Before the database is held: nothing dead that the collection to
+      ;; come would have to take from it, and the connections open.  The
+      ;; daemon may not have seen the other process leave at once.
+      (expect "the item is gone"
+              (wait-until (lambda ()
+                            (collect-garbage store)
+                            (not (present? out)))))
+      (let ((importing
+             (run-as #f (lambda ()
+                          (let ((store (open-connection socket)))
+                            (call-with-output-file ready (const #t))
+                            (wait-until (lambda () (present? go)))
+                            (call-with-input-file archive
+                              (lambda (port) (import-paths store port))
+                              #:binary #t)
+                            #t))))
+            (database (begin
+                        (wait-until (lambda () (present? ready)))
+                        (sqlite-open (string-append
+                                      (getenv "GUIX_DATABASE_DIRECTORY")
+                                      "/db.sqlite")))))
+        (sqlite-exec database "BEGIN IMMEDIATE;")
+        (let-go)
+        (expect "the path is made"
+                (wait-until (lambda ()
+                              (eqv? 1 (false-if-exception
+                                       (stat:mtime (lstat out)))))))
+        (expect "and not registered yet" (not (valid-path? store out)))
+        (collect-garbage collector)
+        (expect "the collection leaves it" (present? out))
+        (sqlite-exec database "COMMIT;")
+        (sqlite-close database)
+        (expect "the import succeeds" (succeeded? importing))
+        (expect "the path is valid" (valid-path? store out))
+        (expect "and there"
+                (equal? (false-if-exception
+                         (contents (string-append out "/full")))
+                        "full\n"))))))
  ;; A builder ends and leaves a process that writes its output.  With build
  ;; users it is in a process group of its own, so that only its user finds it.
  ((string=? case-name "leftover")

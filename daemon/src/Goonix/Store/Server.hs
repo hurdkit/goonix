@@ -565,7 +565,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   27 -> do
-    (paths, _) <- importPathsFrom store (readArchiveChunk client)
+    (paths, _) <- importPathsFrom store (appendTempRoot rootFd) (readArchiveChunk client)
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do

@@ -142,7 +142,7 @@ client() { # case phase
 }
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"

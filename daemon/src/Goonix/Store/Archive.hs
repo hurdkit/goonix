@@ -90,14 +90,16 @@ exportPathTo store path sign emit = do
   let trailer = encodeInt (if sign then 1 else 0) <> if sign then encodeString signature else B.empty
   emit (encodeInt stderrWrite <> encodeString trailer)
 
-importPaths :: Store -> ByteString -> IO [ByteString]
-importPaths store input = do
-  (paths, rest) <- importPathsFrom store (byteStringSource input)
+importPaths :: Store -> (ByteString -> IO ()) -> ByteString -> IO [ByteString]
+importPaths store addRoot input = do
+  (paths, rest) <- importPathsFrom store addRoot (byteStringSource input)
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
-importPathsFrom :: Store -> IO ByteString -> IO ([ByteString], ByteString)
-importPathsFrom store readMore = do
+-- | Import the items that READMORE gives.  ADDROOT makes a path a temporary
+-- root of the caller's before the store is looked at for it.
+importPathsFrom :: Store -> (ByteString -> IO ()) -> IO ByteString -> IO ([ByteString], ByteString)
+importPathsFrom store addRoot readMore = do
   state <- newIORef B.empty
   let ensure count = do
         bytes <- readIORef state
@@ -130,7 +132,7 @@ importPathsFrom store readMore = do
         if n == 0 then pure (reverse acc) else if n /= 1
           then throwIO (storeError "input doesn't look like something created by `nix-store --export'")
           else do
-            path <- importFromSource store consume integer string strings
+            path <- importFromSource store addRoot consume integer string strings
             loop (path:acc)
   paths <- loop []
   rest <- readIORef state
@@ -179,8 +181,8 @@ rewriteNarPaths path replacements = do
 type Consume = Int -> IO ByteString
 type ReadString = IO ByteString
 
-importFromSource :: Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
-importFromSource store consume integer string strings = do
+importFromSource :: Store -> (ByteString -> IO ()) -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
+importFromSource store addRoot consume integer string strings = do
   captured <- newIORef ([] :: [ByteString])
   let capture count = do
         bytes <- consume count
@@ -196,7 +198,7 @@ importFromSource store consume integer string strings = do
   deriver <- string
   hasSignature <- integer
   signature <- if hasSignature == 1 then string else pure B.empty
-  registerImported store nar tree magic path references deriver signature
+  registerImported store addRoot nar tree magic path references deriver signature
   pure path
 
 readInteger :: Consume -> IO Word32
@@ -282,8 +284,8 @@ validateStorePathName name = case validateStoreName name of
   Right () -> Right ()
   Left _ -> Left ("path name `" ++ C.unpack name ++ "' is not a valid store path")
 
-registerImported :: Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
-registerImported store nar tree magic path references deriver signature = do
+registerImported :: Store -> (ByteString -> IO ()) -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
+registerImported store addRoot nar tree magic path references deriver signature = do
   _ <- assertStorePath store path
   either (throwIO . storeError) pure (validateStorePathName (storePathToName (storeDirectory store) path))
   mapM_ (assertStorePath store) references
@@ -299,8 +301,11 @@ registerImported store nar tree magic path references deriver signature = do
     Left exception -> do
       unless (B.null deriver && contentAddressed store path nar tree references) $
         throwIO (exception :: SomeException)
-  -- As C++ importPath: under the path lock, which whoever is building or
-  -- substituting the path holds, and only if it is still not valid then.
+  -- As C++ importPath: the path is a temporary root from before it is looked
+  -- at, so that a collection leaves it while it is made and registered; then
+  -- under the path lock, which whoever is building or substituting the path
+  -- holds, and only if it is still not valid then.
+  addRoot path
   valid <- isValidPath store path
   unless valid $ withPathLock path $ do
     validNow <- isValidPath store path
