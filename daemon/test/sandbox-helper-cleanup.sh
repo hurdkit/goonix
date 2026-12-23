@@ -39,14 +39,16 @@ test -S "$GUIX_DAEMON_SOCKET"
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/seed-restore.scm" >"$fixture/seed.log" 2>&1
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/sandbox-helper-cleanup.scm" >"$fixture/client.log" 2>&1 &
 client=$!
-# @ build-started carries the helper's PID in the daemon's PID namespace.
+# @ build-started carries the helper's PID in the daemon's PID namespace.  The
+# trace line is terminated; what the builder says comes after it.
 for i in $(seq 1 600); do
-  helper=$(sed -n 's/^@ build-started .* \([0-9][0-9]*\)HS6 builder ready.*/\1/p' "$fixture/client.log" | tail -1)
-  test -n "$helper" && break
+  helper=$(sed -n 's/^@ build-started .* \([0-9][0-9]*\)$/\1/p' "$fixture/client.log" | tail -1)
+  test -n "$helper" && grep -q 'HS6 builder ready' "$fixture/client.log" && break
   kill -0 "$client"
   sleep .05
 done
 test -n "$helper"
+grep -q 'HS6 builder ready' "$fixture/client.log"
 test "$(readlink -f "/proc/$helper/exe")" = "$(readlink -f "$GUIX_SANDBOX")"
 builder_path=$(cat "$fixture/builder-path")
 sleeper=$(sed -n "s/.*exec '\\([^']*\\)' 600.*/\\1/p" "$builder_path")
