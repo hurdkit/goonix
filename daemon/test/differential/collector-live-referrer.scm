@@ -38,3 +38,6 @@
       (assert (not (member live-referrer paths)) "live referrer of dead target was scheduled")
       (assert (valid-path? store live-referrer) "live referrer of dead target was unregistered")
       (assert (file-exists? live-referrer) "live referrer of dead target was deleted"))))
+
+;; Said at the end, so that a run which ends early is not taken for a pass.
+(display "collector-live-referrer: PASS\n")
