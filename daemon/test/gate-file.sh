@@ -95,17 +95,28 @@ case "$mode" in
     ;;
   *) echo 'mode must be CXX or HS' >&2; exit 2;; esac
 
+# A daemon is put in place by a rename.  Writing into a file that a process is
+# still executing fails with "Text file busy": a daemon that an earlier test
+# left running would end this run before its test, and keep the Haskell daemon
+# from being put back.  Such processes are named here, not stopped.
+install_daemon() { # from to
+  local from=$1 to=$2 target link process
+  target=$(readlink -f "$to" || true)
+  for link in /proc/[0-9]*/exe; do
+    test "$(readlink "$link" 2>/dev/null)" = "$target" || continue
+    process=${link%/exe}
+    printf 'note: still running the daemon being replaced: pid %s: %s\n' \
+      "${process#/proc/}" "$(tr '\0' ' ' 2>/dev/null <"$process/cmdline")" >&2
+  done
+  cp "$from" "$to.new.$$" && mv -f "$to.new.$$" "$to"
+}
+
 # The top-level test-env launches $root/guix-daemon, so select the implementation
 # explicitly and restore the Haskell binary on every exit.
 restore() {
   if test -e "$root/.scratch/guix-daemon-haskell"; then
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-      if cp "$root/.scratch/guix-daemon-haskell" "$root/guix-daemon" 2>/dev/null; then
-        return 0
-      fi
-      sleep 0.1
-    done
-    printf 'warning: could not restore Haskell daemon binary\n' >&2
+    install_daemon "$root/.scratch/guix-daemon-haskell" "$root/guix-daemon" ||
+      printf 'warning: could not restore Haskell daemon binary\n' >&2
   fi
 }
 trap restore EXIT
@@ -119,9 +130,9 @@ if test "$mode" = CXX; then
       && test "$(has_symbol "$root/guix-daemon" '_ZN3nix')" -eq 0; then
     cp "$root/guix-daemon" "$root/.scratch/guix-daemon-haskell"
   fi
-  cp "$root/.scratch/hs0-cxx-daemon" "$root/guix-daemon"
+  install_daemon "$root/.scratch/hs0-cxx-daemon" "$root/guix-daemon"
 else
-  cp "$root/.scratch/guix-daemon-haskell" "$root/guix-daemon"
+  install_daemon "$root/.scratch/guix-daemon-haskell" "$root/guix-daemon"
 fi
 
 chmod -R u+rwX test-tmp 2>/dev/null || true

@@ -8,6 +8,9 @@
 # replaced the new Haskell daemon with the slot's old one, and the HS run
 # after it tested the old one.
 #
+# A daemon that an earlier test left running must not stop either run: writing
+# into the file it executes fails with "Text file busy".
+#
 # No daemon, store or test root: the real gate-file.sh and lib.sh run in a
 # scratch tree whose daemons are marked text files, whose test-env does
 # nothing and whose `make' records which daemon is in place while "the test"
@@ -17,7 +20,8 @@
 set -euo pipefail
 root=${1:-$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)}
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+holder=
+trap 'test -z "$holder" || kill "$holder" 2>/dev/null || true; rm -rf "$work"' EXIT
 tree="$work/tree"
 mkdir -p "$tree/daemon/test" "$tree/.scratch" "$tree/tests" "$work/bin"
 # The source directories gate-file.sh compares the daemons' ages with.
@@ -63,4 +67,24 @@ cp "$tree/.scratch/hs0-cxx-daemon" "$tree/guix-daemon"
 gate CXX
 check "a C++ daemon left in place does not enter the Haskell slot" "# GoonixziStore new" "$(sed -n 2p "$tree/.scratch/guix-daemon-haskell")"
 check "and the Haskell daemon is put back" "# GoonixziStore new" "$(sed -n 2p "$tree/guix-daemon")"
+
+# A process still executes ./guix-daemon, as a daemon left running does.  This
+# one is a copy of the shell with the Haskell daemon's mark, waiting on a FIFO.
+cp "$BASH" "$tree/guix-daemon"
+chmod u+w "$tree/guix-daemon"
+printf '\nGoonixziStore running\n' >> "$tree/guix-daemon"
+cp "$tree/guix-daemon" "$work/running"
+mkfifo "$work/hold"
+"$tree/guix-daemon" -c 'read -r -t 120 line <>"$1"' _ "$work/hold" &
+holder=$!
+for i in $(seq 200); do
+  test "$(readlink "/proc/$holder/exe")" != "$(readlink -f "$tree/guix-daemon")" || break
+  sleep 0.05
+done
+gate CXX
+check "a CXX run replaces a running daemon" "# _ZN3nix cxx" "$(tested)"
+grep -q "still running the daemon being replaced: pid $holder:" "$work/gate.log" \
+  || { echo "FAIL: the running daemon is not named:"; cat "$work/gate.log"; exit 1; }
+cmp -s "$work/running" "$tree/guix-daemon" \
+  || { echo "FAIL: the CXX run did not put the Haskell daemon back"; exit 1; }
 echo "gate-file keeps the rebuilt Haskell daemon across a CXX run: PASS"
