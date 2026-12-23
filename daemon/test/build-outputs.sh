@@ -32,7 +32,15 @@ fi
 
 . "$root/daemon/test/lib.sh"
 users=$BUILD_OUTPUTS_USERS
+# The daemon ends the processes of its build users, so those here are only the
+# namespace's: a process namespace and a user namespace of this script's own,
+# and a group that the system does not have.
+group=goonix-test-build
 if test "$users" = pool; then
+  if test "$$" != 1 || grep -qx ' *0 *0 *4294967295' /proc/self/uid_map; then
+    echo "build outputs: build users are taken in a namespace of this script's own only" >&2
+    exit 1
+  fi
   # The build users have to reach the store.
   fixture=$(mktemp -d /tmp/goonix-build-outputs.XXXXXX)
   chmod 755 "$fixture"
@@ -115,15 +123,15 @@ for mode in direct sandbox; do
   if test "$mode" = direct; then options+=(--disable-chroot); fi
   if test "$users" = pool; then
     printf 'root:x:0:0::/tmp:/bin/sh\n' >"$fixture/passwd"
-    printf 'root:x:0:\nguixbuild:x:30:builder1,builder2,builder3\n' >"$fixture/group"
+    printf 'root:x:0:\n%s:x:30:builder1,builder2,builder3\n' "$group" >"$fixture/group"
     for n in 1 2 3; do
       printf 'builder%s:x:%s:30::/var/empty:/bin/sh\n' "$n" "$n" >>"$fixture/passwd"
     done
     mount --bind "$fixture/passwd" /etc/passwd
     mount --bind "$fixture/group" /etc/group
-    chgrp guixbuild "$fixture/s/store"
+    chgrp "$group" "$fixture/s/store"
     chmod 1775 "$fixture/s/store"
-    options+=(--build-users-group=guixbuild)
+    options+=(--build-users-group="$group")
   fi
   GOONIX_TEST_TIMEOUT=1200 goonix_start_capped "$root/pre-inst-env" "$daemon" \
     --no-substitutes --no-offload --listen="$GUIX_DAEMON_SOCKET" "${options[@]}" \
