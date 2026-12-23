@@ -12,6 +12,7 @@ module Goonix.Build.Engine
   , buildThingsWithConfig
   , buildThingsWithCancel
   , ensureStorePath
+  , repairBySubstitute
   , BuildTrace (..)
   , Held (..)
     -- * Builder-log copying (exported for test/copylog-cancel.hs)
@@ -681,16 +682,32 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- invalid])
         _ -> do
           -- Otherwise the derivation is built after its inputs; a repair
-          -- first substitutes an invalid output in place, a check
-          -- substitutes nothing.
+          -- first substitutes what it can of the outputs that are missing or
+          -- damaged, a check substitutes nothing.
           case config of
             Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
-              mapM_ (trySubstitute serverConfig rootFd store settings trace) requestedPaths
+              forM_ requestedPaths $ \path -> do
+                registered <- isValidPath store path
+                _ <- if registered
+                  then repairBySubstitute serverConfig rootFd store settings trace path
+                  else trySubstitute serverConfig rootFd store settings trace path
+                pure ()
             _ -> pure ()
-          -- This Need is the non-substituting input-wait boundary. The next
-          -- pass must enter inputsRealised, not request valid inputs again.
-          writeIORef outputGoals (InputsWaited False)
-          Need <$> inputGoals store drv
+          -- C++ repairClosure: a repair of outputs that are as registered, as
+          -- is all that they refer to, has nothing to build, its inputs
+          -- included.  Inputs are repaired with the same mode, so this also
+          -- keeps a repair from realising what only an input was built with.
+          sound <- if mode == Repair then closureSound requestedPaths else pure False
+          if sound then pure Done else do
+            -- This Need is the non-substituting input-wait boundary. The next
+            -- pass must enter inputsRealised, not request valid inputs again.
+            writeIORef outputGoals (InputsWaited False)
+            Need <$> inputGoals store drv
+    closureSound paths = do
+      good <- allM (pathContentsGood store) paths
+      if not good then pure False else do
+        closure <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) paths
+        allM (pathContentsGood store) closure
 
 -- | C++ prepareResolvedBuild, allRealised: in normal mode a prepared resolved
 -- derivation whose every output is valid needs no build.  A check or a repair
@@ -800,7 +817,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
         -- goonix: a --check of a content-addressed derivation rebuilds at the
         -- logical token, never the selected final path (C++ prepareResolvedBuild,
         -- build-ca.cc:50).  A normal build keeps the selected candidate.
-        if mode == Check && addressingOf (Map.lookup "goonixAddressing" (environment resolved)) == Right Content
+        if mode /= Normal && addressingOf (Map.lookup "goonixAddressing" (environment resolved)) == Right Content
           then do
             let tokenised = resolved
                   { outputs = Map.mapWithKey (\output out ->
@@ -815,7 +832,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
           else do
             selected <- selectGoonixOutputs store drvPath resolved
             pure (resolvedPath, selected, drvPath)
-      else if mode == Check
+      else if mode /= Normal
               && goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
               && resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
               && addressingOf (Map.lookup "goonixAddressing" (environment drv)) == Right Content
@@ -898,11 +915,13 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
         Nothing -> action
         Just scheduler -> withSlot scheduler mustBuildLocally action
       localBuild = do
-        when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
-        withSlot' $ do
-          runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
-          when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
-            runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
+        intact <- if mode == Repair then nothingToRepair store originalPath drv else pure False
+        unless intact $ do
+          when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
+          withSlot' $ do
+            runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
+            when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
+              runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
       withOutputLocks action =
         foldr (\path inner -> traceHolding trace (HeldLock (path <> ".lock")) (withPathLock path inner))
           action (map outputPath (Map.elems (outputs drv)))
@@ -1168,6 +1187,71 @@ trySubstitute config rootFd store settings trace path = do
             pure False
           else substituteWith config store settings trace path info
 
+-- | C++ SubstitutionGoal with repair: fetch PATH beside itself, and put it in
+-- place only once the whole of it is there with the hash that the substituter
+-- announced (C++ PATH.tmp and replaceValidPath).  False when there is no
+-- substitute for it or the fetch fails; PATH is then as it was.
+repairBySubstitute :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteString -> IO Bool
+repairBySubstitute config rootFd store settings trace path = do
+  infos <- substitutableInfos config settings (traceOutput trace) [path]
+  case infos of
+    [] -> pure False
+    (_, deriver, references, _, _):_ -> do
+      mapM_ (appendTempRoot rootFd) (path : references)
+      present <- mapM (isValidPath store) [reference | reference <- references, reference /= path]
+      if not (and present) then pure False else
+        traceHolding trace (HeldLock (path <> ".lock")) $ withPathLock path $ do
+          good <- pathContentsGood store path
+          if good then pure True else fetch deriver references
+  where
+    fetch deriver references = do
+      let fetched = besidePath (storeDirectory store) "substitute" path
+          discard = withWritableStore (storeDirectory store) (deleteTree fetched)
+          -- Files deduplicated while they are fetched could come out of
+          -- .links as damaged as the ones they replace.
+          undeduplicated = settings { values = Map.insert "build-deduplicate" "false" (values settings) }
+      appendTempRoot rootFd fetched
+      discard
+      flip finally discard $ do
+        traceOutput trace ("@ substituter-started " <> path <> " substitute\n")
+        result <- substitutePath config undeduplicated (traceOutput trace) path fetched
+        case result of
+          Left message -> do
+            traceOutput trace ("@ substituter-failed " <> path <> " " <> message <> "\n")
+            pure False
+          Right (printedHash, size) -> do
+            digest <- case C.break (== ':') printedHash of
+              ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
+              _ -> throwIO (storeError "unsupported substitute hash")
+            exists <- pathPresent fetched
+            if not exists then pure False else do
+              (actualHash, _) <- canonicaliseAndHash store fetched
+              if hashDigest actualHash /= digest then pure False else do
+                when (settingBool "build-deduplicate" True settings) $ do
+                  dropDamagedLinks (storeDirectory store) fetched
+                  deduplicateTree (storeDirectory store) fetched
+                registerItems store (traceOutput trace)
+                  [Item path fetched actualHash size references deriver]
+                traceOutput trace ("@ substituter-succeeded " <> path <> "\n")
+                pure True
+
+-- | A repair builds only when an output is missing or damaged.  The outputs of
+-- a content-addressed derivation are the paths chosen for it, those of DRV
+-- being placeholders to build at.
+nothingToRepair :: Store -> ByteString -> Derivation -> IO Bool
+nothingToRepair store originalPath drv = allM sound (Map.toList (outputs drv))
+  where
+    content = goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
+      && addressingOf (Map.lookup "goonixAddressing" (environment drv)) == Right Content
+    sound (name, out)
+      | content && B.null (outputHash out) = do
+          chosen <- chosenOutput (database store) originalPath name
+          if B.null chosen then pure False else pathContentsGood store chosen
+      | otherwise = pathContentsGood store (outputPath out)
+
+allM :: (a -> IO Bool) -> [a] -> IO Bool
+allM test = foldM (\so item -> if so then test item else pure False) True
+
 -- | C++ SubstitutionGoal::tryToRun and finished: substitute PATH, whose
 -- substitute is INFO and whose references other than itself are valid and
 -- temporary roots.
@@ -1259,16 +1343,28 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- (DIFFERENCES.md).  The same holds for a content-addressed derivation,
   -- whose outputs to build are tokens or paths of its own, and whose valid
   -- selected outputs are kept (C++ finaliseGoonixOutputs works on the
-  -- missing paths only).  Repairs and checks keep their own ways.
-  valid <- if mode == Normal then filterM (isValidPath store) outPaths else pure []
-  -- A check builds every output somewhere else, but for the content outputs
-  -- of a content-addressed derivation: those are built at their tokens.
-  let checked = if caCheck then [outputPath out | out <- Map.elems (outputs drv), not (B.null (outputHash out))]
+  -- missing paths only).  A repair likewise leaves alone the outputs that are
+  -- as registered (C++ builds the damaged and the missing ones).
+  valid <- case mode of
+    Normal -> filterM (isValidPath store) outPaths
+    Repair -> filterM (pathContentsGood store) outPaths
+    Check -> pure []
+  -- An output that the database has is not removed to make room for the build:
+  -- what is built for it goes beside it and takes its place only once it has
+  -- passed every check.
+  beside <- if mode /= Repair then pure [] else do
+    registered <- filterM (isValidPath store) [path | path <- outPaths, path `notElem` valid]
+    pure [(path, redirectOutput store drvPath path) | path <- registered]
+  let location path = fromMaybe path (lookup path beside)
+      -- A check builds every output somewhere else, but for the content outputs
+      -- of a content-addressed derivation: those are built at their tokens.
+      checked = if caCheck then [outputPath out | out <- Map.elems (outputs drv), not (B.null (outputHash out))]
         else outPaths
       checks = [(path, redirectOutput store drvPath path) | path <- checked]
-      rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid]
+      rewrites = if sandboxed then [] else [(path, redirectOutput store drvPath path) | path <- valid] ++ beside
       redirected = if mode == Check then [fromMaybe path (lookup path checks) | path <- outPaths]
-        else [path | path <- outPaths, path `notElem` valid] ++ map snd rewrites
+        else [path | path <- outPaths, path `notElem` valid, path `notElem` map fst beside]
+          ++ map snd (if sandboxed then beside else rewrites)
       replacements = zip outPaths redirected
       actualDrv = if mode == Check then replaceDerivationPaths checks drv
         else replaceDerivationPaths rewrites drv
@@ -1300,7 +1396,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- outputs' locks are held, so that a path that is valid here stays.  One
   -- that the registration made valid stays too, as in C++, also when the
   -- request is cancelled after that.
-  forM_ (redirected ++ map (besidePath store "copy") redirected) $ \path ->
+  forM_ (redirected ++ map (besidePath (storeDirectory store) "copy") redirected) $ \path ->
     atExit $ unlessLeft processesLeft $
       withWritableStore (storeDirectory store) (deleteUnregistered store path)
   forM_ buildUser $ \user ->
@@ -1505,12 +1601,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         -- made: what a build made is checked and put in the store as new files
         -- that are as the store keeps them.  Validity is asked again before
         -- anything is removed to make room for a copy.
+        -- Where an output of a repair is registered already, what was built
+        -- for it goes beside it.
         let toCopy = case sandbox of
-              Just (_, root) -> [(path, root <> path) | path <- sandboxOutputs, path `notElem` valid]
-              Nothing -> [(path, path) | path <- if mode == Check then redirected
-                                                 else [path | path <- outPaths, path `notElem` valid]]
+              Just (_, root) -> [(location path, root <> path) | path <- sandboxOutputs, path `notElem` valid]
+              Nothing -> [(location path, location path) | path <- if mode == Check then redirected
+                                                                   else [path | path <- outPaths, path `notElem` valid]]
         forM_ toCopy $ \(path, made) -> do
-          registered <- if mode == Repair then pure False else isValidPath store path
+          registered <- isValidPath store path
           unless registered $ withWritableStore (storeDirectory store) $ case sandbox of
             Just _ -> do
               deleteTree path
@@ -1519,13 +1617,13 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             -- The builder made it in its place: the copy is made beside that
             -- and then takes it.
             Nothing -> do
-              let beside = besidePath store "copy" path
-              appendTempRoot rootFd beside
-              deleteUnregistered store beside
-              found <- copyOutput buildUser path made beside `onException` deleteTree beside
+              let copy = besidePath (storeDirectory store) "copy" path
+              appendTempRoot rootFd copy
+              deleteUnregistered store copy
+              found <- copyOutput buildUser path made copy `onException` deleteTree copy
               when found $ do
                 deleteTree path
-                Files.rename beside path
+                Files.rename copy path
         -- Not left to the end: the copies take room until then.
         forM_ sandbox (removeSandbox . fst)
         if caCheck
@@ -1536,11 +1634,12 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               -- C++ registerOutputs, rewritesFromTmp: the redirected paths
               -- of the valid outputs back to theirs in what was built.
               unless (null rewrites) $ forM_ outPaths $ \path -> when (path `notElem` valid) $ do
-                exists <- Files.fileExist path
-                when exists $ rewriteNarPaths path [(temporary, original) | (original, temporary) <- rewrites]
+                exists <- pathPresent (location path)
+                when exists $ rewriteNarPaths (location path)
+                  [(temporary, original) | (original, temporary) <- rewrites]
               if isCaResolved
-                then registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv valid
-                else registerBuiltOutputs settings store trace drvPath drv valid
+                then registerCaBuiltOutputs buildUser settings rootFd store trace (mode == Repair) originalPath drvPath drv valid beside
+                else registerBuiltOutputs settings store trace (mode == Repair) drvPath drv valid beside
       case registration of
         Left (exception :: SomeException)
           | Just (PlainError failure) <- fromException exception -> throwIO failure
@@ -1641,13 +1740,6 @@ copyOutput buildUser path source destination =
       4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
       5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
       _ -> ioError (userError ("cannot copy " ++ output ++ ": errno=" ++ show failure))
-
--- | A name in the store beside PATH, of the same length, for PURPOSE.
-besidePath :: Store -> ByteString -> RawFilePath -> RawFilePath
-besidePath store purpose path =
-  let prefix = storeDirectory store <> "/"
-      name = B.drop (B.length prefix + 32) path
-  in prefix <> B.take 32 (encodeBase32 (sha256 (purpose <> ":" <> path))) <> name
 
 foreign import ccall safe "goonix_copy_output"
   c_copy_output :: CString -> CString -> CInt -> CString -> CSize -> IO CInt
@@ -2217,23 +2309,27 @@ builderEnvironment store settings work drv = do
   pure (Map.toList (Map.fromList (base ++ custom ++ leaked ++ buildEnv)))
 
 -- | Register the outputs of a build but KEPT, the outputs that were valid
--- before it, which C++ registerOutputs leaves alone (missingPaths).
-registerBuiltOutputs :: Settings -> Store -> BuildTrace -> ByteString -> Derivation -> [RawFilePath] -> IO ()
-registerBuiltOutputs settings store trace drvPath drv kept = do
+-- before it, which C++ registerOutputs leaves alone (missingPaths).  An output
+-- in BESIDE was built at the place named there, and is put where its path is
+-- once all of them have passed (C++ replaceValidPath).
+registerBuiltOutputs :: Settings -> Store -> BuildTrace -> Bool -> ByteString -> Derivation -> [RawFilePath] -> [(RawFilePath, RawFilePath)] -> IO ()
+registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
   candidates <- outputReferenceCandidates store drvPath drv
   scanned <- forM [output | output <- Map.elems (outputs drv), outputPath output `notElem` kept] $ \output -> do
     let path = outputPath output
-    exists <- Files.fileExist path
+        built = fromMaybe path (lookup path beside)
+    exists <- Files.fileExist built
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-    _ <- canonicaliseAndHash store path
-    when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path
-    when (deduplicateOnRegistration settings) $
-      deduplicateTree (storeDirectory store) path
-    (found, hash) <- scanReferences path candidates
+    _ <- canonicaliseAndHash store built
+    when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path built
+    when (deduplicateOnRegistration settings) $ do
+      when repairing $ dropDamagedLinks (storeDirectory store) built
+      deduplicateTree (storeDirectory store) built
+    (found, hash) <- scanReferences built candidates
     let refs = Set.toList found
     enforceReferencePolicy store drv path refs
-    size <- narSize path
-    pure (path, (refs, hash, size))
+    size <- narSize built
+    pure (path, Item path built hash size refs drvPath)
   -- C++ keeps self-references: scanForReferences searches the output's own
   -- path among the candidates (build.cc allPaths inserts drv.outputs) and
   -- registerValidPaths adds every reference, including the path itself
@@ -2241,10 +2337,8 @@ registerBuiltOutputs settings store trace drvPath drv kept = do
   -- `self -> $out` symlink) must report itself in queryReferences, as the
   -- grafts indirect-dependency test requires.
   let table = Map.fromList scanned
-  order <- siblingOrder [(path, refs) | (path, (refs, _, _)) <- scanned]
-  forM_ order $ \path -> do
-    let (refs, hash, size) = table Map.! path
-    registerPath store path hash size refs drvPath
+  order <- siblingOrder [(path, itemReferences item) | (path, item) <- scanned]
+  registerItems store (traceOutput trace) (map (table Map.!) order)
 
 -- | The outputs of one build in an order to register them in.  C++
 -- registerValidPaths adds them together and then sorts them topologically,
@@ -2274,8 +2368,8 @@ siblingOrder entries = reverse . snd <$> foldM (visit Set.empty) (Set.empty, [])
 -- | KEPT are the outputs that were valid before the build, which neither the
 -- finalisation nor the registration touches (C++ finaliseGoonixOutputs and
 -- registerOutputs work on the missing paths only).
-registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> ByteString -> ByteString -> Derivation -> [RawFilePath] -> IO ()
-registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath drv kept = do
+registerCaBuiltOutputs :: Maybe BuildUser -> Settings -> Fd -> Store -> BuildTrace -> Bool -> ByteString -> ByteString -> Derivation -> [RawFilePath] -> [(RawFilePath, RawFilePath)] -> IO ()
+registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalPath drvPath drv kept beside = do
   let storeDir = storeDirectory store
       addressing = addressingOf (Map.lookup "goonixAddressing" (environment drv))
       isContent = addressing == Right Content
@@ -2288,8 +2382,9 @@ registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPat
     (finals, finaliseds) <- foldM (finaliseOne allPaths) (Map.empty, Map.empty) order
     -- Register the finalised content outputs, then record facts and choices,
     -- each after the siblings it refers to (contentOutputOrder).
-    forM_ [(token, finaliseds Map.! token) | (_, token) <- order, Map.member token finaliseds] $ \(token, finalised) -> do
-      let output = tokenOutputName token
+    let made = [(tokenOutputName token, finaliseds Map.! token) | (_, token) <- order, Map.member token finaliseds]
+    accepted <- if repairing then filterM rebuiltAsBefore made else pure made
+    forM_ accepted $ \(output, finalised) -> do
       registerPath store (finalPath finalised) (finalNarHash finalised) (finalNarSize finalised)
         (finalReferences finalised) drvPath
       recordGoonixOutput store originalPath drvPath output (finalPath finalised) "local"
@@ -2302,35 +2397,46 @@ registerCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPat
       Right Content | B.null (outputHash out) -> pure True
       _ -> pure False
     if alreadyFinalised then pure [] else do
-      exists <- Files.fileExist path
+      let built = fromMaybe path (lookup path beside)
+      exists <- Files.fileExist built
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-      _ <- canonicaliseAndHash store path
-      when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path
-      when (deduplicateOnRegistration settings) $
-        deduplicateTree storeDir path
-      (refs, hash) <- scanReferences path allPaths
+      _ <- canonicaliseAndHash store built
+      when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path built
+      when (deduplicateOnRegistration settings) $ do
+        when repairing $ dropDamagedLinks storeDir built
+        deduplicateTree storeDir built
+      (refs, hash) <- scanReferences built allPaths
       enforceReferencePolicy store drv path (Set.toList refs)
-      size <- fromIntegral . B.length <$> dumpNar path
-      pure [(path, (output, Set.toList refs, hash, size))]
+      size <- fromIntegral . B.length <$> dumpNar built
+      pure [(path, (output, Item path built hash size (Set.toList refs) drvPath))]
   let table = Map.fromList ordinary
-  order <- siblingOrder [(path, refs) | (path, (_, refs, _, _)) <- ordinary]
-  forM_ order $ \path -> do
-    let (output, refs, hash, size) = table Map.! path
-    registerPath store path hash size refs drvPath
-    recordGoonixOutput store originalPath drvPath output path "local"
+  order <- siblingOrder [(path, itemReferences item) | (path, (_, item)) <- ordinary]
+  registerItems store (traceOutput trace) [snd (table Map.! path) | path <- order]
+  forM_ order $ \path ->
+    recordGoonixOutput store originalPath drvPath (fst (table Map.! path)) path "local"
   where
     tokenOutputName token = head ([output | (output, out) <- Map.toList (outputs drv), outputPath out == token] ++ ["out"])
+    -- A repair builds a content-addressed output for the path chosen for it:
+    -- another result is not that item.  It fails when the chosen one is
+    -- missing or damaged, and else leaves it and the choice as they are.
+    rebuiltAsBefore (output, finalised) = do
+      chosen <- chosenOutput (database store) originalPath output
+      if B.null chosen || chosen == finalPath finalised then pure True else do
+        good <- pathContentsGood store chosen
+        unless good $ throwIO (storeError ("cannot repair `" ++ C.unpack chosen
+          ++ "': its derivation now gives `" ++ C.unpack (finalPath finalised) ++ "'"))
+        pure False
     finaliseOne allPaths (finals, finaliseds) (output, token) = do
-      finalised <- finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals output token
+      finalised <- finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths finals output token
       pure (Map.insert token (finalPath finalised) finals, Map.insert token finalised finaliseds)
 
 -- | Finalise one content-addressed output token to its content-addressed path
 -- (C++ finaliseContentOutput via finaliseOne): canonicalise, deep-scan when
 -- configured, rewrite the token tree, enforce the reference policy.  Shared by
 -- the normal registration and the --check rebuild.
-finaliseCaOutput :: Maybe BuildUser -> Settings -> Fd -> Store -> ByteString -> Derivation
+finaliseCaOutput :: Maybe BuildUser -> Settings -> Fd -> Store -> Bool -> ByteString -> Derivation
                  -> [ByteString] -> Map.Map ByteString ByteString -> ByteString -> ByteString -> IO Finalised
-finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals output token = do
+finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths finals output token = do
   let storeDir = storeDirectory store
       name = storePathToName storeDir token
   exists <- Files.fileExist token
@@ -2342,9 +2448,11 @@ finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals out
   let deepTokens = map selfToken (Map.keys (outputs drv))
       deepUser = fmap (\user -> (fromIntegral (buildUserUid user), fromIntegral (buildUserGid user))) buildUser
   checkDeepOutput settings token deepTokens deepUser (pure ())
-  finalised <- finaliseContentOutput store storeDir token output name allPaths finals "" (appendTempRoot rootFd)
+  let damaged path = if repairing then not <$> pathContentsGood store path else pure False
+  finalised <- finaliseContentOutput store storeDir token output name allPaths finals "" (appendTempRoot rootFd) damaged
   enforceCaReferencePolicy store drv (finalPath finalised) token finals (finalReferences finalised)
-  when (deduplicateOnRegistration settings) $
+  when (deduplicateOnRegistration settings) $ do
+    when repairing $ dropDamagedLinks storeDir (finalPath finalised)
     deduplicateTree storeDir (finalPath finalised)
   pure finalised
 
@@ -2367,10 +2475,10 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
       let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
       exists <- Files.fileExist path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-      verifyFixedOutput trace out path
+      verifyFixedOutput trace out path path
   where
     checkOne allPaths (finals, seen) (output, token) = do
-      finalised <- finaliseCaOutput buildUser settings rootFd store drvPath drv allPaths finals output token
+      finalised <- finaliseCaOutput buildUser settings rootFd store False drvPath drv allPaths finals output token
       let checkFinal = finalPath finalised
       valid <- isValidPath store checkFinal
       unless valid $
@@ -2416,15 +2524,15 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
 -- mismatch the client gets both hashes in a "@ hash-mismatch" trace before
 -- the build fails, as C++ sends them (build.cc, printHash16or32: base16 for
 -- MD5, nix-base32 otherwise); `guix build' prints them from that trace.
-verifyFixedOutput :: BuildTrace -> DerivationOutput -> RawFilePath -> IO ()
-verifyFixedOutput trace output path = do
+verifyFixedOutput :: BuildTrace -> DerivationOutput -> RawFilePath -> RawFilePath -> IO ()
+verifyFixedOutput trace output path built = do
   algorithm <- either (throwIO . storeError) pure (algorithmFromName (if "r:" `B.isPrefixOf` outputHashAlgo output then B.drop 2 (outputHashAlgo output) else outputHashAlgo output))
   expected <- case decodeBase16 (outputHash output) of
     Right digest | B.length digest == digestLength algorithm -> pure digest
     _ -> throwIO (storeError ("invalid " ++ C.unpack (C.map toUpperAscii (algorithmName algorithm)) ++ " hash"))
   hash <- if "r:" `B.isPrefixOf` outputHashAlgo output
-    then hashNar path
-    else hashFile algorithm path
+    then hashNar built
+    else hashFile algorithm built
   when (hashDigest hash /= expected) $ do
     let printHash = case algorithm of
           MD5 -> encodeBase16

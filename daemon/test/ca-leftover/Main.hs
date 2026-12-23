@@ -70,7 +70,7 @@ finalise :: Store -> RawFilePath -> RawFilePath -> ByteString -> ByteString
 finalise store storeDir token output content = do
   writeTree token content
   outcome <- try (finaliseContentOutput store storeDir token output "probe"
-                  [token] Map.empty "" (\_ -> pure ()))
+                  [token] Map.empty "" (\_ -> pure ()) (\_ -> pure False))
   pure $ case outcome of
     Left exception -> Left (show (exception :: SomeException))
     Right value -> Right value

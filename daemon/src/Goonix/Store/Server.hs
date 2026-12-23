@@ -45,13 +45,12 @@ import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
-import Goonix.Store.Substitute (substitutablePaths, substitutableInfos, substitutePath)
+import Goonix.Store.Substitute (substitutablePaths, substitutableInfos)
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
-import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath)
+import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath, repairBySubstitute)
 import Goonix.Build.Users (loadUserPool)
 import Goonix.Build.Shared (Shared, goalWorkers, newShared)
-import Goonix.Store.Hash (algorithmFromName, hashDigest, Hash (..), HashAlgorithm (..))
-import Goonix.Store.Base32 (decodeBase32)
+import Goonix.Store.Hash (algorithmFromName, Hash (..), HashAlgorithm (..))
 import Goonix.Store.Wire
 import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
@@ -61,7 +60,7 @@ import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuild
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree, withPathLock)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
 import System.Posix.IO (closeFd)
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
@@ -830,7 +829,18 @@ stderrEmit client bytes = writeSocket client (encodeInt stderrNext <> encodeStri
 -- a build request.
 repairStorePath :: ServerConfig -> Session -> Fd -> Store -> Settings -> (ByteString -> IO ()) -> IO () -> ByteString -> IO Bool
 repairStorePath config session rootFd store settings emit cancel path = do
-  substituted <- trySubstituteForRepair config rootFd store settings emit path
+  let trace = BuildTrace
+        { traceStarted = \_ _ _ _ -> pure ()
+        , traceSucceeded = \_ -> pure ()
+        , traceFailed = \_ _ -> pure ()
+        , traceError = \line -> emit (line <> "\n")
+        , traceOutput = emit
+        , traceNotice = emit
+        , traceHashMismatch = \_ _ _ _ -> pure ()
+        , traceHolding = holding session
+        }
+  substituted <- if not (settingBool "build-use-substitutes" False settings) then pure False
+    else repairBySubstitute config rootFd store settings trace path
   if substituted then pure True else do
     deriver <- queryDeriver store path
     valid <- if B.null deriver then pure False else isValidPath store deriver
@@ -840,45 +850,11 @@ repairStorePath config session rootFd store settings emit cancel path = do
         -- Cancelled when the client goes away, as a build request is.  The
         -- runtime cancels a build as soon as its cancel action returns, so
         -- an action that returns at once cancels the repair before it starts.
-        buildThingsWithCancel config rootFd store settings (BuildTrace
-          { traceStarted = \_ _ _ _ -> pure ()
-          , traceSucceeded = \_ -> pure ()
-          , traceFailed = \_ _ -> pure ()
-          , traceError = \line -> emit (line <> "\n")
-          , traceOutput = emit
-          , traceNotice = emit
-          , traceHashMismatch = \_ _ _ _ -> pure ()
-          , traceHolding = holding session
-          }) [deriver] Repair cancel
-        exists <- (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
-        registered <- isValidPath store path
-        pure (exists && registered)
+        buildThingsWithCancel config rootFd store settings trace [deriver] Repair cancel
+        -- The build can succeed and leave PATH as it was: a result that
+        -- is not reproducible has another path when content-addressed.
+        pathContentsGood store path
       else throwIO (storeError ("cannot repair path `" ++ C.unpack path ++ "'"))
-  where
-    trySubstituteForRepair config rootFd store settings emit path = do
-      -- Repair must not use the ordinary valid-path shortcut: the object may
-      -- be registered but absent or modified.  Re-fetch and register it.
-      if not (settingBool "build-use-substitutes" False settings) then pure False else do
-        infos <- substitutableInfos config settings emit [path]
-        case infos of
-          [] -> pure False
-          ((_, deriver, references, _, _):_) -> do
-            present <- mapM (isValidPath store) references
-            if not (and present) then pure False else do
-              appendTempRoot rootFd path
-              -- The path lock, as for any other writer of the path.
-              withPathLock path $ do
-                result <- substitutePath config settings emit path path
-                case result of
-                  Left _ -> pure False
-                  Right (printedHash, size) -> do
-                    digest <- case C.break (== ':') printedHash of
-                      ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
-                      _ -> throwIO (storeError "unsupported substitute hash")
-                    (actualHash, actualSize) <- canonicaliseAndHash store path
-                    if hashDigest actualHash /= digest
-                      then deleteTree path >> pure False
-                      else registerPath store path actualHash actualSize references deriver >> pure True
 
 readSetOptions :: Socket -> Word32 -> IO [ByteString]
 readSetOptions client clientVersion = do

@@ -11,6 +11,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <dirent.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE (1 << 1)
+#endif
+#endif
 
 int goonix_restore_node(const char *path, int kind, int executable,
                         const unsigned char *data, uint64_t length) {
@@ -95,6 +101,20 @@ int goonix_make_symlink(const char *target, const char *link) {
 
 int goonix_rename(const char *from, const char *to) {
   return rename(from, to);
+}
+
+/* Exchange the names of the items at A and B, so that each is there
+   throughout.  0 when done, 1 when this system cannot, -1 on error.  */
+int goonix_exchange(const char *a, const char *b) {
+#if defined(__linux__) && defined(SYS_renameat2)
+  if (syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, RENAME_EXCHANGE) == 0)
+    return 0;
+  return errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP ? 1 : -1;
+#else
+  (void) a;
+  (void) b;
+  return 1;
+#endif
 }
 
 /* goonix: CA rewrite restores mtime=1, atime unchanged (C++ rewriteTree's

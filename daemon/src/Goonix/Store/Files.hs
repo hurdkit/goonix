@@ -26,6 +26,12 @@ module Goonix.Store.Files
   , withOwnCollector
   , withCollectorGCLock
   , deduplicateTree
+  , dropDamagedLinks
+  , putInPlace
+  , besidePath
+  , takeBack
+  , pathPresent
+  , exchangePaths
   , deleteTreeCounted
   , makeWritable
   , removeUnusedLinks
@@ -65,7 +71,7 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
 import Goonix.Store.Nar (Nar (..), hashNar)
 import Goonix.Store.Base32 (encodeBase32)
-import Goonix.Store.Hash (hashDigest)
+import Goonix.Store.Hash (HashAlgorithm (..), hashBytes, hashDigest)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
@@ -85,6 +91,7 @@ foreign import ccall unsafe "goonix_node_kind" c_node_kind :: CString -> IO CInt
 foreign import ccall unsafe "goonix_make_writable" c_make_writable :: CString -> IO CInt
 foreign import ccall safe "goonix_delete_tree" c_delete_tree :: CString -> Word64 -> Ptr Word64 -> IO CInt
 foreign import ccall safe "goonix_keep_tree" c_keep_tree :: CString -> CInt -> CInt -> CUid -> CGid -> IO CInt
+foreign import ccall unsafe "goonix_exchange" c_exchange :: CString -> CString -> IO CInt
 foreign import ccall unsafe "goonix_mkdir_parents" c_mkdir_parents :: CString -> CUInt -> IO CInt
 foreign import ccall unsafe "goonix_open_lock" c_open_lock :: CString -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> IO CInt
@@ -612,6 +619,83 @@ foreign import ccall safe "pread"
 dedupGate :: MVar ()
 dedupGate = unsafePerformIO (newMVar ())
 
+-- | A name in STORE beside PATH, as long as its own, for an item on the way
+-- there or away from it.  PURPOSE tells the names apart.
+besidePath :: RawFilePath -> ByteString -> RawFilePath -> RawFilePath
+besidePath store purpose path =
+  let prefix = store <> "/"
+      name = B.drop (B.length prefix + 32) path
+      digest = encodeBase32 (hashBytes SHA256 (purpose <> ":" <> path))
+  in prefix <> B.take 32 digest <> name
+
+pathPresent :: RawFilePath -> IO Bool
+pathPresent path = (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
+
+-- | Put the item at FRESH where PATH is, as C++ replaceValidPath (build.cc),
+-- and return where the item that was at PATH is now, when there was one.
+-- Where the system can exchange two names, PATH is there throughout; else the
+-- old item is moved to ASIDE first, and back when the new one cannot take its
+-- place.  All three are in one directory, which is writable.
+putInPlace :: RawFilePath -> RawFilePath -> RawFilePath -> IO (Maybe RawFilePath)
+putInPlace fresh path aside = do
+  present <- pathPresent path
+  if not present then Files.rename fresh path >> pure Nothing else do
+    exchanged <- exchangePaths fresh path
+    if exchanged then pure (Just fresh) else do
+      deleteTree aside
+      Files.rename path aside
+      moved <- try (Files.rename fresh path)
+      case moved of
+        Right () -> pure (Just aside)
+        Left (failure :: IOException) -> do
+          Files.rename aside path `onException` ioError (userError
+            ("cannot put the new `" ++ C.unpack path ++ "' in place (" ++ show failure
+             ++ ") and cannot move the old one back; it is at `" ++ C.unpack aside ++ "'"))
+          ioError (userError ("cannot put the new `" ++ C.unpack path ++ "' in place ("
+                              ++ show failure ++ "); the old one is kept"))
+
+-- | Undo 'putInPlace', which returned OLD.
+takeBack :: RawFilePath -> RawFilePath -> Maybe RawFilePath -> IO ()
+takeBack fresh path old = case old of
+  Nothing -> Files.rename path fresh
+  Just place | place == fresh -> do
+    exchanged <- exchangePaths fresh path
+    unless exchanged $ ioError (userError ("cannot move `" ++ C.unpack fresh ++ "' back"))
+  Just place -> Files.rename path fresh >> Files.rename place path
+
+exchangePaths :: RawFilePath -> RawFilePath -> IO Bool
+exchangePaths first second =
+  withCStringBytes first $ \first' -> withCStringBytes second $ \second' -> do
+    result <- c_exchange first' second'
+    when (result < 0) (errnoIO ("cannot exchange `" ++ C.unpack first ++ "' and `" ++ C.unpack second ++ "'"))
+    pure (result == 0)
+
+-- | Before TREE, which was just made, is deduplicated in STORE: remove the
+-- links of .links that its files would be replaced by although they no longer
+-- hold what their name says, as those of a damaged item do.
+dropDamagedLinks :: RawFilePath -> RawFilePath -> IO ()
+dropDamagedLinks store = walk
+  where
+    walk p = do
+      status <- Files.getSymbolicLinkStatus p
+      if Files.isDirectory status
+        then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
+        else when (deduplicated status) $ do
+          digest <- contentName p
+          let link = store <> "/.links/" <> digest
+          existing <- (Just <$> Files.getSymbolicLinkStatus link) `catchMissing` pure Nothing
+          forM_ existing $ \_ -> do
+            actual <- contentName link
+            unless (actual == digest) $ Files.removeLink link
+
+-- | The files that are deduplicated, and the name of one in .links.
+deduplicated :: Files.FileStatus -> Bool
+deduplicated status = Files.isRegularFile status && Files.fileSize status >= 8192
+  && Files.fileMode status .&. 0o200 == 0
+
+contentName :: RawFilePath -> IO ByteString
+contentName path = encodeBase32 . hashDigest <$> hashNar path
+
 deduplicateTree :: RawFilePath -> RawFilePath -> IO ()
 deduplicateTree store path = do
   unless (store == path) $ do
@@ -622,8 +706,8 @@ deduplicateTree store path = do
       status <- Files.getSymbolicLinkStatus p
       if Files.isDirectory status
         then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
-        else when (Files.isRegularFile status && Files.fileSize status >= 8192 && Files.fileMode status .&. 0o200 == 0) $ do
-          digest <- hashFileNar p
+        else when (deduplicated status) $ do
+          digest <- contentName p
           let linkPath = store <> "/.links/" <> digest
               temporary = store <> "/.tmp-goonix-dedup"
               -- The C shim appends a "-<pid>-<attempt>" suffix to the temp path.
@@ -640,9 +724,6 @@ deduplicateTree store path = do
               pokeByteOff temp' (B.length temporary) (0 :: Word8)
               c_dedup_link p' link' temp' (fromIntegral tempCap)
           when (result < 0) (errnoIO "cannot deduplicate store file")
-    hashFileNar p = do
-      hash <- hashNar p
-      pure (encodeBase32 (hashDigest hash))
 
 -- | A process-wide counter for temporary names.  The daemon serves every client
 -- in a THREAD of one process (Server.hs forkFinally handleClient), so getpid()

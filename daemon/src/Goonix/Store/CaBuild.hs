@@ -39,7 +39,7 @@ import Data.Word (Word64, Word8)
 import Goonix.Store.Base32 (base32Alphabet)
 import Goonix.Store.Ca
 import Goonix.Store.Derivation
-import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents)
+import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents, besidePath, putInPlace)
 import Goonix.Store.Hash
 import Goonix.Store.Nar (hashNar, dumpNar)
 import Goonix.Store.Path (makeFixedOutputPath, storePathToName, validateStoreName)
@@ -635,8 +635,8 @@ data Finalised = Finalised
 -- verify the inverse mapping, and return the final path with its NAR facts.
 finaliseContentOutput :: Store -> ByteString -> ByteString -> ByteString -> ByteString
   -> [RawFilePath] -> Map.Map ByteString ByteString -> RawFilePath
-  -> (ByteString -> IO ()) -> IO Finalised
-finaliseContentOutput store storeDir token output name allPaths finalOutputs actualTokenPath addTempRoot = do
+  -> (ByteString -> IO ()) -> (ByteString -> IO Bool) -> IO Finalised
+finaliseContentOutput store storeDir token output name allPaths finalOutputs actualTokenPath addTempRoot damaged = do
   let physical = if B.null actualTokenPath then token else actualTokenPath
       referencePaths0 = allPaths ++ Map.elems finalOutputs
   checkReservedTree physical 0 (baseName token)
@@ -673,6 +673,16 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
       stagedSibling = any (\(siblingToken, siblingFinal) ->
         siblingFinal == final || (physical == siblingToken && final == siblingFinal))
         (Map.toList finalOutputs)
+      -- A repair: what was just built has the address of an item that is
+      -- valid and no longer has these contents, and takes its place.
+      replaceDamaged = do
+        rewriteTree physical oldHash newHash
+        good <- sameContent physical final token built Map.empty
+        unless good (caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
+        (references, nar, size) <- scanAndHash physical
+        old <- putInPlace physical final (besidePath storeDir "replaced" final)
+        forM_ old deleteTree
+        pure (Finalised final references nar size True)
       finaliseFresh = do
         rewriteTree physical oldHash newHash
         Files.rename physical final
@@ -694,7 +704,9 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
           -- and prove the inverse mapping below (C++ ca.cc).
           deleteTree final
           finaliseFresh
-        else reuseExisting
+        else do
+          broken <- if valid then damaged final else pure False
+          if broken then replaceDamaged else reuseExisting
 
 -- | C++ removeGoonixEnvironment: goonix* and __files/__file:* are daemon
 -- metadata, never builder environment.
