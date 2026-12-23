@@ -497,6 +497,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     fixed <- readIntSocket client
     recursiveField <- readIntSocket client
     algorithmField <- readStringSocket client
+    -- The NAR is read before anything is refused: left unread, it would be
+    -- taken for the next requests.
+    dump <- readNarSocket client
     -- Compatibility hack (nix-daemon.cc wopAddToStore): when the obsolete
     -- `fixed' field is not 1, C++ forces BOTH sha256 AND recursive = true.
     -- Overriding only the algorithm leaves recursive false and changes the
@@ -505,7 +508,6 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
         algorithmName' = if fixed /= 1 then "sha256" else algorithmField
     algorithm <- either (throwIO . storeError) pure (algorithmFromName algorithmName')
     either (throwIO . storeError) pure (validateStoreName name)
-    dump <- readNarSocket client
     settings <- readIORef settingsRef
     path <- addNarToStore settings rootFd store name recursive algorithm dump
     writeFrame client stderrLast

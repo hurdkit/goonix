@@ -236,6 +236,42 @@
 (check "unsigned import of good paths" "lacks a signature"
        (import missing (list real) (item-name "missing.drv")))
 
+;;;
+;;; Names to add under.  The connection goes on after a refusal.
+;;;
+
+(define (file-under name)
+  (lambda (port)
+    (write-string name port)
+    (write-int 1 port)                          ;obsolete, always 1
+    (write-int 0 port)                          ;not recursive
+    (write-string "sha256" port)
+    (write-regular-file port)))
+
+(define (text-under name)
+  (lambda (port)
+    (write-string name port)
+    (write-string "text" port)
+    (write-string-list '() port)))
+
+(for-each
+ (lambda (operation write-arguments what)
+   (for-each
+    (lambda (name)
+      (let ((client (connect)))
+        (check (format #f "~a named ~s" what name) "name"
+               (send client operation (write-arguments name) (const #t) #f))
+        ;; Asked about a path that is not there, so that no answer left over
+        ;; from the refused request can pass for this one.
+        (check (format #f "the request after ~a named ~s" what name) 'empty
+               (send client 1 (lambda (port) (write-string missing port))
+                     read-int #f))
+        (false-if-exception (close-connection client))))
+    '("" "." ".." ".links" "a/b" "a b")))
+ (list 7 8)
+ (list file-under text-under)
+ (list "add-to-store" "add-text-to-store"))
+
 (close-connection store)
 (format #t "strict-paths: ~a cases, ~a failed~%" cases failures)
 (when (zero? failures)
