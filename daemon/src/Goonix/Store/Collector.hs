@@ -86,8 +86,11 @@ livePathsWithSettings settings roots store = do
       (next, _) <- canReachRoot settings rootSet store reach path
       pure next
 
--- Memoized reverse reachability.  A path reached only through the current
--- recursion stack is not live; a known-live incoming edge makes it live.
+-- Memoized reverse reachability, as C++ canReachRoot and tryToDelete
+-- (gc.cc).  One set of visited paths serves the whole walk from a path: a path
+-- already in it is not followed again, so a cycle ends the walk.  All that a
+-- walk which finds no root visited is dead.  Nothing is dead before that: a
+-- path left because of a cycle may yet prove to be reached.
 data Reachability = Reachability
   { liveSet :: !(Set.Set ByteString)
   , deadSet :: !(Set.Set ByteString)
@@ -95,17 +98,21 @@ data Reachability = Reachability
 
 canReachRoot :: Settings -> Set.Set ByteString -> Store -> Reachability
   -> ByteString -> IO (Reachability, Bool)
-canReachRoot settings roots store = go
+canReachRoot settings roots store before from = do
+  (state, visited, live) <- go before Set.empty from
+  pure (if live then state else state { deadSet = Set.union (deadSet state) visited }, live)
   where
     keepOutputs = settingBool "gc-keep-outputs" False settings
     keepDerivations = settingBool "gc-keep-derivations" False settings
-    go state path
-      | Set.member path (liveSet state) = pure (state, True)
-      | Set.member path (deadSet state) = pure (state, False)
-      | Set.member path roots = pure (state { liveSet = Set.insert path (liveSet state) }, True)
+    go state visited path
+      | Set.member path visited = pure (state, visited, False)
+      | Set.member path (liveSet state) = pure (state, visited, True)
+      | Set.member path (deadSet state) = pure (state, visited, False)
+      | Set.member path roots = pure (state { liveSet = Set.insert path (liveSet state) }, visited, True)
       | otherwise = do
+          let seen = Set.insert path visited
           valid <- isValidPath store path
-          if not valid then pure (state, False) else goIncoming state Set.empty path
+          if not valid then pure (state, seen, False) else goIncoming state seen path
     goIncoming state visited path = do
       incoming0 <- queryReferrers store path
       let db = database store
@@ -133,24 +140,21 @@ canReachRoot settings roots store = go
       -- (C++ gc.cc:501-506, 528-535).
       outputs <- if keepDerivations && isDrv
         then do
-          candidates <- queryDerivationOutputs store path
-          valid <- mapM (isValidPath store) candidates
-          actualDerivers <- mapM (queryDeriver store) candidates
-          let historical = [candidate | (candidate, True, deriver) <- zip3 candidates valid actualDerivers, deriver == path]
+          -- Only a valid output has a deriver to ask for (gc.cc:504).
+          present <- queryDerivationOutputs store path >>= filterM (isValidPath store)
+          historical <- filterM (fmap (== path) . queryDeriver store) present
           chosen <- chosenPaths db path >>= filterM (isValidPath store)
           records <- queryRecordsByResolved db path
           recValid <- filterM (isValidPath store) (map recordPath records)
           pure (historical ++ chosen ++ recValid)
         else pure []
-      walk state (Set.insert path visited) path (filter (/= path) (incoming0 ++ derivers ++ outputs))
-    walk state visited _ [] = pure (state { deadSet = Set.union (deadSet state) visited }, False)
-    walk state visited path (incoming:rest)
-      | Set.member incoming visited = walk state visited path rest
-      | otherwise = do
-          (next, live) <- go state incoming
-          if live
-            then pure (next { liveSet = Set.insert path (liveSet next) }, True)
-            else walk next visited path rest
+      walk state visited path (filter (/= path) (incoming0 ++ derivers ++ outputs))
+    walk state visited _ [] = pure (state, visited, False)
+    walk state visited path (incoming:rest) = do
+      (next, seen, live) <- go state visited incoming
+      if live
+        then pure (next { liveSet = Set.insert path (liveSet next) }, seen, True)
+        else walk next seen path rest
 
 data GCLimitReached = GCLimitReached deriving (Show, Typeable)
 instance Exception GCLimitReached
@@ -192,7 +196,7 @@ collectPaths settings roots maximumFreed store requester gone = do
     forM_ paths $ \path -> do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
-      unless live $ deleteRecursive settings rootSet maximumFreed totals store requester path gone
+      unless live $ deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
     finishCollection totals store
 
 -- | Is this store-directory entry named like a store path (a 32-character
@@ -349,13 +353,18 @@ deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
       when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
-      deleteRecursive settings rootSet maximumFreed totals store requester path gone
+      deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
     finishCollection totals store
 
+-- | C++ deletePathRecursive: the referrers of a path first.  ABOVE holds the
+-- paths whose referrers are being deleted; one of them again means that paths
+-- name one another, which ends the collection with nothing of them deleted.
 deleteRecursive :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
-  -> Store -> ByteString -> ByteString -> IORef Bool -> IO ()
-deleteRecursive settings roots maximumFreed totals store requester path gone = do
+  -> Store -> ByteString -> Set.Set ByteString -> ByteString -> IORef Bool -> IO ()
+deleteRecursive settings roots maximumFreed totals store requester above path gone = do
   checkClientGone gone
+  when (Set.member path above) $
+    throwIO (storeError ("cycle detected in the references of `" ++ C.unpack path ++ "'"))
   already <- Set.member path <$> readIORef (totalsDeleted totals)
   unless already $ do
     valid <- isValidPath store path
@@ -364,7 +373,8 @@ deleteRecursive settings roots maximumFreed totals store requester path gone = d
       unless live $ do
         referrers <- queryReferrers store path
         forM_ (filter (/= path) referrers) $ \referrer ->
-          deleteRecursive settings roots maximumFreed totals store requester referrer gone
+          deleteRecursive settings roots maximumFreed totals store requester
+            (Set.insert path above) referrer gone
         -- A root may have been registered by another thread of this process
         -- since the live set was computed (DECISIONS.md point 3).  Re-read the
         -- other connections' shared STM announcements before each deletion and
