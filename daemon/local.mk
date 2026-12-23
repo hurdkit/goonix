@@ -125,6 +125,8 @@ EXTRA_DIST += \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \
   daemon/test/build-leftovers.scm daemon/test/build-leftovers.sh \
   daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
+  daemon/test/build-outputs.scm daemon/test/build-outputs.sh \
+  daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
   daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \

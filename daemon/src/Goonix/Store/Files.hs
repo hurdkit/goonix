@@ -27,6 +27,7 @@ module Goonix.Store.Files
   , withCollectorGCLock
   , deduplicateTree
   , deleteTreeCounted
+  , makeWritable
   , removeUnusedLinks
   , makeSymlinkAtomic
   , mkdirParents
@@ -49,13 +50,13 @@ import System.IO.Unsafe (unsafePerformIO)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
-import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CUInt (..), CSize (..))
 import Data.Word (Word64, Word8)
 import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Storable (pokeByteOff)
+import Foreign.Storable (peek, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
 import Goonix.Store.Nar (Nar (..), hashNar)
@@ -76,6 +77,9 @@ foreign import ccall safe "goonix_lock_exclusive" c_lock_exclusive :: CString ->
 foreign import ccall unsafe "goonix_unlock_delete" c_unlock_delete :: CInt -> CString -> IO CInt
 foreign import ccall unsafe "goonix_make_symlink" c_make_symlink :: CString -> CString -> IO CInt
 foreign import ccall unsafe "goonix_rename" c_rename :: CString -> CString -> IO CInt
+foreign import ccall unsafe "goonix_node_kind" c_node_kind :: CString -> IO CInt
+foreign import ccall unsafe "goonix_make_writable" c_make_writable :: CString -> IO CInt
+foreign import ccall safe "goonix_delete_tree" c_delete_tree :: CString -> Word64 -> Ptr Word64 -> IO CInt
 foreign import ccall unsafe "goonix_mkdir_parents" c_mkdir_parents :: CString -> CUInt -> IO CInt
 foreign import ccall unsafe "goonix_open_lock" c_open_lock :: CString -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> IO CInt
@@ -679,66 +683,56 @@ mkdirParents :: RawFilePath -> IO ()
 mkdirParents path = withCStringBytes path $ \path' -> checkIO "cannot create directories" (c_mkdir_parents path' 0o755)
 
 deleteTree :: RawFilePath -> IO ()
-deleteTree path = do
-  -- Use lstat, not fileExist: a symlink to another store path is dangling
-  -- outside the private sandbox root, but its directory entry still needs
-  -- to be removed.
-  result <- try (Files.getSymbolicLinkStatus path)
-  case result of
-    Left error' | isDoesNotExistError error' -> pure ()
-                | otherwise -> throwIO (error' :: IOException)
-    Right status -> remove status
-  where
-    remove status
-      | Files.isDirectory status = do
-          Files.setFileMode path 0o755
-          entries <- directoryEntries path
-          forM_ entries $ \entry -> deleteTree (path <> "/" <> entry)
-          Dir.removeDirectory path
-      | otherwise = do
-          let directory = parent path
-          -- Unlink needs write permission on the PARENT DIRECTORY, not on the
-          -- file, so do NOT chmod the file itself (C++ _deletePathAt, util.cc,
-          -- only makes directories writable to recurse, then unlinkat).  A store
-          -- file is often deduplicated: hard-linked into .links, sharing one
-          -- inode with other store paths.  chmod'ing it to 0o644 here would strip
-          -- the exec bit from that SHARED inode, so a concurrent build's sandbox
-          -- exec of the same file (e.g. the bootstrap bash builder) fails EACCES
-          -- while the GC deletes a different link to it.  Leave the file mode
-          -- untouched; removing this directory entry never changes the inode.
-          -- (The GC-vs-build EACCES race, 00a5faa26db.)  The directory, the
-          -- store's for an item that is a file, is made writable in the
-          -- counted section that every writer of it shares: a mode of its
-          -- own, put back as found, raced with the other writers.
-          withWritableDirectory directory (Files.removeLink path)
+deleteTree path = () <$ deleteTreeCounted 0 path
 
--- | Delete a tree counting freed bytes exactly as C++ _deletePathAt
--- (nix/libutil/util.cc): every non-directory file whose link count is at
--- most 'threshold' at unlink time contributes its st_size.  Directories
--- contribute 0 (C++ counts a moved directory's narSize separately, as
--- bytesInvalidated).  Returns the counted bytes.  Like deleteTree, the
--- files themselves are never chmod'ed: unlink needs the parent directory
--- writable, which withWritableDirectory provides (and restores).
+-- | Remove what is at PATH, as C++ deletePath does, and count the freed bytes
+-- as C++ _deletePathAt does (nix/libutil/util.cc): every file, directories
+-- apart, whose link count is at most 'threshold' at unlink time contributes
+-- its st_size.  Directories contribute 0 (C++ counts a moved directory's
+-- narSize separately, as bytesInvalidated).  Nothing there is no error.
+--
+-- The walk is in C (cbits/files.c): every name is looked up in an open
+-- directory and no symbolic link is followed.  Files are never chmod'ed: a
+-- store file is often deduplicated, sharing one inode with other store paths,
+-- and a mode set through one of them is the mode of all (a sandbox exec of the
+-- same file failed with EACCES while the collector removed another link).
+-- Removing a name needs the directory writable, which for PATH's own the
+-- counted section provides that every writer of the store shares: a mode of
+-- its own, put back as found, raced with the other writers.
 deleteTreeCounted :: Word64 -> RawFilePath -> IO Word64
-deleteTreeCounted threshold = go
+deleteTreeCounted threshold path = do
+  -- Asked in C, not by fileExist: a symlink to another store path is dangling
+  -- outside the private sandbox root, but its directory entry still has to go,
+  -- and on the Hurd even lstat starts a passive translator.
+  kind <- nodeKind path
+  case kind of
+    0 -> pure 0
+    1 -> delete
+    _ -> withWritableDirectory (parent path) delete
   where
-    go path = do
-      result <- try (Files.getSymbolicLinkStatus path)
-      case result of
-        Left error' | isDoesNotExistError error' -> pure 0
-                    | otherwise -> throwIO (error' :: IOException)
-        Right status
-          | Files.isDirectory status -> do
-              Files.setFileMode path 0o755
-              entries <- directoryEntries path
-              freed <- foldM (\acc entry -> (+ acc) <$> go (path <> "/" <> entry)) (0 :: Word64) entries
-              Dir.removeDirectory path
-              pure freed
-          | otherwise -> do
-              let counted = if fromIntegral (Files.linkCount status) <= threshold
-                            then fromIntegral (Files.fileSize status) else 0
-              withWritableDirectory (parent path) (Files.removeLink path)
-              pure counted
+    delete = alloca $ \freed -> do
+      poke freed 0
+      withCStringBytes path $ \path' -> do
+        done <- c_delete_tree path' threshold freed
+        when (done < 0) $ do
+          failure <- getErrno
+          when (failure == eBUSY) $ ioError (userError ("cannot delete `" ++ C.unpack path
+            ++ "': a file system is mounted in it (on the Hurd, a directory has a translator) or it is busy; what is left stays"))
+          errnoIO ("cannot delete `" ++ C.unpack path ++ "'")
+      peek freed
+
+-- | Let the daemon write the directory PATH, so that it can be moved.
+makeWritable :: RawFilePath -> IO ()
+makeWritable path = withCStringBytes path $ \path' -> do
+  done <- c_make_writable path'
+  when (done < 0) $ errnoIO ("cannot make `" ++ C.unpack path ++ "' writable")
+
+-- | What is at PATH: 0 nothing, 1 a directory, 2 anything else.
+nodeKind :: RawFilePath -> IO CInt
+nodeKind path = withCStringBytes path $ \path' -> do
+  kind <- c_node_kind path'
+  when (kind < 0) $ errnoIO ("cannot look at `" ++ C.unpack path ++ "'")
+  pure kind
 
 -- | C++ LocalStore::removeUnusedLinks (nix/libstore/gc.cc:587): unlink
 -- every .links entry whose link count is 1, and every entry below
