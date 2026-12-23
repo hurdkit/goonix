@@ -17,7 +17,9 @@ run_fault() {
   cp "$tmp/daemon/src/Goonix/Store/Files.hs" "$tmp/Files.hs.original"
   case $name in
     reader-closes)
-      perl -0pi -e 's/            pure Nothing/            unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing/' \
+      # A holder that leaves while others stay.  Named by the line before it:
+      # Files.hs has other releases which end in "pure Nothing".
+      perl -0pi -e 's/(\(holders - 1\) owner\) table\)\n            )pure Nothing/$1unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing/' \
         "$tmp/daemon/src/Goonix/Store/Files.hs"
       ;;
     busy-after-kill)
