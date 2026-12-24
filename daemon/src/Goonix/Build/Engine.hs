@@ -70,7 +70,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (fileGroup)
 import System.Posix.Process (getProcessID, ProcessStatus (Exited, Terminated, Stopped))
 import System.Posix.Signals (sigKILL, signalProcessGroup)
-import System.Posix.IO.ByteString (createPipe, fdToHandle)
+import System.Posix.IO.ByteString (fdToHandle)
 import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
@@ -1480,7 +1480,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         status <- waitForSandbox pid
         unless watched $ endBuilderProcesses >> writeIORef builderGroup Nothing
         pure status
-  (readFd, writeFd) <- createPipe
+  (readFd, writeFd) <- createPipeCloseOnExec
   writeHandle <- fdToHandle writeFd
   readHandle <- fdToHandle readFd
   hSetBinaryMode readHandle True

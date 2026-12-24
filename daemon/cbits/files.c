@@ -800,3 +800,10 @@ int goonix_keep_tree(const char *path, int builder, int owning,
   if (plain == 0) { errno = EPERM; return -1; }
   return walk_directory(&walk, path);
 }
+
+/* A pipe whose ends are close-on-exec from their birth.  One that is marked
+   afterwards is kept by a program which another thread starts in between. */
+int goonix_pipe(int fds[2])
+{
+  return pipe2(fds, O_CLOEXEC);
+}

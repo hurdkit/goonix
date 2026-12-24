@@ -6,6 +6,7 @@
 module Goonix.Store.Files
   ( restoreNar
   , canonicaliseTree
+  , createPipeCloseOnExec
   , withPathLock
   , withGCLock
   , withGCReadLock
@@ -61,12 +62,13 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
-import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY)
+import Foreign.Marshal.Array (allocaArray)
+import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY, throwErrnoIfMinus1_)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CUInt (..), CSize (..))
 import Data.Word (Word32, Word64, Word8)
 import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Storable (peek, poke, pokeByteOff)
+import Foreign.Storable (peek, peekElemOff, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
 import Goonix.Store.Nar (Nar (..), hashNar)
@@ -79,6 +81,18 @@ import System.IO.Error (isDoesNotExistError)
 import System.Posix.IO.ByteString (closeFd, openFd, OpenMode (WriteOnly), OpenFileFlags (..), defaultFileFlags, fdWrite)
 import System.Posix.Types (Fd (..), FileMode, UserID, GroupID, CUid (..), CGid (..))
 import System.Posix.Process (getProcessID)
+
+foreign import ccall unsafe "goonix_pipe" c_pipe :: Ptr CInt -> IO CInt
+
+-- | A pipe whose ends are close-on-exec from their birth, which are the only
+-- pipes that the daemon makes: it has threads, and a program which one of them
+-- starts keeps what another is about to mark.
+createPipeCloseOnExec :: IO (Fd, Fd)
+createPipeCloseOnExec = allocaArray 2 $ \fds -> do
+  throwErrnoIfMinus1_ "pipe" (c_pipe fds)
+  readEnd <- peekElemOff fds 0
+  writeEnd <- peekElemOff fds 1
+  pure (Fd readEnd, Fd writeEnd)
 
 foreign import ccall unsafe "goonix_restore_node"
   c_restore_node :: CString -> CInt -> CInt -> Ptr () -> Word64 -> IO CInt

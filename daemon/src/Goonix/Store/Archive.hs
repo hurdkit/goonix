@@ -27,11 +27,11 @@ import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
 import Goonix.Store.Writing
-import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree, withPathLock)
+import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, restoreNar, deduplicateTree, withPathLock)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
-import Data.Maybe (catMaybes)
+import System.Posix.IO.ByteString (fdToHandle)
 import System.IO (Handle, hClose, hPutStrLn, hFlush)
 import System.Process (CreateProcess (..), StdStream (..), createProcess, proc, terminateProcess, waitForProcess)
 import System.Posix.Env (getEnv)
@@ -347,25 +347,32 @@ verifySignature signature = authenticate ("verify " ++ show (B.length signature)
 -- handle's finalizer, that is to the next garbage collection: soon in a daemon
 -- that has gone idle, and not for a long time while a build keeps another
 -- thread polling, so that a record could be neither verified nor signed during
--- a build.  The signal makes the wait independent of who else holds the
--- input: a child spawned by another thread meanwhile may have inherited the
--- pipe.
+-- a build.  The signal makes the wait independent of the helper's noticing the
+-- end of its input.  The pipes are made here, close-on-exec from their birth,
+-- and the helper gets no descriptor but them and the standard error.
 authenticate :: String -> IO ByteString
 authenticate command = do
   program <- C.unpack <$> guixProgram
   mask $ \restore -> do
-    (input, output, _, process) <- createProcess (proc program ["authenticate"])
-      { std_in = CreatePipe, std_out = CreatePipe }
+    (helperInput, input) <- handlePipe
+    (output, helperOutput) <- handlePipe
+    let close = mapM_ (\handle -> hClose handle `catch` \(_ :: SomeException) -> pure ())
+    (_, _, _, process) <- createProcess (proc program ["authenticate"])
+      { std_in = UseHandle helperInput, std_out = UseHandle helperOutput, close_fds = True }
+      `onException` close [helperInput, input, output, helperOutput]
+    close [helperInput, helperOutput]
     let dismiss = do
-          mapM_ (\handle -> hClose handle `catch` \(_ :: SomeException) -> pure ())
-            (catMaybes [input, output])
+          close [input, output]
           terminateProcess process
           void (waitForProcess process)
     payload <- restore (exchange input output) `onException` dismiss
     dismiss
     pure payload
   where
-    exchange (Just inHandle) (Just outHandle) = do
+    handlePipe = do
+      (readEnd, writeEnd) <- createPipeCloseOnExec
+      (,) <$> fdToHandle readEnd <*> fdToHandle writeEnd
+    exchange inHandle outHandle = do
       hPutStrLn inHandle command
       hFlush inHandle
       reply <- readReplyHeader outHandle
@@ -375,7 +382,6 @@ authenticate command = do
       payload <- B.hGet outHandle len
       when (code /= "0") (throwIO (storeError (C.unpack payload)))
       pure payload
-    exchange _ _ = throwIO (storeError "cannot create authentication pipes")
 
 readReplyHeader :: Handle -> IO ByteString
 readReplyHeader handle = go B.empty

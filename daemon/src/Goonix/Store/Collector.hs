@@ -11,7 +11,7 @@ module Goonix.Store.Collector
   , busyItems
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, handle, mask_, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, finally, handle, mask_, throwIO, try)
 import Foreign.C.Error (Errno (..), eNOSPC, eXDEV)
 import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
@@ -26,7 +26,7 @@ import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTr
 import Goonix.Store.GuixProgram (guixProgram)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
 import Goonix.Store.Base32 (encodeBase16)
-import Goonix.Store.Files (deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
+import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Failure (failureText)
@@ -34,7 +34,9 @@ import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
 import Goonix.Store.Settings (Settings, settingBool)
 import System.Exit (ExitCode (..))
+import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
+import System.Posix.IO.ByteString (fdToHandle)
 import System.Process (CreateProcess (..), StdStream (..), proc, waitForProcess, withCreateProcess)
 import qualified System.Posix.Files.ByteString as Files
 
@@ -44,11 +46,16 @@ import qualified System.Posix.Files.ByteString as Files
 busyItems :: Store -> IO [ByteString]
 busyItems store = do
   program <- C.unpack <$> guixProgram
+  (readEnd, writeEnd) <- createPipeCloseOnExec
+  pipe <- fdToHandle readEnd
+  helperOutput <- fdToHandle writeEnd
   (output, status) <- withCreateProcess
-    (proc program ["gc", "--list-busy"]) { std_out = CreatePipe } $
-    \_ pipe _ process -> do
-      bytes <- maybe (throwIO (storeError "cannot read from the program")) B.hGetContents pipe
-      (,) bytes <$> waitForProcess process
+    (proc program ["gc", "--list-busy"]) { std_out = UseHandle helperOutput, close_fds = True }
+    (\_ _ _ process -> do
+      hClose helperOutput
+      bytes <- B.hGetContents pipe
+      (,) bytes <$> waitForProcess process)
+    `finally` (hClose helperOutput >> hClose pipe)
   case status of
     ExitSuccess -> filterM (isValidPath store)
       [ toStorePath store line

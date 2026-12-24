@@ -23,9 +23,10 @@ import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.ReadOnly (StoreError (..), storeError, storePathStrictIn)
 import Goonix.Store.Config (ServerConfig (..))
+import Goonix.Store.Files (createPipeCloseOnExec)
 import Goonix.Store.Settings
 import System.IO (Handle, hClose, hFlush)
-import System.Posix.IO.ByteString (createPipe, closeFd, fdToHandle, setFdOption, FdOption (CloseOnExec), fdRead)
+import System.Posix.IO.ByteString (closeFd, fdToHandle, fdRead)
 import System.Posix.Process (getProcessStatus)
 import System.Posix.Signals (sigTERM, signalProcess)
 import System.Posix.Types (CPid (..), Fd (..), ProcessID)
@@ -58,10 +59,9 @@ withAgent :: ServerConfig -> Settings -> ByteString -> (ByteString -> IO ()) -> 
 withAgent config settings argument emit action = bracket start stop action
   where
     start = do
-      (inputRead, inputWrite) <- createPipe
-      (logRead, logWrite) <- createPipe
-      (replyRead, replyWrite) <- createPipe
-      mapM_ (\fd -> setFdOption fd CloseOnExec True) [inputRead, inputWrite, logRead, logWrite, replyRead, replyWrite]
+      (inputRead, inputWrite) <- createPipeCloseOnExec
+      (logRead, logWrite) <- createPipeCloseOnExec
+      (replyRead, replyWrite) <- createPipeCloseOnExec
       pid <- withCString (C.unpack (configGuixProgram config)) $ \program ->
         withCString (C.unpack argument) $ \argument' ->
           B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do

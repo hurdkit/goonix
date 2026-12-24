@@ -234,12 +234,14 @@ static int pause_within(const struct timespec *since, int seconds)
    statusToString), for those, a waitpid failure and a fork failure. */
 static int signal_user(uid_t uid, char *diag, size_t diag_len)
 {
+  long max_fd = builder_max_fd();
   pid_t child = fork();
   if (child < 0) {
     if (diag) snprintf(diag, diag_len, "fork: %s", strerror(errno));
     return -1;
   }
   if (child == 0) {
+    close_builder_fds_but(-1, max_fd);
     if (setuid(uid) < 0) _exit(127);
 #if defined(__GNU__)
     /* C++ killUser on the Hurd: a mass kill by pid -1 does not work there,
@@ -583,6 +585,23 @@ int goonix_spawn_sandbox(const char *program, const char *plan,
   return 1;
 }
 
+/* The last of the actions for a program that the daemon starts: it is to have
+   the standard three descriptors, descriptor 4 where KEEPS_4 says that one is
+   made for it, and nothing else, marked close-on-exec or not.  Libraries and
+   the runtime make descriptors without the mark. */
+static int close_the_others(posix_spawn_file_actions_t *actions, int keeps_4)
+{
+  int result = 0;
+  if (keeps_4) {
+    /* Descriptor 3 by itself: opened first, as the Hurd does not close one
+       that is not open. */
+    if ((result = posix_spawn_file_actions_adddup2(actions, STDIN_FILENO, 3)) != 0 ||
+        (result = posix_spawn_file_actions_addclose(actions, 3)) != 0)
+      return result;
+  }
+  return posix_spawn_file_actions_addclosefrom_np(actions, keeps_4 ? 5 : 3);
+}
+
 int goonix_spawn_helper(const char *program, const char *argument,
                         int input_fd, int output_fd, int reply_fd,
                         const char *options, int *pid_out)
@@ -594,9 +613,7 @@ int goonix_spawn_helper(const char *program, const char *argument,
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDERR_FILENO)) != 0 ||
       (reply_fd >= 0 && (result = posix_spawn_file_actions_adddup2(&actions, reply_fd, 4)) != 0) ||
-      (result = posix_spawn_file_actions_addclose(&actions, input_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, output_fd)) != 0 ||
-      (reply_fd >= 0 && (result = posix_spawn_file_actions_addclose(&actions, reply_fd)) != 0)) {
+      (result = close_the_others(&actions, reply_fd >= 0)) != 0) {
     posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
@@ -641,9 +658,7 @@ int goonix_spawn_offload(const char *program, int input_fd, int output_fd,
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDERR_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, builder_fd, 4)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, input_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, output_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, builder_fd)) != 0
+      (result = close_the_others(&actions, 1)) != 0
 #if !defined(__GNU__)
       /* glibc only: the offload child starts in "/" on Linux; on the Hurd
          posix_spawn has no addchdir, and the inherited directory is fine
@@ -682,19 +697,28 @@ int goonix_spawn_offload(const char *program, int input_fd, int output_fd,
 int goonix_spawn_discover(const char *program, int *pid_out)
 {
   /* --discover is a fire-and-forget helper started before serving clients. */
+  posix_spawn_file_actions_t actions;
   posix_spawnattr_t attributes;
-  int result = posix_spawnattr_init(&attributes);
+  int result = posix_spawn_file_actions_init(&actions);
   if (result != 0) { errno = result; return -1; }
+  if ((result = close_the_others(&actions, 0)) != 0 ||
+      (result = posix_spawnattr_init(&attributes)) != 0) {
+    posix_spawn_file_actions_destroy(&actions);
+    errno = result;
+    return -1;
+  }
   if ((result = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP)) != 0 ||
       (result = posix_spawnattr_setpgroup(&attributes, 0)) != 0) {
     posix_spawnattr_destroy(&attributes);
+    posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
   }
   char *const argv[] = {(char *)program, (char *)"discover", NULL};
   pid_t pid;
-  result = posix_spawn(&pid, program, NULL, &attributes, argv, environ);
+  result = posix_spawn(&pid, program, &actions, &attributes, argv, environ);
   posix_spawnattr_destroy(&attributes);
+  posix_spawn_file_actions_destroy(&actions);
   if (result != 0) { errno = result; return -1; }
   *pid_out = (int)pid;
   return 0;
@@ -711,6 +735,7 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
                            int output_fd, uid_t build_uid, gid_t build_gid,
                            int *pid_out)
 {
+  long max_fd = builder_max_fd();
   int nullfd = open("/dev/null", O_RDWR);
   if (nullfd < 0) return -1;
   pid_t pid = fork();
@@ -722,8 +747,7 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
         dup2(output_fd, STDOUT_FILENO) < 0 ||
         dup2(output_fd, STDERR_FILENO) < 0)
       _exit(2);
-    if (nullfd > STDERR_FILENO) close(nullfd);
-    if (output_fd > STDERR_FILENO) close(output_fd);
+    close_builder_fds_but(-1, max_fd);
     if (geteuid() == 0) {
       if (build_uid == (uid_t)-1 || build_gid == (gid_t)-1 || build_uid == 0)
         _exit(2);

@@ -27,9 +27,10 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Goonix.Build.Wait (waitProcessStatusNonBlocking)
 import Goonix.Store.ReadOnly (storeError)
+import Goonix.Store.Files (createPipeCloseOnExec)
 import System.IO (Handle, hClose, hFlush)
 import System.IO.Error (isEOFError)
-import System.Posix.IO.ByteString (createPipe, closeFd, fdToHandle, setFdOption, FdOption (CloseOnExec, NonBlockingRead), fdRead)
+import System.Posix.IO.ByteString (closeFd, fdToHandle, setFdOption, FdOption (NonBlockingRead), fdRead)
 import GHC.Conc (threadWaitReadSTM)
 import GHC.IO.Exception (ioe_errno)
 import Foreign.C.Error (eAGAIN, eWOULDBLOCK, Errno (..))
@@ -63,8 +64,6 @@ foreign import ccall unsafe "goonix_spawn_offload"
 startOffloadHook :: ByteString -> ByteString -> Int -> Bool -> Int -> IO Hook
 startOffloadHook program system silent trace timeout =
   bracketOnError makePipes closePipes $ \(inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite) -> do
-    mapM_ (\fd -> setFdOption fd CloseOnExec True)
-      [inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite]
     pid <- withCString (C.unpack program) $ \program' ->
       withCString (C.unpack system) $ \system' ->
         withCString (show silent) $ \silent' ->
@@ -88,9 +87,9 @@ startOffloadHook program system silent trace timeout =
     pure (Hook input outputRead builder pid stopped)
   where
     makePipes = do
-      (inputRead, inputWrite) <- createPipe
-      (outputRead, outputWrite) <- createPipe
-      (builderRead, builderWrite) <- createPipe
+      (inputRead, inputWrite) <- createPipeCloseOnExec
+      (outputRead, outputWrite) <- createPipeCloseOnExec
+      (builderRead, builderWrite) <- createPipeCloseOnExec
       pure (inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite)
     closePipes (inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite) =
       forM_ [inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite] $ \fd ->
