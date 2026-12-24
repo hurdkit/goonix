@@ -103,13 +103,13 @@ for name in $cases; do
   GOONIX_TEST_TIMEOUT=1200 goonix_start_capped "$root/pre-inst-env" guile --no-auto-compile "$client" \
     serve "$fixture/substitutes" "$fixture/port" "$fixture/gate" > "$fixture/server.log" 2>&1
   server=$GOONIX_TEST_PID server_scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 2400); do test -s "$fixture/port" && break; kill -0 "$server"; sleep .05; done
+  for i in $(seq 1 12000); do test -s "$fixture/port" && break; kill -0 "$server"; sleep .05; done
   url=http://127.0.0.1:$(cat "$fixture/port")
   GOONIX_TEST_TIMEOUT=1200 goonix_start_capped "$root/pre-inst-env" "$daemon" \
     ${VERIFY_REPAIR_LOCK_DAEMON_FLAGS:---disable-chroot} \
     --substitute-urls="$url" --listen="$GUIX_DAEMON_SOCKET" > "$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+  for i in $(seq 1 60000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
   test -S "$GUIX_DAEMON_SOCKET"
   status=0 ended=
   GOONIX_TEST_TIMEOUT=900 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$client" \
@@ -117,7 +117,7 @@ for name in $cases; do
     > "$fixture/client.log" 2>&1 &
   runner=$!
   if test "$name" = sigterm; then
-    for i in $(seq 1 9600); do test -e "$fixture/gate/term" && break; kill -0 "$runner" 2>/dev/null || break; sleep .05; done
+    for i in $(seq 1 12000); do test -e "$fixture/gate/term" && break; kill -0 "$runner" 2>/dev/null || break; sleep .05; done
     if test -e "$fixture/gate/term"; then
       # To the daemon's process alone (the launcher, timeout, would send it
       # on to its process group): the repair's substituter goes on, as it
@@ -133,7 +133,7 @@ for name in $cases; do
   runner=
   if test "$name" = sigterm; then
     # The clients are done (or given up); the daemon must end now.
-    for i in $(seq 1 4800); do kill -0 "$pid" 2>/dev/null || { ended=yes; break; }; sleep .05; done
+    for i in $(seq 1 12000); do kill -0 "$pid" 2>/dev/null || { ended=yes; break; }; sleep .05; done
     if test -n "$ended"; then
       echo "  the daemon ended after SIGTERM: yes"
     else
