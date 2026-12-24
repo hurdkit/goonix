@@ -15,7 +15,7 @@ module Goonix.Build.Leftovers
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, catch, throwIO, try)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (filterM, foldM, forM_, unless, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -81,15 +81,25 @@ removeStaleSandboxes state = do
     (Right _, Right names) -> do
       own <- toInteger <$> getProcessID
       let left = Set.toList (Set.fromList [ parsed | Just parsed <- map parseEntry names ])
-      forM_ left $ \(name, pid) -> do
-        let root = parent <> "/" <> name
-        remove <- do
-          live <- if pid == own then pure False else liveDaemon pid
-          if live then pure False else do
-            exists <- Files.fileExist root
-            if exists then not <$> inUse name else pure True
-        when remove $ removeSandbox root `catch` \(exception :: IOException) ->
-          hPutStrLn stderr ("guix-daemon: cannot remove `" ++ C.unpack root ++ "': " ++ show exception)
+      -- First which of them are of daemons that are gone, and only then what
+      -- is in use.  A daemon that is gone starts no further sandbox, so a
+      -- reading made now shows each one that still runs.  One made earlier
+      -- could miss the sandbox of a daemon which ended after it.
+      gone <- filterM (\(_, pid) ->
+        if pid == own then pure True else not <$> liveDaemon pid) left
+      unless (null gone) $ do
+        used <- sandboxesInUse
+        removable <- filterM (\(name, _) -> do
+          exists <- Files.fileExist (parent <> "/" <> name)
+          pure (not (exists && Set.member name used))) gone
+        -- Say why the start takes its time.
+        when (length removable > 10) $
+          hPutStrLn stderr ("guix-daemon: removing " ++ show (length removable)
+            ++ " sandboxes which earlier daemons left in " ++ C.unpack parent)
+        forM_ removable $ \(name, _) -> do
+          let root = parent <> "/" <> name
+          removeSandbox root `catch` \(exception :: IOException) ->
+            hPutStrLn stderr ("guix-daemon: cannot remove `" ++ C.unpack root ++ "': " ++ show exception)
     _ -> pure ()
 
 processFile :: String -> String -> IO ByteString
@@ -105,20 +115,22 @@ liveDaemon pid = do
       let program = snd (C.breakEnd (== '/') (C.takeWhile (/= '\0') line))
       in "guix-daemon" `B.isInfixOf` program
 
--- | Does some process run the sandbox NAME: the helper, which has the plan in
--- its command line, or a process whose mount namespace has it mounted?
-inUse :: ByteString -> IO Bool
-inUse name = do
+-- | The sandboxes that some process runs: the helper, which has the plan in
+-- its command line, or a process whose mount namespace has one mounted.  Each
+-- process is read once, however many sandboxes are asked after.
+sandboxesInUse :: IO (Set.Set ByteString)
+sandboxesInUse = do
   processes <- filter (C.all (\c -> c >= '0' && c <= '9')) <$> directoryEntries "/proc"
-  anyM uses processes
+  foldM uses Set.empty processes
   where
-    uses process = do
+    uses found process = do
       line <- readIfThere (C.unpack process) "cmdline"
       mounts <- readIfThere (C.unpack process) "mountinfo"
       let components = C.splitWith (`elem` ['/', ' ', '\n', '\0'])
-      pure (planFile name `elem` components line || name `elem` components mounts)
+          plans = [ name | Just name <- map (B.stripSuffix ".plan") (components line) ]
+          named = filter (prefix `B.isPrefixOf`) (plans ++ components mounts)
+      -- A copy: a part of the file read would keep all of it.
+      pure $! foldr (Set.insert . B.copy) found named
     -- A process that has ended, or one that may not be looked at.
     readIfThere process file =
       processFile process file `catch` \(_ :: IOException) -> pure B.empty
-    anyM _ [] = pure False
-    anyM test (x:rest) = test x >>= \found -> if found then pure True else anyM test rest
