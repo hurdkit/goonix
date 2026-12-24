@@ -29,11 +29,6 @@
 (define (touch file)
   (call-with-output-file file (const #t)))
 
-(define (wait-for-file file)
-  (unless (file-exists? file)
-    (usleep 20000)
-    (wait-for-file file)))
-
 ;; The helper that stands in for the programs of guix answers nothing of use.
 (define (attempt thunk)
   (guard (c ((store-error? c) #f))
@@ -81,22 +76,30 @@ echo $list > $out\n")
                                   #:hash-algo 'sha256
                                   #:hash (make-bytevector 32 0))))))
     (attempt (lambda () (collect-garbage (connect) 1)))))
- ;; Many clients at once, each with a build and, as it stays connected, a hook
- ;; which stays.
+ ;; Pairs of clients at once: one whose request goes on until it is released,
+ ;; with the hook that was started for it, and one with a build which has to
+ ;; end meanwhile.
  ((string=? step "many")
   (let ((count (string->number (caddr (command-line))))
         (wave (cadddr (command-line))))
     (let loop ((i 0) (children '()))
-      (if (< i count)
+      (if (< i (* 2 count))
           (let ((child (primitive-fork)))
             (when (zero? child)
               (let ((name (string-append "many-" wave "-" (number->string i))))
                 (catch #t
                   (lambda ()
                     (let ((store (connect)))
-                      (build store name "echo done > $out\n")
-                      (touch (string-append signal "/built-" name))
-                      (wait-for-file (string-append signal "/release-" wave))
+                      (if (even? i)
+                          (begin
+                            (build store name "echo done > $out\n")
+                            (touch (string-append signal "/built-" name)))
+                          (build store name
+                                 (string-append
+                                  "while ! test -e " signal "/release-" wave "; do\n"
+                                  "  read -t 1 _ <> " signal "/tick || true\n"
+                                  "done\n"
+                                  "echo done > $out\n")))
                       (close-connection store)))
                   (lambda args
                     (format (current-error-port) "~a: ~s~%" name args)

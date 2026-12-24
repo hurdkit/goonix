@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Regression: a program that the daemon starts has the descriptors that are
-# made for it and no others.  A build hook lives as long as its client; one
-# that kept the writing end of another build's log left that build without an
-# end.
+# made for it and no others.  A build hook lives as long as the request which
+# it was started for; one that kept the writing end of another build's log
+# left that build without an end.
+#
+# The lists of descriptors show a difference every time.  The waves at the end
+# are a race: without the change a build is left without an end only where a
+# hook starts in the moment in which that build's log is open for writing.
 #
 # Usage: child-descriptors.sh [DAEMON]
 set -euo pipefail
@@ -114,7 +118,8 @@ for role in offload substitute--query builder authenticate gc perform-download d
   esac
 done
 
-# The hooks stay with their clients: every build has to end all the same.
+# Half of the requests go on, and their hooks with them: the builds of the
+# other half have to end all the same.
 for wave in $(seq 1 "$waves"); do
   client many "$clients" "$wave" >"$fixture/many-$wave.log" 2>&1 & others+=($!)
   many=$!
@@ -127,13 +132,13 @@ for wave in $(seq 1 "$waves"); do
     sleep .05
   done
   if test "$built" != "$clients"; then
-    fail "wave $wave: $built of $clients builds ended while the hooks of the others stayed"
+    fail "wave $wave: $built of $clients builds ended while other requests and their hooks went on"
     grep -v '^$' "$fixture/many-$wave.log" | tail -5 || true
     break
   fi
   touch "$fixture/signal/release-$wave"
   wait "$many" || { fail "wave $wave: a client"; tail -5 "$fixture/many-$wave.log"; break; }
 done
-test "$failures" != 0 || echo "PASS $((waves * clients)) builds ended while the hooks stayed"
+test "$failures" != 0 || echo "PASS $((waves * clients)) builds ended while other requests and their hooks went on"
 test "$failures" = 0 || echo "$failures failed"
 test "$failures" = 0
