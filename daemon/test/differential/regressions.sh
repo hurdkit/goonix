@@ -99,6 +99,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run offload-idle bash "$here/offload-idle.sh" "$root"
   run offload-eof bash "$here/offload-eof.sh" "$root"
   run offload-flood bash "$here/offload-flood.sh" "$root"
+  run offload-hooks bash "$root/daemon/test/offload-hooks.sh"
   run authenticate-busy bash "$here/authenticate-busy.sh" "$root"
   run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
   run dedup-settings bash "$root/daemon/test/dedup-settings.sh" "$root"

@@ -33,9 +33,9 @@ import Control.Concurrent.MVar (modifyMVar, newEmptyMVar, newMVar, putMVar, take
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
-import Control.Exception (Exception (displayException), IOException, SomeAsyncException, SomeException, bracket, bracketOnError, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (Exception (displayException), IOException, SomeAsyncException, SomeException, bracket, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
-import Control.Monad ((>=>), filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
+import Control.Monad (filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
 import Data.Bits ((.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
@@ -160,9 +160,9 @@ buildThingsWithCancel :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -
 buildThingsWithCancel config rootFd store settings trace things mode cancel = do
   program <- if settingBool "build-use-build-hook" True settings then offloadProgram config else pure Nothing
   pool <- forM program $ \path -> do
-    hook <- newIORef Nothing
+    hook <- newIORef (HookSlot Nothing)
     pure (hook, path)
-  bracket (pure pool) (mapM_ (readIORef . fst >=> mapM_ stopHook)) $ \hooks ->
+  bracket (pure pool) (mapM_ closeHooks) $ \hooks ->
     buildThingsInternal (Just config) rootFd store settings trace hooks things mode cancel
 
 downloadJobId :: ByteString -> ByteString
@@ -189,7 +189,13 @@ data OutputGoals = OutputsUntried | OutputsWaited | InputsWaited Bool | OutputsR
 
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 
-type HookPool = (IORef (Maybe Hook), ByteString)
+-- | The build hooks of one request: one which declined is kept for the next
+-- offer, as C++ keeps @worker.hook@.  Unlike there, goals offer at the same
+-- time, each with a hook of its own, and a goal which other clients wait for
+-- may still hold one when the request has ended.
+data HookSlot = HookSlot (Maybe Hook) | HooksClosed
+
+type HookPool = (IORef HookSlot, ByteString)
 
 buildThingsInternal config rootFd store settings trace hook things mode cancel = do
   let userPool = config >>= configBuildUsers
@@ -937,17 +943,19 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
         | mode /= Normal || willBuildLocally settings drv = withOutputLocks $ do
             ready <- realisedUnderLocks
             if ready && mode == Normal then pure () else localBuild
-        | otherwise = withOutputLocks $ do
-            outcome <- bracketOnError (acquireHook settings currentPool)
-              (\hook -> writeIORef (fst currentPool) Nothing >> stopHook hook) $ \hook -> do
-                offer currentPool hook
+        -- A hook is in the pool only when no goal has it: from taking it to
+        -- handing it back after a refusal, a goal holds it alone and stops it
+        -- on every other way out.  Stopping one cannot be interrupted, and no
+        -- exception comes between these steps but inside `restore`.
+        | otherwise = withOutputLocks $ mask $ \restore -> do
+            hook <- acquireHook settings currentPool
+            outcome <- restore (offer hook) `onException` stopHook hook
             case outcome of
-              BuildRemotely hook -> do
-                -- Acceptance transfers the hook out of the pool.  The helper
-                -- exits after one accepted build; unlike decline/postpone it
-                -- must never be offered to another derivation.
-                writeIORef (fst currentPool) Nothing
-                finally
+              BuildRemotely ->
+                -- The helper exits after one accepted build; unlike
+                -- decline/postpone it must never be offered to another
+                -- derivation.
+                restore
                   (traceHolding trace (HeldChild (fromIntegral (hookPid hook))) $ do
                     inputRoots <- Set.toList <$> derivationInputs store drvPath drv
                     inputs <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) (drvPath:inputRoots)
@@ -972,8 +980,9 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                       else case (status, valid) of
                         (HelperExited 0, True) -> traceSucceeded trace drvPath
                         _ -> offloadFailed settings store trace drvPath drv status)
-                  (stopHook hook)
+                  `finally` stopHook hook
               BuildLocally -> do
+                releaseHook currentPool hook
                 -- `offer` returns BuildLocally for an output that is already
                 -- valid (as well as when the hook declines).  Re-check inside
                 -- the output locks: another client may have registered the
@@ -982,37 +991,49 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                 -- re-checks validity after acquiring the output locks and skips
                 -- a valid output (DerivationGoal::tryToBuild, "someone beat us
                 -- to it").
-                ready <- realisedUnderLocks
-                if ready && mode == Normal then pure () else localBuild
-      offer currentPool hook = do
+                restore $ do
+                  ready <- realisedUnderLocks
+                  if ready && mode == Normal then pure () else localBuild
+      offer hook = do
         ready <- realisedUnderLocks
-        if ready then releaseHook currentPool hook >> pure BuildLocally else do
+        if ready then pure BuildLocally else do
           -- C++ holds the output locks while offering the job to the hook,
           -- and says whether it could run the builder itself.
           reply <- requestOffload hook (traceOutput trace) (not noSlots) (platform drv) drvPath
             (C.words (Map.findWithDefault "" "requiredSystemFeatures" (environment drv)))
           case reply of
-            HookDecline -> releaseHook currentPool hook >> pure BuildLocally
+            HookDecline -> pure BuildLocally
             HookPostpone -> do
               -- waitForAWhile: keep the same live hook for the next offer.
               threadDelay 5000000
-              offer currentPool hook
-            HookAccept -> pure (BuildRemotely hook)
+              offer hook
+            HookAccept -> pure BuildRemotely
   tryBuild pool
 
-data HookOutcome = BuildLocally | BuildRemotely Hook
+data HookOutcome = BuildLocally | BuildRemotely
 
 acquireHook :: Settings -> HookPool -> IO Hook
 acquireHook settings (state, program) = do
-  existing <- readIORef state
-  case existing of
-    Just hook -> do
-      writeIORef state Nothing
-      pure hook
-    Nothing -> startHelper settings program
+  kept <- atomicModifyIORef' state $ \slot -> case slot of
+    HookSlot held -> (HookSlot Nothing, held)
+    HooksClosed -> (HooksClosed, Nothing)
+  maybe (startHelper settings program) pure kept
 
+-- | Keep a hook which declined, or stop it: one is enough for the next offer,
+-- and no offer is kept for after the end of the request.
 releaseHook :: HookPool -> Hook -> IO ()
-releaseHook (state, _) = writeIORef state . Just
+releaseHook (state, _) hook = do
+  spare <- atomicModifyIORef' state $ \slot -> case slot of
+    HookSlot Nothing -> (HookSlot (Just hook), Nothing)
+    _ -> (slot, Just hook)
+  mapM_ stopHook spare
+
+closeHooks :: HookPool -> IO ()
+closeHooks (state, _) = do
+  slot <- atomicModifyIORef' state $ \slot -> (HooksClosed, slot)
+  case slot of
+    HookSlot held -> mapM_ stopHook held
+    HooksClosed -> pure ()
 
 -- | The daemon's own system type: C++ @settings.thisSystem@ (globals.cc,
 -- SYSTEM from the configure run), which Goonix.Config.systemType carries

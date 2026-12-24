@@ -16,9 +16,9 @@ module Goonix.Build.Offload
   , receiveLine
   ) where
 
-import Control.Concurrent (forkFinally)
+import Control.Concurrent (forkFinally, forkIO)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, newMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, bracketOnError, catch, throwIO, finally)
+import Control.Exception (IOException, SomeException, bracketOnError, catch, throwIO, finally, uninterruptibleMask_)
 import Control.Concurrent.STM (atomically)
 import Control.Monad (forM_, unless)
 import Data.ByteString (ByteString)
@@ -155,15 +155,20 @@ finishOffload hook emit emitBuild = do
       bytes <- readSomeNonBlocking fd 32768
       unless (B.null bytes) $ emit bytes >> drainFd fd
 
+-- | Kill a helper and reap it.  It cannot be left half done: a second caller
+-- would wait for ever, and the process would stay as a zombie.
 stopHook :: Hook -> IO ()
-stopHook hook = do
+stopHook hook = uninterruptibleMask_ $ do
   stopped <- takeMVar (hookStopped hook)
   unless stopped $ do
+    -- Agent::~Agent uses a separate process group and SIGKILL.  First, so that
+    -- nothing below waits for the helper.
+    signalProcessGroup sigKILL (hookPid hook) `catchAny` pure ()
     closeIgnore (hookInput hook)
     closeFd (hookOutputFd hook) `catchAny` pure ()
-    closeIgnore (hookBuilder hook)
-    -- Agent::~Agent uses a separate process group and SIGKILL.
-    signalProcessGroup sigKILL (hookPid hook) `catchAny` pure ()
+    -- finishOffload's reader of this one holds the handle until it sees the
+    -- end, which a process outside the group could put off: not waited for.
+    _ <- forkIO (closeIgnore (hookBuilder hook))
     _ <- waitProcessStatusNonBlocking (hookPid hook) `catchAny` pure Nothing
     pure ()
   putMVar (hookStopped hook) True

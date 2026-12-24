@@ -130,6 +130,7 @@ EXTRA_DIST += \
   daemon/test/log-lines.scm daemon/test/log-lines.sh \
   daemon/test/child-descriptors.scm daemon/test/child-descriptors.sh \
   daemon/test/stale-sandboxes.sh \
+  daemon/test/offload-hooks.scm daemon/test/offload-hooks.sh daemon/test/offload/hooks-helper.sh \
   daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
   daemon/test/build-outputs.scm daemon/test/build-outputs.sh \
   daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
