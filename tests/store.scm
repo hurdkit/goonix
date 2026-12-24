@@ -2303,6 +2303,32 @@ System: x86_64-linux~%"
         (lambda () (chmod (%store-prefix) mode)))
       (file-exists? (string-append item "/file")))))
 
+(test-assert "a lock file which cannot be removed stops no later build"
+  ;; Without a sandbox the builder leaves the store itself not writable, so
+  ;; that the lock file of its output stays.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "lock-stays"
+                  '(let ((out (assoc-ref %outputs "out")))
+                     (mkdir out)
+                     (chmod (dirname out) #o555))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (out  (derivation->output-path drv))
+           (mode (stat:perms (stat (%store-prefix)))))
+      (set-build-options store #:use-substitutes? #f)
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (guard (c ((store-protocol-error? c) #f))
+            (build-derivations store (list drv))))
+        (lambda () (chmod (%store-prefix) mode)))
+      ;; Make the daemon take the lock of that output again.
+      (when (valid-path? store out)
+        (delete-paths store (list out)))
+      (build-derivations store (list drv))
+      (valid-path? store out))))
+
 (test-assert "build of a missing output beside a valid one"
   (with-store store
     (let* ((bash (add-to-store store "bash" #t "sha256"

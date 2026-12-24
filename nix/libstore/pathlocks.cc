@@ -34,9 +34,11 @@ void deleteLockFile(const Path & path, int fd)
        races.  Write a (meaningless) token to the file to indicate to
        other processes waiting on this lock that the lock is stale
        (deleted). */
-    unlink(path.c_str());
-    writeFull(fd, "d");
-    /* Note that the result of unlink() is ignored; removing the lock
+    // goonix: mark only a file which is gone: a mark on one which stays
+    // would send every later holder looking for a replacement, for ever.
+    if (unlink(path.c_str()) == 0 || errno == ENOENT)
+        writeFull(fd, "d");
+    /* Note that a failure of unlink() is ignored; removing the lock
        file is an optimisation, not a necessity. */
 }
 

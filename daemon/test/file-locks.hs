@@ -248,6 +248,16 @@ main = do
     check "store directory mode restored" (mode .&. 0o777 == 0o555)
   putStrLn "ok 7 stress and directory mode"
 
+  -- 8. A lock file which could not be deleted is still the current one.
+  do
+    let path = BC.pack (directory ++ "/stays")
+    (_, first) <- spawn $ withPathLock path (setFileMode directory 0o555)
+    finished "holder which cannot delete its lock file" first
+    (_, second) <- spawn $ withPathLock path (pure ())
+    finished "the next holder of that file" second
+    lockTableSize >>= check "table empty after the kept file" . (== 0)
+  putStrLn "ok 8 a lock file which cannot be deleted"
+
   now <- descriptors
   check ("descriptors as at the start (" ++ show baseline ++ " then, " ++ show now ++ " now)") (now == baseline)
   putStrLn "lock table: PASS"

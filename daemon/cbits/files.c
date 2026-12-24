@@ -71,9 +71,12 @@ int goonix_lock_exclusive(const char *path) {
 }
 
 int goonix_unlock_delete(int fd, const char *path) {
-  unlink(path);
-  ssize_t ignored = write(fd, "d", 1);
-  (void)ignored;
+  /* Mark only a file which is gone: a mark on one which stays under its name
+   * would send every later holder looking for a replacement, for ever. */
+  if (unlink(path) == 0 || errno == ENOENT) {
+    ssize_t ignored = write(fd, "d", 1);
+    (void)ignored;
+  }
   return close(fd);
 }
 
