@@ -90,6 +90,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
   run wanted-outputs bash "$root/daemon/test/wanted-outputs.sh"
+  run log-lines bash "$root/daemon/test/log-lines.sh"
   run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
   run sandbox-synthetic-gid bash "$root/daemon/test/sandbox-synthetic-gid.sh"
   run fixed-output-mismatch bash "$root/daemon/test/fixed-output-mismatch.sh"
