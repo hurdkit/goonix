@@ -23,6 +23,7 @@ pid= scope= others=()
 cleanup() {
   status=$?
   trap - EXIT
+  test "$status" -eq 0 || say_why
   # A builder that outlived its daemon ends when it is released.
   for step in running cancel orphan timeout; do : >"$fixture/signal/release-$step"; done
   if test -n "$pid"; then goonix_stop_capped "$pid" "$scope"; fi
@@ -76,6 +77,17 @@ daemon_says() {
   then echo "the daemon's time is up: its $GOONIX_TEST_TIMEOUT s have ended"
   else echo "the daemon has ended with status $status"
   fi
+}
+# Where set -e ends the test, nothing has been said: the limit also ends the
+# programs which this script waits for.
+say_why() {
+  test -n "${started:-}" || return 0
+  local i
+  echo "the test ends with status $status, $((SECONDS - started)) s into the daemon's $GOONIX_TEST_TIMEOUT s"
+  if test "$status" -eq 124; then echo "a program of the test has run for its $GOONIX_TEST_TIMEOUT s and was ended"; fi
+  # A daemon whose time is up ends once its last client is gone.
+  for i in $(seq 1 40); do test -n "$pid" && kill -0 "$pid" 2>/dev/null || break; sleep .05; done
+  daemon_says
 }
 listing() { if test -d "$builds"; then find "$builds" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort; fi; }
 empty_builds() {
