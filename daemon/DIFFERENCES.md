@@ -146,6 +146,10 @@ none of which changes the store's behaviour:
   with `--disable-deduplication` a newly registered path is left alone. The
   whole-store optimisation of wopOptimiseStore stays unconditional in both.
 
+A store which is a symbolic link, or is below one, is refused with the C++
+message unless `NIX_IGNORE_SYMLINK_STORE` is 1. C++ refuses each connection,
+since its `LocalStore` constructor checks; here the daemon ends at start-up.
+
 A store on a read-only mount, as Guix System and NixOS mount it, is made
 writable once, at start-up, for the same reason (inventory 3.5). C++ does it in
 each connection's process: a root daemon unshares that process's mount

@@ -37,7 +37,7 @@ import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
 import GHC.IO.Exception (IOException (ioe_description))
-import Goonix.Store.GuixProgram (absPath)
+import Goonix.Store.GuixProgram (absPath, canonPath)
 import Goonix.Store.Database (Value (Bytes))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
@@ -317,12 +317,35 @@ prepareStore store = do
     -2 -> failed "setting up a private mount namespace"
     -3 -> failed ("remounting " ++ C.unpack store ++ " writable")
     _ -> failed "executing the daemon again in its private mount namespace"
+  checkStoreNotSymlink store
   where
     describe :: Errno -> String
     describe errno = ioe_description (errnoToIOError "" errno Nothing Nothing)
 
 foreign import ccall unsafe "goonix_make_store_writable"
   c_make_store_writable :: CString -> IO CInt
+
+-- | C++ checkStoreNotSymlink (local-store.cc:44-58), which that constructor
+-- runs too: neither the store directory nor one above it may be a symbolic
+-- link, unless NIX_IGNORE_SYMLINK_STORE is 1.  A client names such a store by
+-- where the link leads and the daemon does not, so that no output is where the
+-- daemon wants it.  C++ refuses each connection with the message; this daemon
+-- ends with it at start-up, before it changes the store's owner or mode.
+checkStoreNotSymlink :: ByteString -> IO ()
+checkStoreNotSymlink store = do
+  ignored <- getEnv "NIX_IGNORE_SYMLINK_STORE"
+  unless (ignored == Just "1") (check (canonPath store))
+  where
+    check "/" = pure ()
+    check path = do
+      status <- Files.getSymbolicLinkStatus path
+      when (Files.isSymbolicLink status) $
+        throwIO (storeError ("the path `" ++ C.unpack path
+          ++ "' is a symlink; this is not allowed for the store and its parent directories"))
+      check (above path)
+    above path =
+      let parent = B.init (fst (C.breakEnd (== '/') path))
+      in if B.null parent then "/" else parent
 
 initialiseState :: ServerConfig -> IO ()
 initialiseState config = do

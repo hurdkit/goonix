@@ -201,6 +201,7 @@ EXTRA_DIST += \
   daemon/test/differential/strict-paths.scm \
   daemon/test/differential/store-read-only-mount.sh \
   daemon/test/differential/store-read-only-mount.scm \
+  daemon/test/differential/symlinked-store.sh \
   daemon/test/differential/reference-specifier.sh \
   daemon/test/differential/reference-specifier.scm \
   daemon/test/differential/build-failure.sh \
