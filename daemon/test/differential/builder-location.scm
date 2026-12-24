@@ -20,11 +20,12 @@
 ;; Building a derivation whose builder is BUILDER: it succeeds when SAYS is
 ;; #f.  Else it fails for good and the build output holds SAYS, or, when REFUSED
 ;; is true, no build is started and SAYS is the whole answer, with status 1.
-(define* (check name builder arguments says #:key refused)
+(define* (check name builder arguments says #:key refused (declared #t))
   (let* ((drv (derivation store name builder arguments
-                          #:sources (if (store-path? builder)
-                                        (list builder shell)
-                                        (list shell))))
+                          #:sources (cond ((not declared) '())
+                                          ((store-path? builder)
+                                           (list builder shell))
+                                          (else (list shell)))))
          (port (open-output-string))
          (result
           (parameterize ((current-build-output-port port))
@@ -62,6 +63,11 @@
              (else "in phase exec: getting status of `")))
 (check "link-out-of-the-store" (link "/dev/null") '()
        "derivation builder `/dev/null' is outside the store")
+;; A builder which is not declared is not in the sandbox, which holds the
+;; declared inputs only.  Without a sandbox it is found where it is.
+(check "builder-not-declared" shell '("-c" "echo > \"$out\"")
+       (if (string=? mode "direct") #f "in phase exec: getting status of `")
+       #:declared #f)
 ;; C++ startBuilder takes the base name of the builder before anything else
 ;; and throws for a name with no slash; one with a slash reaches the exec phase.
 (check "relative-name" "bash" '() "invalid file name `bash'" #:refused #t)
