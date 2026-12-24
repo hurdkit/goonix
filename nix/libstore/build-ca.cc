@@ -190,6 +190,18 @@ void materialiseGoonixFiles(const Derivation & drv, Strings & arguments,
     }
 }
 
+void prepareGoonixBuilder(const Derivation & drv, StringPairs & environment,
+    Strings & arguments, const Path & hostDirectory,
+    const Path & sandboxDirectory,
+    const std::function<string(const string &)> & redirect)
+{
+    for (auto & entry : environment) entry.second = redirect(entry.second);
+    for (auto & argument : arguments) argument = redirect(argument);
+    Derivation seen = drv;
+    for (auto & entry : seen.env) entry.second = redirect(entry.second);
+    materialiseGoonixFiles(seen, arguments, hostDirectory, sandboxDirectory);
+}
+
 void checkGoonixReferences(StoreAPI & store, const Derivation & drv,
     const Path & path, const Path & token,
     const std::map<Path, Path> & finalOutputs, const PathSet & references)

@@ -48,6 +48,13 @@ void goonixInputPaths(StoreAPI & store, const Derivation & drv,
 void removeGoonixEnvironment(StringPairs & environment);
 void materialiseGoonixFiles(const Derivation & drv, Strings & arguments,
     const Path & hostDirectory, const Path & sandboxDirectory);
+/* What the builder is given: REDIRECT, which names the outputs that are built
+   elsewhere, applied to its environment, its arguments and the files
+   embedded in DRV, which are then written. */
+void prepareGoonixBuilder(const Derivation & drv, StringPairs & environment,
+    Strings & arguments, const Path & hostDirectory,
+    const Path & sandboxDirectory,
+    const std::function<string(const string &)> & redirect);
 
 void checkGoonixReferences(StoreAPI & store, const Derivation & drv,
     const Path & path, const Path & token,

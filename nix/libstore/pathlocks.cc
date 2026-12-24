@@ -34,9 +34,11 @@ void deleteLockFile(const Path & path, int fd)
        races.  Write a (meaningless) token to the file to indicate to
        other processes waiting on this lock that the lock is stale
        (deleted). */
-    unlink(path.c_str());
-    writeFull(fd, "d");
-    /* Note that the result of unlink() is ignored; removing the lock
+    // goonix: mark only a file which is gone: a mark on one which stays
+    // would send every later holder looking for a replacement, for ever.
+    if (unlink(path.c_str()) == 0 || errno == ENOENT)
+        writeFull(fd, "d");
+    /* Note that a failure of unlink() is ignored; removing the lock
        file is an optimisation, not a necessity. */
 }
 
@@ -143,7 +145,12 @@ bool PathLocks::lockPaths(const PathSet & _paths,
             struct stat st;
             if (fstat(fd, &st) == -1)
                 throw SysError(std::format("statting lock file `{}'", lockPath));
-            if (st.st_size != 0)
+            // goonix: a marked file which is still under its name was not
+            // removed, as an earlier daemon could leave it: take it.
+            struct stat named;
+            if (st.st_size != 0
+                && (stat(lockPath.c_str(), &named) == -1
+                    || named.st_dev != st.st_dev || named.st_ino != st.st_ino))
                 /* This lock file has been unlinked, so we're holding
                    a lock on a deleted file.  This means that other
                    processes may create and acquire a lock on

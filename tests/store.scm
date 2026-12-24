@@ -18,6 +18,7 @@
 
 (define-module (test-store)
   #:use-module (guix tests)
+  #:use-module (guix tests http)
   #:use-module (guix config)
   #:use-module (guix store)
   #:use-module (guix utils)
@@ -2048,6 +2049,14 @@ System: x86_64-linux~%"
                  ;; Delete the corrupt item to leave the store in a clean state.
                  (delete-paths s (list file)))))))))
 
+;; What shows whether ITEM was written to or replaced.
+(define (item-state item)
+  (let ((st (lstat item)))
+    (list (stat:ino st) (stat:mtime st)
+          (gcrypt:sha256
+           (call-with-bytevector-output-port
+            (cut write-file item <>))))))
+
 (test-assert "build-things, check mode"
   (with-store store
     (let* ((drv  (build-expression->derivation
@@ -2064,10 +2073,11 @@ System: x86_64-linux~%"
                   (package-derivation store %bootstrap-guile (%current-system))))
            (file (derivation->output-path drv)))
       (and (build-things store (list (derivation-file-name drv)))
-           (begin
+           (let ((before (item-state file)))
              (guard (c ((store-protocol-error? c)
                         (pk 'determinism-exception c)
                         (and (valid-path? store file) ;must still be valid
+                             (equal? before (item-state file)) ;and as it was
                              (not (zero? (store-protocol-error-status c)))
                              (string-contains (store-protocol-error-message c)
                                               "deterministic"))))
@@ -2117,6 +2127,274 @@ System: x86_64-linux~%"
          (parameterize ((current-build-output-port port))
            (build-derivations %store (list d) (build-mode check))))))
    "@ build-succeeded"))
+
+;; --check and --repair build outputs which are valid already.  Without a
+;; sandbox the builder makes them under other names, which it learns from its
+;; arguments or its environment.
+
+(define (damage item)
+  ;; Replace ITEM, or the file in it, by another one.
+  (let ((file (if (file-is-directory? item)
+                  (string-append item "/file")
+                  item)))
+    (make-file-writable (dirname file))
+    (delete-file file)
+    (call-with-output-file file (cut display "damaged" <>))))
+
+(define (check-and-repair store drv)
+  ;; Build DRV, build it again in check mode, which must leave its output as
+  ;; it is, then damage the output and repair it.
+  (define item (derivation->output-path drv))
+  (set-build-options store #:use-substitutes? #f)
+  (build-derivations store (list drv))
+  (let ((before (item-state item)))
+    (build-derivations store (list drv) (build-mode check))
+    (and (equal? before (item-state item))
+         (begin
+           (damage item)
+           ;; A connection of its own, as `guix build --repair' has.
+           (with-store other
+             (set-build-options other #:use-substitutes? #f)
+             (build-derivations other (list drv) (build-mode repair)))
+           (and (= 1 (stat:mtime (lstat item)))
+                (equal? (third (item-state item)) (third before)))))))
+
+(test-assert "repair on the connection which built the item"
+  ;; The daemon remembers what it has found good over a connection; a repair
+  ;; has to look again.
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "damaged-after-the-build" bash
+                             '("-c" "printf %s \"$text\" > \"$out\"")
+                             #:sources (list bash)
+                             #:env-vars `(("text" . ,(random-text)))))
+           (item (derivation->output-path drv)))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (let* ((before    (item-state item))
+             (restored? (lambda ()
+                          (equal? (third (item-state item)) (third before))))
+             (repair    (lambda ()
+                          (build-derivations store (list drv)
+                                             (build-mode repair)))))
+        (and (begin                               ;built here
+               (damage item)
+               (repair)
+               (restored?))
+             (begin                               ;found good here
+               (damage item)
+               (repair)
+               (restored?))
+             (begin                               ;and when verifying
+               (damage item)
+               (verify-store store #:check-contents? #t #:repair? #t)
+               (restored?)))))))
+
+(test-assert "check and repair, output named in the environment only"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "named-in-the-environment" bash
+                             '("-c" "printf %s \"$text\" > \"$out\"")
+                             #:sources (list bash)
+                             #:env-vars `(("text" . ,(random-text))))))
+      (check-and-repair store drv))))
+
+(test-assert "check and repair, output named by an argument only"
+  ;; The name of a fixed output does not depend on the arguments, so they can
+  ;; hold it.
+  (with-store store
+    (let* ((bash  (add-to-store store "bash" #t "sha256"
+                                (search-bootstrap-binary "bash"
+                                                         (%current-system))))
+           (md    (add-to-store store "mkdir" #t "sha256"
+                                (search-bootstrap-binary "mkdir"
+                                                         (%current-system))))
+           (text  (random-text))
+           (code  "\"$1\" \"$3\" && printf %s \"$2\" > \"$3/file\"")
+           (hash  (call-with-temporary-directory
+                   (lambda (directory)
+                     (define tree (string-append directory "/tree"))
+                     (mkdir tree)
+                     (call-with-output-file (string-append tree "/file")
+                       (cut display text <>))
+                     (third (item-state tree)))))
+           (make  (lambda (output)
+                    (derivation store "named-by-an-argument" bash
+                                (list "-c" code "sh" md text output)
+                                #:sources (list bash md)
+                                #:hash hash #:hash-algo 'sha256
+                                #:recursive? #t)))
+           (name  (derivation->output-path (make ""))))
+      (check-and-repair store (make name)))))
+
+(test-assert "check and repair, output is a directory"
+  ;; A finished directory is read-only, and a daemon which is not root cannot
+  ;; move one out of the sandbox without making it writable.
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (md   (add-to-store store "mkdir" #t "sha256"
+                               (search-bootstrap-binary "mkdir"
+                                                        (%current-system))))
+           (drv  (derivation store "a-directory" bash
+                             '("-c" "\"$md\" \"$out\" && printf %s \"$text\" > \"$out/file\"")
+                             #:sources (list bash md)
+                             #:env-vars `(("md" . ,md)
+                                          ("text" . ,(random-text))))))
+      (check-and-repair store drv))))
+
+(test-assert "check and keep a directory output which differs"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (md   (add-to-store store "mkdir" #t "sha256"
+                               (search-bootstrap-binary "mkdir"
+                                                        (%current-system))))
+           (drv  (derivation store "a-changing-directory" bash
+                             '("-c" "\"$md\" \"$out\" && printf %s \"$RANDOM$RANDOM$RANDOM\" > \"$out/file\"")
+                             #:sources (list bash md)
+                             #:env-vars `(("md" . ,md)
+                                          ("text" . ,(random-text)))))
+           (kept (string-append (derivation->output-path drv) "-check")))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (set-build-options store #:use-substitutes? #f #:keep-failed? #t)
+      (guard (c ((store-protocol-error? c)
+                 (pk 'refused (store-protocol-error-message c))
+                 (and (string-contains (store-protocol-error-message c)
+                                       "may not be deterministic")
+                      (file-exists? (string-append kept "/file")))))
+        (build-derivations store (list drv) (build-mode check))
+        #f))))
+
+(test-assert "a repair which cannot put its result in place keeps the item"
+  ;; With seven build cores the builder leaves the directory it builds in not
+  ;; writable, so that nothing can be renamed out of it.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "cannot-be-moved"
+                  '(let ((out (assoc-ref %outputs "out")))
+                     (mkdir out)
+                     (call-with-output-file (string-append out "/file")
+                       (lambda (port) (display "built" port)))
+                     (when (equal? "7" (getenv "NIX_BUILD_CORES"))
+                       (chmod (dirname out) #o555)))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (item (derivation->output-path drv))
+           (mode (stat:perms (stat (%store-prefix)))))
+      (set-build-options store #:use-substitutes? #f #:build-cores 1)
+      (build-derivations store (list drv))
+      (damage item)
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (guard (c ((store-protocol-error? c) #t))
+            (with-store other
+              (set-build-options other #:use-substitutes? #f #:build-cores 7)
+              (build-derivations other (list drv) (build-mode repair)))))
+        ;; Without a sandbox that directory is the store itself.
+        (lambda () (chmod (%store-prefix) mode)))
+      (file-exists? (string-append item "/file")))))
+
+(test-assert "a lock file which cannot be removed stops no later build"
+  ;; With seven build cores the builder leaves the directory it builds in not
+  ;; writable.  Without a sandbox that is the store itself, and the lock file
+  ;; of its output stays.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "lock-stays"
+                  '(let ((out (assoc-ref %outputs "out")))
+                     (mkdir out)
+                     (when (equal? "7" (getenv "NIX_BUILD_CORES"))
+                       (chmod (dirname out) #o555)))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (out  (derivation->output-path drv))
+           (mode (stat:perms (stat (%store-prefix)))))
+      (set-build-options store #:use-substitutes? #f #:build-cores 7)
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (guard (c ((store-protocol-error? c) #f))
+            (build-derivations store (list drv))))
+        (lambda () (chmod (%store-prefix) mode)))
+      ;; Make the daemon take the lock of that output again.
+      (when (valid-path? store out)
+        (delete-paths store (list out)))
+      (set-build-options store #:use-substitutes? #f #:build-cores 1)
+      (build-derivations store (list drv))
+      (valid-path? store out))))
+
+(test-assert "a marked lock file which is still there stops no build"
+  ;; As a daemon which could not remove it could leave it.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "marked-lock" '(mkdir (assoc-ref %outputs "out"))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (out  (derivation->output-path drv)))
+      (call-with-output-file (string-append out ".lock")
+        (lambda (port) (display "d" port)))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (valid-path? store out))))
+
+(test-assert "build of a missing output beside a valid one"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (drv  (derivation store "one-of-two" bash
+                             '("-c" "printf %s \"$text\" > \"$out\" &&
+printf 'lib %s' \"$text\" > \"$lib\"")
+                             #:sources (list bash)
+                             #:outputs '("out" "lib")
+                             #:env-vars `(("text" . ,(random-text)))))
+           (out  (derivation->output-path drv "out"))
+           (lib  (derivation->output-path drv "lib")))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (let ((before (item-state out)))
+        (delete-paths store (list lib))
+        (build-derivations store (list drv))
+        (and (valid-path? store lib)
+             (equal? before (item-state out)))))))
+
+(test-assert "verify-store #:repair? reports a rebuild which fails"
+  (let ((text (random-text)))
+    (with-http-server `((200 ,text))
+      (with-store store
+        (let* ((drv  (derivation store "gone-at-the-source" "builtin:download"
+                                 '()
+                                 #:env-vars
+                                 `(("url" . ,(object->string (%local-url))))
+                                 #:hash-algo 'sha256
+                                 #:hash (gcrypt:sha256 (string->utf8 text))))
+               (item (derivation->output-path drv)))
+          (set-build-options store #:use-substitutes? #f)
+          (build-derivations store (list drv))
+          (damage item)
+          (dynamic-wind
+            (const #t)
+            (lambda ()
+              ;; The source is gone.
+              (with-http-server `((404 "gone"))
+                (with-store other
+                  (set-build-options other #:use-substitutes? #f)
+                  (not (verify-store other #:check-contents? #t
+                                     #:repair? #t)))))
+            (lambda ()
+              ;; Leave the store as the database says it is.
+              (when (file-exists? item)
+                (delete-file item))
+              (call-with-output-file item (cut display text <>)))))))))
 
 (test-assert "build multiple times"
   (with-store store

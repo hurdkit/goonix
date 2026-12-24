@@ -1325,6 +1325,27 @@ void DerivationGoal::tryToBuild()
 }
 
 
+// goonix: rename() of a store item into another directory.  A directory has to
+// be writable for that, and a finished output is not.  A directory that cannot
+// be made read-only again is an error of its own: the item has moved then.
+static int renameStoreItem(const Path & from, const Path & to)
+{
+    struct stat st;
+    if (lstat(from.c_str(), &st) == -1 || !S_ISDIR(st.st_mode))
+        return rename(from.c_str(), to.c_str());
+    if (chmod(from.c_str(), st.st_mode | S_IWUSR) == -1) return -1;
+    if (rename(from.c_str(), to.c_str()) == -1) {
+        int error = errno;
+        chmod(from.c_str(), st.st_mode);
+        errno = error;
+        return -1;
+    }
+    if (chmod(to.c_str(), st.st_mode) == -1)
+        throw SysError(std::format("restoring the permissions of `{}'", to));
+    return 0;
+}
+
+
 void replaceValidPath(const Path & storePath, const Path tmpPath)
 {
     /* We can't atomically replace storePath (the original) with
@@ -1332,10 +1353,17 @@ void replaceValidPath(const Path & storePath, const Path tmpPath)
        way first.  We'd better not be interrupted here, because if
        we're repairing (say) Glibc, we end up with a broken system. */
     Path oldPath = std::format("{}.old-{}-{}", storePath, getpid(), rand());
-    if (pathExists(storePath))
-        rename(storePath.c_str(), oldPath.c_str());
-    if (rename(tmpPath.c_str(), storePath.c_str()) == -1)
-        throw SysError(std::format("moving `{}' to `{}'", tmpPath, storePath));
+    // goonix: a replacement which fails leaves the old item where it was.
+    if (pathExists(storePath) && rename(storePath.c_str(), oldPath.c_str()) == -1)
+        throw SysError(std::format("moving `{}' out of the way", storePath));
+    if (renameStoreItem(tmpPath, storePath) == -1) {
+        int error = errno;
+        string left;
+        if (pathExists(oldPath) && rename(oldPath.c_str(), storePath.c_str()) == -1)
+            left = std::format("; the old item is left at `{}'", oldPath);
+        errno = error;
+        throw SysError(std::format("moving `{}' to `{}'{}", tmpPath, storePath, left));
+    }
     if (pathExists(oldPath))
         deletePath(oldPath);
 }
@@ -1473,7 +1501,11 @@ void DerivationGoal::buildDone()
                make sure that there's no stale file descriptor pointing to it
                (CVE-2024-27297).  */
 	    for (auto& i : drv.outputs) {
-		Path output = chrootRootDir + i.second.path;
+		// goonix: without a chroot, an output which is valid already
+		// was built under another name.
+		auto elsewhere = redirectedOutputs.find(i.second.path);
+		Path output = elsewhere != redirectedOutputs.end()
+		    ? elsewhere->second : chrootRootDir + i.second.path;
 		if (pathExists(output)) {
 		    Path pivot = output + ".tmp";
 		    copyFileRecursively(output, pivot, true);
@@ -2662,8 +2694,6 @@ void DerivationGoal::startBuilder()
        getdents returns the inode of the mount point). */
     ctx.env["PWD"] = tmpDirInSandbox;
 
-    // goonix: materialise __files after placeholder resolution.
-    materialiseGoonixFiles(drv, ctx.args, tmpDir, tmpDirInSandbox);
     /* *Only* if this is a fixed-output derivation, propagate the
        values of the environment variables specified in the
        `impureEnvVars' attribute to the builder.  This allows for
@@ -2987,6 +3017,11 @@ void DerivationGoal::startBuilder()
                     redirectedBadOutputs.insert(i);
                 }
     }
+
+    // goonix: the environment and the arguments are complete and so are the
+    // rewrites: give the builder both, and its embedded files, last.
+    prepareGoonixBuilder(drv, ctx.env, ctx.args, tmpDir, tmpDirInSandbox,
+        [&](const string & s) { return rewriteHashes(s, rewritesToTmp); });
 
     replacePhase(ctx.phases, "exec", execBuilderOrBuiltinAction);
 
@@ -3315,7 +3350,7 @@ void DerivationGoal::registerOutputs()
                 if (settings.keepFailed) {
                     Path dst = path + checkSuffix;
                     if (pathExists(dst)) deletePath(dst);
-                    if (rename(actualPath.c_str(), dst.c_str()))
+                    if (renameStoreItem(actualPath, dst)) // goonix
                         throw SysError(std::format("renaming `{}' to `{}'", actualPath, dst));
                     throw Error(std::format("derivation `{}' may not be deterministic: output `{}' differs from `{}'",
                         drvPath, path, dst));
@@ -3704,6 +3739,8 @@ Path DerivationGoal::addHashRewrite(const Path & path)
     string h1 = string(path, settings.nixStore.size() + 1, 32);
     string h2 = string(printHash32(hashString(htSHA256, "rewrite:" + drvPath + ":" + path)), 0, 32);
     Path p = settings.nixStore + "/" + h2 + string(path, settings.nixStore.size() + 33);
+    // goonix: a collection must not take away what a builder writes there.
+    worker.store.addTempRoot(p);
     if (pathExists(p)) deletePath(p);
     assert(path.size() == p.size());
     rewritesToTmp[h1] = h2;
@@ -4505,6 +4542,9 @@ void LocalStore::buildPaths(const PathSet & drvPaths, BuildMode buildMode)
     startNest(nest, lvlDebug,
         std::format("building {}", showPaths(drvPaths)));
 
+    // goonix: a repair looks again at what was found good on this connection.
+    if (buildMode == bmRepair) pathContentsGoodCache.clear();
+
     Worker worker(*this);
 
     Goals goals;
@@ -4549,6 +4589,8 @@ void LocalStore::ensurePath(const Path & path)
 
 void LocalStore::repairPath(const Path & path)
 {
+    pathContentsGoodCache.clear(); // goonix: as in buildPaths
+
     Worker worker(*this);
     GoalPtr goal = worker.makeSubstitutionGoal(path, true);
     Goals goals{goal};
@@ -4560,10 +4602,12 @@ void LocalStore::repairPath(const Path & path)
            deriver, then rebuild the deriver. */
         Path deriver = queryDeriver(path);
         if (deriver != "" && isValidPath(deriver)) {
-            goals.clear();
-            goals.insert(worker.makeDerivationGoal(deriver, StringSet(), bmRepair));
+            // goonix: keep the goal, to ask it how the rebuild ended.
+            goal = worker.makeDerivationGoal(deriver, StringSet(), bmRepair);
+            goals = {goal};
             worker.run(goals);
-        } else
+        }
+        if (goal->getExitCode() != Goal::ecSuccess)
             throw Error(std::format("cannot repair path `{}'", path), worker.exitStatus());
     }
 }

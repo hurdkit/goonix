@@ -289,21 +289,21 @@ the inputs again, which are valid by then, and tries the substitution
 again, without end.  Later Nix builds, as this daemon does
 (`RetrySubstitution::AlreadyRetried`).
 
-## Outputs that are valid already, outside a chroot
+## Embedded builder files of an output built under another name
 
-A build without a chroot of a derivation some of whose outputs are valid
-already redirects those outputs by hash rewriting (inventory 4.2,
-`startBuilder`): the builder's environment and arguments name redirected
-paths instead, the builder writes those, the outputs it built are rewritten
-back before they are registered, and the redirected paths are deleted.  A
-check without a chroot redirects every output the same way.  The
-C++ daemon records the redirections (`addHashRewrite`, `rewritesToTmp`) but
-never applies them to the builder's environment or arguments, so its builder
-is given the real path of the valid output, cannot write it, and the build
-fails; the valid output is left intact.  This daemon builds such a
-derivation and leaves the valid output intact too.  With a chroot both
-daemons build every output inside it and keep only those that were not
-valid.
+A check, a repair, and a build beside an output that is valid already may
+make an output under another name, which the builder is told in its
+environment and arguments.  Outside a chroot the C++ daemon rewrites the
+files embedded in the derivation (`__files`) as well; this daemon writes them
+as the derivation has them.  Only a fixed output's embedded file can hold the
+path of its own output, so no other derivation can see the difference.
+
+## Putting a rebuilt item in place
+
+Both daemons leave the item where it was when the result of a repair cannot
+take its place.  The C++ daemon renames a finished output out of the chroot,
+and makes a directory writable for that; this daemon copies outputs out of the
+sandbox.
 
 ## Embedded builder-file names: a trailing slash is refused earlier
 

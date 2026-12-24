@@ -81,18 +81,25 @@ int goonix_lock_exclusive(const char *path) {
 }
 
 int goonix_unlock_delete(int fd, const char *path) {
-  unlink(path);
-  ssize_t ignored = write(fd, "d", 1);
-  (void)ignored;
+  /* Mark only a file which is gone: a mark on one which stays under its name
+   * would send every later holder looking for a replacement, for ever. */
+  if (unlink(path) == 0 || errno == ENOENT) {
+    ssize_t ignored = write(fd, "d", 1);
+    (void)ignored;
+  }
   return close(fd);
 }
 
 /* A deleted lock file is marked by its last holder. While we waited for its
- * lock, another process may have opened the replacement at the same name. */
-int goonix_lock_stale(int fd) {
-  struct stat st;
-  if (fstat(fd, &st) < 0) return -1;
-  return st.st_size != 0;
+ * lock, another process may have opened the replacement at the same name.  A
+ * marked file which is still under its name was not removed, as an earlier
+ * daemon could leave it, and is the current one. */
+int goonix_lock_stale(int fd, const char *path) {
+  struct stat held, named;
+  if (fstat(fd, &held) < 0) return -1;
+  if (held.st_size == 0) return 0;
+  if (stat(path, &named) < 0) return 1;
+  return held.st_dev != named.st_dev || held.st_ino != named.st_ino;
 }
 
 int goonix_make_symlink(const char *target, const char *link) {

@@ -12,10 +12,7 @@
 # Usage: check-siblings.sh [DAEMON] [FIXTURE]
 # Runs against DAEMON (default the daemon of this tree), without a chroot.
 # CHECK_SIBLINGS_DAEMON_FLAGS replaces --disable-chroot, for a run as root
-# of a user namespace with build users and chroot builds.  C++ checks
-# nothing without a chroot: it never gives the builder the redirected paths
-# (rewritesToTmp is not applied), so the builder of the check writes to the
-# valid outputs and is refused (Permission denied).  Run it with a chroot.
+# of a user namespace with build users and chroot builds.
 # root-ci-check-siblings.sh runs the cases as root-ci runs the daemon.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)

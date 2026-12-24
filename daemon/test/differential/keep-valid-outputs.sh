@@ -23,18 +23,13 @@
 #
 # Usage: keep-valid-outputs.sh [DAEMON] [FIXTURE]
 # Runs against DAEMON (default the daemon of this tree), without a chroot.
-# There the cases hold for the Haskell daemon only, which redirects the valid
-# outputs as described above: the builder sees the redirected path in $lib
-# (in $out and $lib for a check), writes it, and the valid outputs are
-# neither written nor deleted; a repair deletes the outputs and builds them
-# in place, as before.  The C++ daemon records the
-# redirections (addHashRewrite fills rewritesToTmp) but never rewrites the
-# builder's environment or arguments with them, so its builder gets the real
-# path of the valid output, cannot write that read-only file, and the build
-# fails: run against C++, every case but b fails ("Permission denied"), with
-# the valid outputs intact.  The comparison with the C++ daemon is
-# root-ci-keep-valid-outputs.sh, which runs the same cases with the chroot,
-# as root-ci runs the daemon; both daemons must pass it.
+# There the Haskell daemon redirects the valid outputs as described above:
+# the builder sees the redirected path in $lib (in $out and $lib for a
+# check), writes it, and the valid outputs are neither written nor deleted; a
+# repair deletes the outputs and builds them in place, as before.  C++ too
+# gives its builder the redirected paths.  The comparison with the C++ daemon
+# is root-ci-keep-valid-outputs.sh, which runs the same cases with the
+# chroot, as root-ci runs the daemon; both daemons must pass it.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$root/daemon/test/lib.sh"
