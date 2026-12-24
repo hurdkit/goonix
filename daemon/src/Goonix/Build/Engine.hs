@@ -29,7 +29,7 @@ module Goonix.Build.Engine
 import Goonix.Build.CaDecision
 
 import Control.Concurrent (forkIO, threadDelay, killThread)
-import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar, withMVar)
+import Control.Concurrent.MVar (modifyMVar, newEmptyMVar, newMVar, putMVar, takeMVar, withMVar)
 import Control.Concurrent.STM (STM, atomically, newEmptyTMVarIO, orElse, putTMVar, readTMVar, registerDelay, takeTMVar)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, atomicWriteIORef, atomicModifyIORef')
 import Data.Time.Clock.POSIX (POSIXTime)
@@ -1423,7 +1423,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   env <- builderEnvironment store settings work materialisedDrv
   logPath <- buildLogPath settings store drvPath
   mkdirParents (C.pack (takeDirectory (C.unpack logPath)))
-  logHandle <- openLog settings logPath
+  -- The log is closed however the goal ends, also where it is stopped from
+  -- outside, as C++ closes it where it destroys a goal.  Not while the copy of
+  -- the output of processes that are left has it.
+  logHandedOver <- newIORef False
+  logHandle <- mask_ $ do
+    writer <- openLog settings logPath
+    atExit $ readIORef logHandedOver >>= \handedOver -> unless handedOver (closeLog writer)
+    pure writer
   -- C++ execBuilderOrBuiltin (nix/libstore/build.cc): a builder whose
   -- platform is not the daemon's own and names another operating system
   -- kernel is never executed (the ELF would look native and crash); the
@@ -1585,7 +1592,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         traceNotice trace note `catch` \(_ :: SomeException) -> pure ()
       closeLog logHandle
     -- What is left can keep the log open; it is closed when they let go.
-    Just _ -> () <$ forkIO (takeMVar drained >> hClose readHandle >> closeLog logHandle)
+    Just _ -> do
+      _ <- forkIO (takeMVar drained >> hClose readHandle >> closeLog logHandle)
+      writeIORef logHandedOver True
   -- C++ ends the goal where the log passes its limit, as it does for a time
   -- limit, whatever the builder does next.
   passed <- logPassed
@@ -2180,7 +2189,10 @@ buildLogPath settings store drvPath = do
         _ -> ".gz"
   pure (base <> "/drvs/" <> B.take 2 basename <> "/" <> B.drop 2 basename <> suffix)
 
-data LogWriter = LogWriter CInt (Ptr ())
+-- | A build log, and its handle while it is open.  The thread which copies a
+-- builder's output can still be at work when the goal closes the log, so a
+-- write after that is dropped and a second close does nothing.
+data LogWriter = LogWriter CInt (MVar (Maybe (Ptr ())))
 
 foreign import ccall safe "goonix_open_log"
   c_open_log :: CString -> CInt -> IO (Ptr ())
@@ -2195,7 +2207,7 @@ openLog settings path = do
   writer <- B.useAsCString path (\path' -> c_open_log path' kind)
   if writer == nullPtr
     then throwIO (storeError ("cannot open build log `" ++ C.unpack path ++ "'"))
-    else pure (LogWriter kind writer)
+    else LogWriter kind <$> newMVar (Just writer)
 
 logKind :: Settings -> CInt
 logKind settings = case setting "build-log-compression" "gzip" settings of
@@ -2204,15 +2216,17 @@ logKind settings = case setting "build-log-compression" "gzip" settings of
   _ -> 1
 
 writeLog :: LogWriter -> ByteString -> IO ()
-writeLog (LogWriter kind writer) bytes = do
+writeLog (LogWriter kind state) bytes = withMVar state $ mapM_ $ \writer -> do
   result <- B.useAsCStringLen bytes $ \(pointer, length') ->
     c_write_log writer kind (castPtr pointer) (fromIntegral length')
   when (result < 0) (throwIO (storeError "cannot write build log"))
 
 closeLog :: LogWriter -> IO ()
-closeLog (LogWriter kind writer) = do
-  result <- c_close_log writer kind
-  when (result < 0) (throwIO (storeError "cannot close build log"))
+closeLog (LogWriter kind state) = mask_ $ do
+  open <- modifyMVar state (\open -> pure (Nothing, open))
+  forM_ open $ \writer -> do
+    result <- c_close_log writer kind
+    when (result < 0) (throwIO (storeError "cannot close build log"))
 
 -- | C++ handleChildOutput: a builder's output counts against
 -- build-max-log-size (0: no limit).  The first action of the result says
