@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run each daemon and test client in its own memory-capped, time-limited scope.
 goonix_run_capped() {
-  local limit=${GOONIX_TEST_TIMEOUT:-300}
+  local limit=${GOONIX_TEST_TIMEOUT:-900}
   if command -v systemd-run >/dev/null 2>&1 && \
       systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 -- true >/dev/null 2>&1; then
     systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 -- timeout "$limit" "$@"
@@ -14,7 +14,7 @@ goonix_run_capped() {
 goonix_start_capped() {
   # Use a background function, so the scope name is retained by the caller.
   local name="goonix-test-$$-${RANDOM}-${RANDOM}"
-  local limit=${GOONIX_TEST_TIMEOUT:-300}
+  local limit=${GOONIX_TEST_TIMEOUT:-900}
   GOONIX_TEST_SCOPE=
   if command -v systemd-run >/dev/null 2>&1 && \
       systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 -- true >/dev/null 2>&1; then

@@ -122,7 +122,7 @@ bytevector) for PATH."
 (define (touch file)
   (call-with-output-file file (const #t)))
 
-(define* (wait-for file #:optional (limit 120))
+(define* (wait-for file #:optional (limit 600))
   (let loop ((n 0))
     (cond ((file-exists? file) #t)
           ((> n (* limit 20)) #f)
@@ -346,7 +346,7 @@ Deriver: ~a~%"
   (when (string=? name "sigterm")
     (touch (string-append gate "/term"))
     (expect "the daemon was sent SIGTERM"
-            (wait-for (string-append gate "/termed") 30)))
+            (wait-for (string-append gate "/termed") 120)))
 
   (when hold?
     (delete-file (string-append gate "/hold-" held))

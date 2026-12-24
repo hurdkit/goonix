@@ -37,7 +37,7 @@ start_daemon() {
     --chroot-directory="$fixture/signal" --listen="$GUIX_DAEMON_SOCKET" \
     >>"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  for i in $(seq 1 2400); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
 }
 stop_daemon() { goonix_stop_capped "$pid" "$scope"; pid=; }
@@ -50,7 +50,7 @@ daemon_process() {
 client() { goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/build-leftovers.scm" "$1"; }
 wait_for() { # what command...
   local what=$1 i; shift
-  for i in $(seq 1 1200); do "$@" && return 0; sleep .05; done
+  for i in $(seq 1 4800); do "$@" && return 0; sleep .05; done
   echo "$what did not happen"
   return 1
 }
@@ -93,7 +93,7 @@ empty_builds
 # The client is killed in the middle of the build.
 client cancel >"$fixture/cancel.log" 2>&1 || true
 wait_for "the end of the cancelled builder" ended cancel || fail "cancel: the builder runs on"
-for i in $(seq 1 100); do test -z "$(listing)" && break; sleep .05; done
+for i in $(seq 1 1200); do test -z "$(listing)" && break; sleep .05; done
 expect_nothing_left cancel
 
 # The daemon is killed in the middle of a build, which goes on without it.

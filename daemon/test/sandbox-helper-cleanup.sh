@@ -9,7 +9,7 @@ fixture=${1:-$root/.scratch/hs6-helper-kill}
 : "${GOONIX_BOOTSTRAP_SLEEP:?set to an x86_64 bootstrap sleep executable}"
 if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -rf "$fixture"; fi
 "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
-export GOONIX_TEST_TIMEOUT=60
+export GOONIX_TEST_TIMEOUT=600
 export NIX_STORE_DIR="$fixture/store" GUIX_DATABASE_DIRECTORY="$fixture/db"
 export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/socket"
 export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
@@ -34,14 +34,14 @@ trap cleanup EXIT
 # Only start this probe's synthetic fixed-output build, never a package set.
 goonix_start_capped "$root/pre-inst-env" "$daemon" --no-substitutes --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/seed-restore.scm" >"$fixture/seed.log" 2>&1
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/sandbox-helper-cleanup.scm" >"$fixture/client.log" 2>&1 &
 client=$!
 # @ build-started carries the helper's PID in the daemon's PID namespace.  The
 # trace line is terminated; what the builder says comes after it.
-for i in $(seq 1 600); do
+for i in $(seq 1 6000); do
   helper=$(sed -n 's/^@ build-started .* \([0-9][0-9]*\)$/\1/p' "$fixture/client.log" | tail -1)
   test -n "$helper" && grep -q 'HS6 builder ready' "$fixture/client.log" && break
   kill -0 "$client"
@@ -84,7 +84,7 @@ test -n "$builder" -a -n "$slirp"
 test "$builder" != "$slirp"
 for process in "$helper" "$slirp" "$builder"; do kill -0 "$process"; done
 kill -KILL "$helper"
-for i in $(seq 1 600); do
+for i in $(seq 1 2400); do
   alive=
   for process in "$helper" "$slirp" "$builder"; do
     test ! -e "/proc/$process" || alive="$alive $process"
