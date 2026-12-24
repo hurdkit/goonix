@@ -43,7 +43,7 @@ import Goonix.Store.Settings (Settings)
 import Goonix.Store.Records
 import Goonix.Store.Writing (addTextToStore)
 import System.Posix.Types (Fd)
-import System.IO (hPutStrLn, stderr)
+import Goonix.Failure (logLine)
 
 -- | Create the records tables if absent (C++ initialiseGoonixRecords).
 initCaRecords :: Store -> IO ()
@@ -316,7 +316,7 @@ goonixRecordFields records includeHash = concatMap fields records
 -- already made; facts plus record-backed routing hints.  Names, not input
 -- availability, determine R; no query repairs a choice.
 queryGoonixBuildGraph :: Store -> ByteString -> IO ([BuildRecord], [ByteString])
-queryGoonixBuildGraph store = queryGoonixBuildGraphWithLog store (hPutStrLn stderr . C.unpack)
+queryGoonixBuildGraph store = queryGoonixBuildGraphWithLog store logLine
 
 queryGoonixBuildGraphWithLog :: Store -> (ByteString -> IO ()) -> ByteString -> IO ([BuildRecord], [ByteString])
 queryGoonixBuildGraphWithLog store logWarning unresolved = do

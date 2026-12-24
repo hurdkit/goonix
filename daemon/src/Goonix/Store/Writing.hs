@@ -18,7 +18,7 @@ module Goonix.Store.Writing
 import Control.Exception (IOException, catch, onException, throwIO, try, uninterruptibleMask_)
 import Control.Monad (forM, forM_, unless, when, foldM)
 import Data.IORef (newIORef, modifyIORef', readIORef)
-import System.IO (hPutStr, hPutStrLn, stderr)
+import Goonix.Failure (logLine)
 import Data.Char (toUpper)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -156,10 +156,10 @@ registerItems store report items = uninterruptibleMask_ $ do
               `catch` \(_ :: IOException) -> pure place
         let message = "guix-daemon: cannot put the old `" <> itemPath item <> "' back ("
               <> C.pack (show failure) <> ")"
-              <> maybe "" (\place -> "; it is at `" <> place <> "'") kept <> "\n"
-        hPutStr stderr (C.unpack message)
-        report message `catch` \(_ :: IOException) -> pure ()
-      complain (failure :: IOException) = hPutStrLn stderr ("guix-daemon: " ++ show failure)
+              <> maybe "" (\place -> "; it is at `" <> place <> "'") kept
+        logLine message
+        report (message <> "\n") `catch` \(_ :: IOException) -> pure ()
+      complain (failure :: IOException) = logLine (C.pack ("guix-daemon: " ++ show failure))
   if null replaced then registerPaths store items else
     withWritableStore (storeDirectory store) $ do
       replace `onException` putBack

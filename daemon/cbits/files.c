@@ -222,7 +222,9 @@ int goonix_dedup_link(const char *path, const char *link_path,
       if (errno == ENOSPC) {
         /* ext4 directory index full: skip dedup for this file, as C++ does
            (printMsg lvlInfo + return), instead of failing the registration. */
-        fprintf(stderr, "cannot link `%s' to `%s': %s\n",
+        /* dprintf, for one write: fprintf on the unbuffered stderr writes
+           a long line in pieces.  */
+        dprintf(STDERR_FILENO, "cannot link `%s' to `%s': %s\n",
                 link_path, path, strerror(ENOSPC));
         result = 1;
         break;

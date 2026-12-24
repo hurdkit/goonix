@@ -21,7 +21,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Set as Set
 import Goonix.Store.Files (deleteTree, directoryEntries)
-import System.IO (hPutStrLn, stderr)
+import Goonix.Failure (logLine)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
@@ -94,12 +94,12 @@ removeStaleSandboxes state = do
           pure (not (exists && Set.member name used))) gone
         -- Say why the start takes its time.
         when (length removable > 10) $
-          hPutStrLn stderr ("guix-daemon: removing " ++ show (length removable)
-            ++ " sandboxes which earlier daemons left in " ++ C.unpack parent)
+          logLine (C.pack ("guix-daemon: removing " ++ show (length removable)
+            ++ " sandboxes which earlier daemons left in ") <> parent)
         forM_ removable $ \(name, _) -> do
           let root = parent <> "/" <> name
           removeSandbox root `catch` \(exception :: IOException) ->
-            hPutStrLn stderr ("guix-daemon: cannot remove `" ++ C.unpack root ++ "': " ++ show exception)
+            logLine ("guix-daemon: cannot remove `" <> root <> "': " <> C.pack (show exception))
     _ -> pure ()
 
 processFile :: String -> String -> IO ByteString

@@ -51,7 +51,7 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Path (storePathToName, validateStoreName)
-import Goonix.Failure (failureText)
+import Goonix.Failure (failureText, logLine)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -64,7 +64,7 @@ import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import System.IO (Handle, hClose, hFlush, hIsEOF, hPutStr, hPutStrLn, hSetBinaryMode, hWaitForInput, stderr)
+import System.IO (Handle, hClose, hFlush, hIsEOF, hSetBinaryMode, hWaitForInput)
 import System.Process (CreateProcess (..), CmdSpec (..), StdStream (..), createProcess, getPid, proc, waitForProcess)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (fileGroup)
@@ -1462,9 +1462,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
     -- permanent; neither is a timeout.
     throwIO (GoalFailure (C.pack builderFailure) (not (isFixedOutput drv)) False)
   let waiting message = do
-        let line = "guix-daemon: " ++ message ++ "\n"
-        hPutStr stderr line
-        traceNotice trace (C.pack line) `catch` \(_ :: SomeException) -> pure ()
+        let line = C.pack ("guix-daemon: " ++ message)
+        logLine line
+        traceNotice trace (line <> "\n") `catch` \(_ :: SomeException) -> pure ()
       endBuilderProcesses = do
         outcome <- try $ uninterruptibleMask_ $ case buildUser of
           Just user -> killUserSaying waiting user
@@ -1476,9 +1476,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             let failure = C.unpack (failureText exception)
             writeIORef processesLeft (Just failure)
             when (isNothing said) $ do
-              let message = "guix-daemon: " ++ failure ++ "; what this build made is left as it is\n"
-              hPutStr stderr message
-              traceNotice trace (C.pack message) `catch` \(_ :: SomeException) -> pure ()
+              let message = C.pack ("guix-daemon: " ++ failure ++ "; what this build made is left as it is")
+              logLine message
+              traceNotice trace (message <> "\n") `catch` \(_ :: SomeException) -> pure ()
       -- Without build users the builder's group is found by its number, which
       -- is nobody else's while the builder is not reaped.
       waitForGroupLeader pid = do
@@ -1995,11 +1995,11 @@ fixedOutputNetwork settings drv
           ipv6 <- hasGlobalIpv6
           pure (Just (path, ipv6, settingBool "build-isolate-host-loopback" False settings))
         _ -> do
-          hPutStrLn stderr ("guix-daemon: fixed-output network access disabled "
+          logLine (C.pack ("guix-daemon: fixed-output network access disabled "
             ++ "(GUIX_SLIRP4NETNS=" ++ maybe "<unset>" id envProgram
             ++ ", configured slirp4netns=" ++ (if null configured then "<none>" else configured)
             ++ ", PATH slirp4netns=" ++ maybe "<not found>" id pathProgram
-            ++ ", /dev/net/tun=" ++ (if tun then "present" else "missing") ++ ")")
+            ++ ", /dev/net/tun=" ++ (if tun then "present" else "missing") ++ ")"))
           pure Nothing
   where
     hasGlobalIpv6 = do
@@ -2726,7 +2726,7 @@ keepBuildDirectory notice sandboxed client buildUser outer work = do
         given <- try (giveKeptTree work builder owner group)
         case given of
           Left (exception :: IOException) ->
-            hPutStrLn stderr ("guix-daemon: cannot change the owner of `" ++ C.unpack work ++ "': " ++ show exception)
+            logLine ("guix-daemon: cannot change the owner of `" <> work <> "': " <> C.pack (show exception))
           Right () -> pure ()
         when sandboxed $ do
           -- Moving a directory takes write access to it: C++ takes it back

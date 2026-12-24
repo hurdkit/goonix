@@ -44,10 +44,9 @@ import Foreign.C.String (CString, peekCString)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Storable (poke)
 import Goonix.Store.Files (mkdirParents, tryFileLock)
-import Goonix.Failure (failureText)
+import Goonix.Failure (failureText, logLine)
 import Goonix.Store.ReadOnly (storeError)
 import System.Posix.Env.ByteString (getEnv)
-import System.IO (hPutStrLn, stderr)
 import System.Posix.Types (CPid (..), CUid (..))
 import System.Posix.User (getEffectiveUserID, getRealUserID)
 
@@ -292,7 +291,7 @@ forgetUser _ = pure ()
 #endif
 
 killUser :: BuildUser -> IO ()
-killUser = killUserSaying (\message -> hPutStrLn stderr ("guix-daemon: " ++ message))
+killUser = killUserSaying (logLine . C.pack . ("guix-daemon: " ++))
 
 killUserSaying :: (String -> IO ()) -> BuildUser -> IO ()
 killUserSaying say user = do
@@ -315,8 +314,8 @@ withBuildUserUsing sweep pool action = mask $ \restore -> do
       -- A user whose processes cannot be ended is given to no other build of
       -- this daemon, and its lock stays held.
       retire :: SomeException -> IO ()
-      retire exception = forgetUser user >> hPutStrLn stderr ("guix-daemon: build user `"
-        ++ C.unpack (buildUserName user) ++ "' is not used again: " ++ C.unpack (failureText exception))
+      retire exception = forgetUser user >> logLine ("guix-daemon: build user `"
+        <> buildUserName user <> "' is not used again: " <> failureText exception)
   sweep user `catch` \(exception :: SomeException) -> do
     -- A build that is cancelled here says nothing about its user.
     if isJust (fromException exception :: Maybe SomeAsyncException)

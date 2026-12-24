@@ -43,7 +43,7 @@ import Goonix.Store.GuixProgram (absPath, canonPath)
 import Goonix.Store.Database (Value (Bytes))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
-import Goonix.Failure (failureText)
+import Goonix.Failure (failureText, logLine)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
@@ -69,7 +69,6 @@ import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, gro
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
 import System.Posix.User (getRealUserID)
-import System.IO (stderr)
 import System.IO.Error (isDoesNotExistError)
 
 -- | What the accept loops and the connections of one daemon process share so
@@ -455,11 +454,11 @@ handleClient config session client = do
         catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)) report)
     report
   where
-    report exception = B.hPutStr stderr ("guix-daemon: " <> failureText exception <> "\n")
+    report exception = logLine ("guix-daemon: " <> failureText exception)
 
 reportOperation :: String -> SomeException -> IO ()
-reportOperation where' exception = B.hPutStr stderr
-  (C.pack ("guix-daemon operation " ++ where' ++ ": ") <> failureText exception <> "\n")
+reportOperation where' exception = logLine
+  (C.pack ("guix-daemon operation " ++ where' ++ ": ") <> failureText exception)
 
 temporaryRootsPath :: ServerConfig -> ByteString
 temporaryRootsPath config = configStateDirectory config <> "/temproots"

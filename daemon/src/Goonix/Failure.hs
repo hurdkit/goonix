@@ -1,16 +1,25 @@
 {-# LANGUAGE GHC2024 #-}
--- | What the daemon says of something thrown.  A module of its own: it needs
+-- | What the daemon says on its standard error.  A module of its own: it needs
 -- nothing of the store, so that any module can use it.
 module Goonix.Failure
   ( failureText
+  , logLine
   ) where
 
 import Control.Exception (Exception (displayException), SomeException (..))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
+import System.IO (stderr)
 
 -- | The text of what was thrown, as C++ prints it (@what()@): the message
 -- alone.  The daemon's own exceptions give it by 'displayException', so it is
 -- never to be had by 'show'.  An IOError keeps its usual text.
 failureText :: SomeException -> ByteString
 failureText (SomeException exception) = C.pack (displayException exception)
+
+-- | Say a line on standard error, in one write: neither another writer's line
+-- nor the end of the process can then fall inside it.  The handle is not
+-- buffered, so a 'String' written to it goes out a character at a time; every
+-- line the daemon says goes through here.
+logLine :: ByteString -> IO ()
+logLine line = C.hPutStr stderr (C.snoc line '\n')

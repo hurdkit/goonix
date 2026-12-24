@@ -544,7 +544,7 @@ notice (int *told, long long start, const struct note *note)
   if (!*told && now_ms () - start >= NOTICE_MS)
     {
       *told = 1;
-      fprintf (stderr, "goonix: waiting: %s\n", note->text);
+      dprintf (STDERR_FILENO, "goonix: waiting: %s\n", note->text);
     }
 }
 
@@ -788,7 +788,7 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
       struct note left = { text, sizeof text, 0 };
       for (size_t i = 0; i < silent.n; i++)
         say (&left, " %d", (int) silent.v[i].pid);
-      fprintf (stderr, "goonix: left alone, no answer about:%s\n", text);
+      dprintf (STDERR_FILENO, "goonix: left alone, no answer about:%s\n", text);
     }
 
   for (size_t i = 0; i < pending.n; i++)

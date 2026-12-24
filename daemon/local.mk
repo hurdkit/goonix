@@ -127,6 +127,7 @@ EXTRA_DIST += \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \
   daemon/test/build-leftovers.scm daemon/test/build-leftovers.sh \
   daemon/test/build-log-close.scm daemon/test/build-log-close.sh \
+  daemon/test/log-lines.scm daemon/test/log-lines.sh \
   daemon/test/child-descriptors.scm daemon/test/child-descriptors.sh \
   daemon/test/stale-sandboxes.sh \
   daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
