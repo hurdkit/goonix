@@ -87,6 +87,7 @@ closed() { # case name line
 
 start_client gone
 await "output of the builder" grep -q 'first line of gone' "$fixture/gone.log"
+await "writer beside the builder" test -s "$fixture/signal/writer.pid"
 goonix_stop_capped "$client" "$client_scope"
 client=
 builder=$(cat "$fixture/signal/gone.pid") writer=$(cat "$fixture/signal/writer.pid")

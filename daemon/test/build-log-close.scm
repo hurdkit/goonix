@@ -41,14 +41,16 @@
                  ;; Lines long enough to fill the pipe in a moment if nobody
                  ;; reads it.
                  "line=$(printf %4096s)\n"
+                 "echo $$ > " signal "/gone.pid\n"
+                 ;; Before the writer starts: its lines do not go out in one
+                 ;; write, and this one could fall inside one of them.
+                 "echo first line of gone\n"
                  "( while ! test -e " signal "/release; do\n"
                  "    echo \"$line\"\n"
                  "    read -t 0.05 _ <> " signal "/tick || true\n"
                  "  done ) &\n"
                  "echo $! > " signal "/writer.pid\n"
                  "set +m\n"
-                 "echo $$ > " signal "/gone.pid\n"
-                 "echo first line of gone\n"
                  (until "release")
                  "echo done > $out\n"))))))
  ((string=? step "sibling")
