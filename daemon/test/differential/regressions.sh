@@ -102,6 +102,9 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
   run dedup-settings bash "$root/daemon/test/dedup-settings.sh" "$root"
   run platform-contract bash "$root/daemon/test/platform-contract.sh" "$root"
+  run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
+  run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
+  run build-log-close bash "$root/daemon/test/build-log-close.sh"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi
