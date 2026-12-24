@@ -37,6 +37,7 @@ start_daemon() {
     --chroot-directory="$fixture/signal" --listen="$GUIX_DAEMON_SOCKET" \
     >>"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
+  started=$SECONDS
   for i in $(seq 1 2400); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
 }
@@ -52,6 +53,7 @@ wait_for() { # what command...
   local what=$1 i; shift
   for i in $(seq 1 4800); do "$@" && return 0; sleep .05; done
   echo "$what did not happen"
+  daemon_says
   return 1
 }
 # Is a builder of STEP running?
@@ -59,7 +61,22 @@ building() { pgrep -f -- "-leftovers-$1\.sh" >/dev/null; }
 ended() { ! building "$1"; }
 
 failures=0
-fail() { echo "FAIL $*"; failures=$((failures + 1)); }
+fail() { echo "FAIL $*"; failures=$((failures + 1)); daemon_says; }
+# The daemon runs under a time limit: say how far into it a step ends, and,
+# where a failure finds the daemon gone, what ended it.
+reaped=
+mark() { echo "  $1: $((SECONDS - started)) s of the daemon's $GOONIX_TEST_TIMEOUT s"; }
+daemon_says() {
+  test -n "$pid" && test "$pid" != "$reaped" || return 0
+  kill -0 "$pid" 2>/dev/null && return 0
+  local status=0
+  wait "$pid" 2>/dev/null || status=$?
+  reaped=$pid
+  if test $status = 124
+  then echo "the daemon's time is up: its $GOONIX_TEST_TIMEOUT s have ended"
+  else echo "the daemon has ended with status $status"
+  fi
+}
 listing() { if test -d "$builds"; then find "$builds" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort; fi; }
 empty_builds() {
   if test -d "$builds"; then
@@ -69,6 +86,7 @@ empty_builds() {
 }
 expect_nothing_left() { # step
   local left; left=$(listing)
+  mark "$1"
   if test -n "$left"; then fail "$1: left behind:" $left; else echo "PASS $1: nothing left behind"; fi
   empty_builds
 }
@@ -105,6 +123,7 @@ kill -9 $(daemon_process)
 wait "$orphan" || true
 stop_daemon_launcher=$pid
 wait "$stop_daemon_launcher" 2>/dev/null || true
+reaped=$stop_daemon_launcher
 first_scope=$scope
 building orphan || fail "orphan: the builder ended with its daemon"
 # Names of daemons that are gone, of one that runs, and others.
