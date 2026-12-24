@@ -15,6 +15,7 @@ import System.Environment (getArgs)
 import System.Exit
 import System.IO
 import System.Posix.Files (fileMode, getSymbolicLinkStatus, readSymbolicLink, setFileMode)
+import System.Posix.User (getEffectiveUserID)
 import System.Process
 import System.Timeout (timeout)
 
@@ -249,14 +250,18 @@ main = do
   putStrLn "ok 7 stress and directory mode"
 
   -- 8. A lock file which could not be deleted is still the current one.
-  do
-    let path = BC.pack (directory ++ "/stays")
-    (_, first) <- spawn $ withPathLock path (setFileMode directory 0o555)
-    finished "holder which cannot delete its lock file" first
-    (_, second) <- spawn $ withPathLock path (pure ())
-    finished "the next holder of that file" second
-    lockTableSize >>= check "table empty after the kept file" . (== 0)
-  putStrLn "ok 8 a lock file which cannot be deleted"
+  uid <- getEffectiveUserID
+  if uid == 0
+    then putStrLn "skip 8 a lock file which cannot be deleted: root can delete it"
+    else do
+      let path = BC.pack (directory ++ "/stays")
+      (_, first) <- spawn $ withPathLock path (setFileMode directory 0o555)
+      finished "holder which cannot delete its lock file" first
+      doesFileExist (directory ++ "/stays.lock") >>= check "that lock file stays"
+      (_, second) <- spawn $ withPathLock path (pure ())
+      finished "the next holder of that file" second
+      lockTableSize >>= check "table empty after the kept file" . (== 0)
+      putStrLn "ok 8 a lock file which cannot be deleted"
 
   -- 9. A marked file which is still under its name is the current one: a
   -- daemon which could not delete it could leave it so.
