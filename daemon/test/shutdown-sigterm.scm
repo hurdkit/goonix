@@ -1,12 +1,10 @@
 ;;; H11: SIGTERM must not wait forever for idle sessions.
 ;;;
-;;; HS_SHUTDOWN_ROLE=idle: open a connection, do one round-trip, then
-;;; keep the connection open with a set-build-options probe every
-;;; 0.2s.  That probe cannot raise on a healthy daemon (it touches
-;;; no store contents); when the daemon closes the connection the
-;;; probe raises, we write the idle-closed marker and exit 0.  This
-;;; is the browser sandbox shape: connected for a long time,
-;;; holding no work.
+;;; HS_SHUTDOWN_ROLE=idle and =recent: open a connection, do one round-trip,
+;;; then ask nothing more and wait until the daemon closes it.  This is the
+;;; browser sandbox shape: connected, holding no work.  The script starts the
+;;; first long before the signal and the second just before it.  Each writes
+;;; ROLE-ready, and ROLE-closed once its connection is closed.
 ;;;
 ;;; HS_SHUTDOWN_ROLE=builder: build one fifo-blocked derivation.
 ;;; The builder script writes builder-started, waits for the
@@ -29,16 +27,16 @@
 ;; the write has to fail, not end this program, whatever it was started by.
 (sigaction SIGPIPE SIG_IGN)
 (case (string->symbol role)
-  ((idle)
+  ((idle recent)
    (define s (open-test))
-   (mark "idle-ready")
-   (let loop ()
-     (guard (condition (#t #t))
-       (set-build-options s)
-       (usleep 200000)
-       (loop)))
-   (mark "idle-closed")
-   (format #t "idle holder: connection closed by daemon: PASS~%"))
+   (mark (string-append role "-ready"))
+   ;; Nothing is asked from here on, so the connection becomes readable only
+   ;; when the daemon closes it.
+   (let wait ()
+     (when (null? (car (select (list (store-connection-socket s)) '() '() 1)))
+       (wait)))
+   (mark (string-append role "-closed"))
+   (format #t "~a holder: connection closed by daemon: PASS~%" role))
   ((builder)
    (define warm (open-test))
    (define shell (add-to-store warm "bash" #t "sha256"
@@ -57,15 +55,9 @@
      (lambda (port) (display (derivation->output-path drv) port)))
    (mark "builder-armed")
    (build-derivations warm (list drv))
-   ;; No same-connection probe here: at a stop the daemon closes a
-   ;; session that has gone idle between operations (by design), so
-   ;; a follow-up op on this connection can lose the race and die
-   ;; with EPIPE even though the build result was delivered.  This
-   ;; call returning at all is the validity proof -- the daemon
-   ;; returns success only after registering the output -- and the
-   ;; shell script asserts the output file and the @ build-succeeded
-   ;; trace.  (GREEN3 died exactly here: build-succeeded seen, then
-   ;; EPIPE on this probe after the drain closed the idle session.)
+   ;; A client which asks after its build is served, also during a stop.
+   (unless (valid-path? warm (derivation->output-path drv))
+     (error "the output is not valid after build-derivations returned"))
    (mark "builder-done")
    (format #t "shutdown builder: completed during drain: PASS~%"))
   (else (error "unknown HS_SHUTDOWN_ROLE" role)))

@@ -32,9 +32,14 @@
   (derivation store "stop-drain" shell (list "-e" script)
               #:sources (list shell script)))
 
+;; The signal comes while the builder runs.  A client which goes on asking is
+;; served, also with pauses between its requests.
 (build-derivations store (list drv))
-(unless (valid-path? store (derivation->output-path drv))
-  (error "the output is not valid after build-derivations returned"))
+(do ((i 0 (+ i 1)))
+    ((= i 3))
+  (sleep 2)
+  (unless (valid-path? store (derivation->output-path drv))
+    (error "the output is not valid after build-derivations returned")))
 (say "build returned, output valid")
 (touch (in-fixture "client-built"))
 

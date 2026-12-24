@@ -6,6 +6,7 @@ module Goonix.Store.Server
   ( serve
   , serveSocket
   , serveListener
+  , idleLimitSeconds
   , openListener
   , activationSockets
   , prepareStore
@@ -21,7 +22,7 @@ module Goonix.Store.Server
   ) where
 
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
-import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
+import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
@@ -36,6 +37,7 @@ import Data.Word (Word32, Word64)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
 import Goonix.Store.GuixProgram (absPath, canonPath)
 import Goonix.Store.Database (Value (Bytes))
@@ -80,17 +82,17 @@ import System.IO.Error (isDoesNotExistError)
 -- processes are never signalled and serve their clients to the end.  Here
 -- every client is a thread of the one process that listens, so a stop
 -- request cannot both end the process and keep serving.  The divergence,
--- chosen deliberately: stop accepting, let busy sessions finish the work
--- they are doing (and goal workers finish theirs), and close the
--- connections of sessions that hold no work at all.  Waiting for an idle
--- session to disconnect of its own accord is not an option: a container
--- shell (a browser sandbox) holds its connection indefinitely with
--- nothing in flight, and a stop that waits for it never completes --
--- the daemon then refuses new clients forever without ever exiting,
--- which is the wedged state this design exists to prevent.  An idle
--- client whose connection is closed sees a clean end-of-file and can
--- reconnect; a busy client's current operation, result included, is
--- never interrupted.
+-- chosen deliberately: stop accepting, and serve each client until it
+-- disconnects or has had no work for 'idleLimitSeconds' without a break
+-- (goal workers finish theirs).  Waiting for every client to disconnect of
+-- its own accord is not an option: a container shell (a browser sandbox)
+-- holds its connection indefinitely with nothing in flight, and a stop that
+-- waits for it never completes -- the daemon then refuses new clients
+-- forever without ever exiting.  Closing a session as soon as it is idle is
+-- none either: a client between two requests, `guix build' after its build
+-- for one, would be cut off.  A client whose connection is closed sees a
+-- clean end-of-file and can reconnect; a current operation, result
+-- included, is never interrupted.
 data Lifecycle = Lifecycle
   { lifecycleStopping :: !(TVar Bool)
   , lifecycleSessions :: !(TVar (Map.Map Integer Session))
@@ -123,6 +125,9 @@ data Session = Session
   -- the session thread is blocked waiting for the client's next request.
   -- Together with 'sessionHeld' this is what "this session holds no work"
   -- means at shutdown.
+  , sessionChanged :: !(TVar Word64)
+  -- ^ When 'sessionBusy' or 'sessionHeld' last changed, on the monotonic
+  -- clock in nanoseconds; when the client connected, if neither has.
   , sessionSocket :: !Socket
   -- ^ The client's socket, kept so that a stop can shut an idle session
   -- down (see 'drainSessions'); only the session's own thread closes it.
@@ -150,10 +155,11 @@ openSession lifecycle client = do
   pid <- maybe 0 fromIntegral <$> peerPid client
   held <- newTVarIO Map.empty
   busy <- newTVarIO 0
+  changed <- getMonotonicTimeNSec >>= newTVarIO
   atomically $ do
     number <- readTVar (lifecycleNextSession lifecycle)
     writeTVar (lifecycleNextSession lifecycle) (number + 1)
-    let session = Session number pid held busy client (lifecycleSessions lifecycle)
+    let session = Session number pid held busy changed client (lifecycleSessions lifecycle)
     modifyTVar' (lifecycleSessions lifecycle) (Map.insert number session)
     pure session
 
@@ -163,14 +169,20 @@ closeSession session = atomically $
 
 -- | Adjust a session's in-flight operation count (see 'sessionBusy').
 adjustBusy :: Session -> Int -> IO ()
-adjustBusy session delta = atomically $
+adjustBusy session delta = changing session $
   modifyTVar' (sessionBusy session) (max 0 . (+ delta))
+
+-- | Change what a session is doing, and note when.
+changing :: Session -> STM () -> IO ()
+changing session change = do
+  now <- getMonotonicTimeNSec
+  atomically $ change >> writeTVar (sessionChanged session) now
 
 -- | Run an action with something on the session's record.
 holding :: Session -> Held -> IO a -> IO a
 holding session held = bracket_ (count 1) (count (-1))
   where
-    count change = atomically $ modifyTVar' (sessionHeld session) $ Map.alter
+    count change = changing session $ modifyTVar' (sessionHeld session) $ Map.alter
       (\current -> case maybe 0 id current + change of
         0 -> Nothing
         times -> Just (times :: Int)) held
@@ -215,9 +227,10 @@ serveSocket config lifecycle path = do
 
 -- | Serve the clients of one listening socket.  Returns once the daemon has
 -- been asked to stop and has nothing left to do: the socket is closed, every
--- busy session has finished the work it was doing, every idle session has
--- been closed and has left the table, and no build a departed client left
--- behind is still being cleaned up (see 'drainSessions').
+-- client has disconnected or been without work for 'idleLimitSeconds' and
+-- had its connection closed, every session has left the table, and no build a
+-- departed client left behind is still being cleaned up (see
+-- 'drainSessions').
 serveListener :: ServerConfig -> Lifecycle -> Socket -> IO ()
 serveListener config lifecycle listener = do
   initialiseState config
@@ -250,6 +263,11 @@ serveListener config lifecycle listener = do
   closeSocket listener
   drainSessions lifecycle shared
 
+-- | How long a session without work is kept once the daemon was asked to
+-- stop, counted from the end of its last work, before or after the request.
+idleLimitSeconds :: Int
+idleLimitSeconds = 30
+
 -- | Wait for an orderly stop to complete: no session still has work in
 -- flight, no daemon-owned goal worker is still running, and every session
 -- has left the table (so its temporary roots, store handle and socket
@@ -257,40 +275,49 @@ serveListener config lifecycle listener = do
 --
 -- A session is busy while it executes an operation ('sessionBusy') or
 -- holds locks or children ('sessionHeld'); a build in flight inside a
--- goal worker is busy work even when its starter has gone.  An idle
--- session is shut down -- its blocked read wakes with end-of-file, its
--- cleanups run, and it leaves the table -- rather than waited on: it may
--- be a container shell that will never disconnect on its own, and a stop
--- that waits for it would never complete.  The snapshot is retaken after
--- every change, so a session that finishes its operation during the drain
--- becomes the next one shut down.  The snapshot and the shutdown are not
--- atomic together: a session that starts an operation in between has that
--- turn fail with a broken connection on a daemon that is stopping anyway;
--- its locks and children are released by the same cleanups, and any goal
--- it started outlives it in its worker, which this wait still covers.
+-- goal worker is busy work even when its starter has gone.  A session that
+-- has been neither for 'idleLimitSeconds' without a break is shut down --
+-- its blocked read wakes with end-of-file, its cleanups run, and it leaves
+-- the table -- rather than waited on: it may be a container shell that will
+-- never disconnect on its own, and a stop that waits for it would never
+-- complete.  A client which keeps asking is served to the end.  The wait is
+-- for a change of the sessions or for the time of the next one which is due.
+-- The snapshot and the shutdown are not atomic together: a session that
+-- starts an operation in between has that turn fail with a broken
+-- connection on a daemon that is stopping anyway; its locks and children are
+-- released by the same cleanups, and any goal it started outlives it in its
+-- worker, which this wait still covers.
 drainSessions :: Lifecycle -> Shared -> IO ()
 drainSessions lifecycle shared = go
   where
+    limit = fromIntegral idleLimitSeconds * 1000000000 :: Word64
     go = do
+      now <- getMonotonicTimeNSec
       (settled, idle, before) <- atomically observe
-      forM_ idle shutdownSocket
+      let ends = [(changed + limit, socket) | (changed, socket) <- idle]
+          later = [end - now | (end, _) <- ends, end > now]
+      forM_ [socket | (end, socket) <- ends, end <= now] shutdownSocket
       unless settled $ do
+        timer <- traverse (\wait -> registerDelay (fromIntegral (wait `div` 1000) + 1))
+                          (if null later then Nothing else Just (minimum later))
         atomically $ do
-          (_, _, now) <- observe
-          check (now /= before)
+          (_, _, current) <- observe
+          due <- maybe (pure False) readTVar timer
+          check (due || current /= before)
         go
     observe = do
       sessions <- readTVar (lifecycleSessions lifecycle)
       workers <- goalWorkers shared
-      rows <- mapM (\session -> (,,)
+      rows <- mapM (\session -> (,,,)
                     <$> readTVar (sessionBusy session)
                     <*> readTVar (sessionHeld session)
+                    <*> readTVar (sessionChanged session)
                     <*> pure session)
                 (Map.elems sessions)
-      let idle = [sessionSocket session
-                  | (busy, held, session) <- rows, busy == 0, Map.null held]
+      let idle = [(changed, sessionSocket session)
+                  | (busy, held, changed, session) <- rows, busy == 0, Map.null held]
           token = (workers, [(sessionNumber session, busy, Map.size held)
-                              | (busy, held, session) <- rows])
+                              | (busy, held, _, session) <- rows])
       pure (Map.null sessions && workers == 0, idle, token)
 
 -- | The first two steps of the C++ LocalStore constructor

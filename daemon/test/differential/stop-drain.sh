@@ -8,14 +8,16 @@
 # result.  The Haskell daemon serves every client from the process that
 # listens.  It had no handler, so the signal ended the process and with it
 # every client: a client in the middle of build-derivations read the end of
-# its connection instead of a result.  Now it stops accepting, serves the
-# connected clients until each has disconnected, and then ends by the signal.
+# its connection instead of a result.  Now it stops accepting, serves each
+# connected client until it disconnects or has had no work for a while, and
+# then ends by the signal.
 #
 # Checked here, with one client that builds and a second connection of the
 # same client that stays idle:
 #   - after the signal a new connection is refused;
 #   - the build in flight ends and build-derivations returns to the client,
-#     which finds the output valid on the same connection;
+#     which finds the output valid on the same connection, asking three times
+#     with pauses;
 #   - the client leaves by itself, with success;
 #   - the listening process is gone afterwards, ended by the signal.
 # These hold for both daemons.  For the Haskell daemon, also what is written

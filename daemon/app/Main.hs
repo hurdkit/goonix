@@ -118,18 +118,17 @@ exitOnStoreError = handle $ \(StoreError message _) -> do
     exitFailure
 
 -- | SIGTERM, SIGINT and SIGHUP ask the daemon to stop: it accepts no further
--- client, lets the connected ones finish the work they are doing, closes
--- the connections of those holding no work, and then ends (see
--- 'drainSessions' in Goonix.Store.Server).  The C++ daemon leaves all three
--- at their default action in its listening process, so they end that
--- process at once, and catches all three in its per-client processes
--- (nix-daemon.cc, setTerminationSignalHandler, installed in
--- processConnection); those run in sessions of their own, where a signal
--- for the listening process does not reach them, and serve their clients
--- to the end.  One process cannot both die at once and drain its builds,
--- so this one stops accepting, drains busy work, closes idle sessions,
--- and ends by the signal.  The first of the signals is remembered: the
--- process ends by it.
+-- client, serves each connected one until it disconnects or has had no work
+-- for 'idleLimitSeconds', and then ends (see 'drainSessions' in
+-- Goonix.Store.Server).  The C++ daemon leaves all three at their default
+-- action in its listening process, so they end that process at once, and
+-- catches all three in its per-client processes (nix-daemon.cc,
+-- setTerminationSignalHandler, installed in processConnection); those run in
+-- sessions of their own, where a signal for the listening process does not
+-- reach them, and serve their clients to the end, idle or not.  One process
+-- cannot both die at once and drain its builds, so this one stops accepting,
+-- serves the clients it has, and ends by the signal.  The first of the
+-- signals is remembered: the process ends by it.
 --
 -- A signal that was being ignored when the daemon started stays ignored, as
 -- it does in the C++ listening process.
@@ -153,8 +152,8 @@ catchTerminationSignals lifecycle = do
             when (not (null clients)) $ do
                 pid <- getProcessID
                 hPutStrLn stderr ("guix-daemon: PID " ++ show pid ++ " caught signal "
-                    ++ show signal ++ "; accepting no more clients, busy clients finish "
-                    ++ "their work and idle connections are closed ("
+                    ++ show signal ++ "; accepting no more clients; a client is served until it "
+                    ++ "disconnects or has had no work for " ++ show idleLimitSeconds ++ " s ("
                     ++ show (length clients) ++ " connected, client PIDs:"
                     ++ concatMap ((' ' :) . show) clients ++ ")")
 

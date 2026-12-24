@@ -23,16 +23,21 @@ accepted, and each connected client keeps its own process, which runs in a
 session of its own and serves it to the end. One process cannot both end and
 keep serving. On the first of these signals this daemon closes its listening
 sockets, so that new clients are refused as they are once the C++ listening
-process is gone; serves every connected client until that client disconnects,
-whether it is building or idle; and then ends by that signal, so that whoever
-waits for it sees the status the C++ listening process gives. A signal that
-was being ignored when the daemon started stays ignored, as it does there. The
-socket file is left in place, as it is there. What differs:
+process is gone; serves every connected client until that client disconnects
+or has had no work for 30 seconds without a break; and then ends by that
+signal, so that whoever waits for it sees the status the C++ listening process
+gives. A signal that was being ignored when the daemon started stays ignored,
+as it does there. The socket file is left in place, as it is there. What
+differs:
 
-- The process that was signalled stays alive until its last client has
-  disconnected, and a client that never disconnects keeps it alive. The C++
-  listening process is gone at once; what stays there are the clients' own
-  processes, under other PIDs.
+- The process that was signalled stays alive until its last client is gone.
+  The C++ listening process is gone at once; what stays there are the clients'
+  own processes, under other PIDs.
+- A connection without work for 30 seconds is closed, counted from the end of
+  its last operation, also one before the signal. A C++ session process serves
+  its client for as long as it stays connected. So a client which leaves the
+  connection alone for longer than that between two requests is cut off here,
+  and one which keeps asking more often keeps this daemon alive.
 - Whoever sends `SIGKILL` after a grace period ends the daemon and its
   clients' connections with it. The builders, in process groups of their
   own, are not ended with it and can keep running until they end. A signal
@@ -44,12 +49,14 @@ socket file is left in place, as it is there. What differs:
   There is no per-client process to signal either: the C++ daemon ends one
   client's session, with "interrupted by the user", when that session's
   process gets one of the three; here a session ends when its client
-  disconnects.
+  disconnects, or, during a stop, when it has had no work for 30 seconds.
 
 `daemon/test/differential/stop-drain.sh` runs against either daemon: a client
 with a build in flight and a second, idle connection; the signal; no new
-connection; the build's result; the daemon gone afterwards, by the signal. For
-this daemon it also checks that the process is still there while a client is.
+connection; the build's result, and further requests with pauses on the same
+connection; the daemon gone afterwards, by the signal. For this daemon it also
+checks that the process is still there while a client is.
+`daemon/test/shutdown-sigterm.sh` checks the 30 seconds.
 
 `guix processes` reads the sessions of the C++ daemon in `/proc`: a process per
 session, with the client's PID as its second argument, the lock files of its
