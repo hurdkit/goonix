@@ -78,7 +78,7 @@ foreign import ccall unsafe "goonix_make_symlink" c_make_symlink :: CString -> C
 foreign import ccall unsafe "goonix_rename" c_rename :: CString -> CString -> IO CInt
 foreign import ccall unsafe "goonix_mkdir_parents" c_mkdir_parents :: CString -> CUInt -> IO CInt
 foreign import ccall unsafe "goonix_open_lock" c_open_lock :: CString -> CInt -> IO CInt
-foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> IO CInt
+foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> CString -> IO CInt
 foreign import ccall safe "goonix_lock_shared" c_lock_shared :: CString -> CInt -> IO CInt
 foreign import ccall safe "goonix_lock_upgrade" c_lock_upgrade :: CInt -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_nonblocking" c_lock_nonblocking :: CInt -> CInt -> IO CInt
@@ -264,7 +264,7 @@ acquireExternal restore path mode = do
   fd <- withCStringBytes path (\p -> c_open_lock p 1)
   when (fd < 0) (errnoIO "cannot open file lock")
   restore (waitLock fd 1000) `onException` closeFd (Fd fd)
-  stale <- c_lock_stale fd
+  stale <- withCStringBytes path (c_lock_stale fd)
   case stale of
     0 -> pure fd
     1 -> closeFd (Fd fd) >> acquireExternal restore path mode

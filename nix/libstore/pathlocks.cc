@@ -145,7 +145,12 @@ bool PathLocks::lockPaths(const PathSet & _paths,
             struct stat st;
             if (fstat(fd, &st) == -1)
                 throw SysError(std::format("statting lock file `{}'", lockPath));
-            if (st.st_size != 0)
+            // goonix: a marked file which is still under its name was not
+            // removed, as an earlier daemon could leave it: take it.
+            struct stat named;
+            if (st.st_size != 0
+                && (stat(lockPath.c_str(), &named) == -1
+                    || named.st_dev != st.st_dev || named.st_ino != st.st_ino))
                 /* This lock file has been unlinked, so we're holding
                    a lock on a deleted file.  This means that other
                    processes may create and acquire a lock on

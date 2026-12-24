@@ -2329,6 +2329,20 @@ System: x86_64-linux~%"
       (build-derivations store (list drv))
       (valid-path? store out))))
 
+(test-assert "a marked lock file which is still there stops no build"
+  ;; As a daemon which could not remove it could leave it.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "marked-lock" '(mkdir (assoc-ref %outputs "out"))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (out  (derivation->output-path drv)))
+      (call-with-output-file (string-append out ".lock")
+        (lambda (port) (display "d" port)))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (valid-path? store out))))
+
 (test-assert "build of a missing output beside a valid one"
   (with-store store
     (let* ((bash (add-to-store store "bash" #t "sha256"

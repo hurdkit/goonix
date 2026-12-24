@@ -258,6 +258,20 @@ main = do
     lockTableSize >>= check "table empty after the kept file" . (== 0)
   putStrLn "ok 8 a lock file which cannot be deleted"
 
+  -- 9. A marked file which is still under its name is the current one: a
+  -- daemon which could not delete it could leave it so.
+  do
+    let path = BC.pack (directory ++ "/marked")
+        file = directory ++ "/marked.lock"
+    setFileMode directory 0o755
+    writeFile file "d"
+    (_, holder) <- spawn $ withPathLock path (pure ())
+    finished "the holder of a marked file under its name" holder
+    doesFileExist file >>= check "the marked file is deleted on release" . not
+    setFileMode directory 0o555
+    lockTableSize >>= check "table empty after the marked file" . (== 0)
+  putStrLn "ok 9 a marked lock file under its name"
+
   now <- descriptors
   check ("descriptors as at the start (" ++ show baseline ++ " then, " ++ show now ++ " now)") (now == baseline)
   putStrLn "lock table: PASS"
