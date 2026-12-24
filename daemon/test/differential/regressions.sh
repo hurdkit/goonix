@@ -22,6 +22,9 @@
 #   - socket-idle.sh: an idle client (sends nothing) must not freeze the daemon's
 #     other threads; readSocket must wait through the IO manager, not a raw
 #     blocking fdRead.  Compiles the daemon's Socket.hs; runs +RTS -A1m -N.
+#   - closed-connection.sh: a closed connection must not be used again under the
+#     number its descriptor had, and closing it must not wait for a client which
+#     does not read.  Compiles the daemon's Socket.hs.
 #   - offload-eof.sh: a hook that closes its output before replying must make
 #     requestOffload raise a storeError within a bounded time, not spin flooding
 #     newlines (receiveLine throws at EOF, as C++ readLine).  FAILS pre-fix.
@@ -86,6 +89,7 @@ run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
 if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run sqlite-contention bash "$here/sqlite-contention.sh" "$root"
   run socket-idle bash "$here/socket-idle.sh" "$root"
+  run closed-connection bash "$here/closed-connection.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"

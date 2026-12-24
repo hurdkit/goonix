@@ -4,6 +4,9 @@
 
 -- Accepted sockets serialize protocol frames with one mutex. A writer that
 -- is blocked on a dead peer must not leave a queue preventing disconnect.
+-- Several threads use the connection of a client, and once it is closed the
+-- number of its descriptor can name something else: the number stays in this
+-- module, and is used only while the connection cannot be closed.
 module Goonix.Store.Socket
   ( Socket
   , listenUnix
@@ -11,6 +14,7 @@ module Goonix.Store.Socket
   , acceptSocket
   , acceptSocketUnless
   , fromFd
+  , clientFromFd
   , closeSocket
   , shutdownSocket
   , readSocket
@@ -24,28 +28,65 @@ module Goonix.Store.Socket
   , setCloseOnExec
   ) where
 
-import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay, threadWaitRead, threadWaitReadSTM, threadWaitWrite)
-import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay, threadWaitReadSTM, threadWaitWriteSTM)
+import Control.Concurrent.MVar (MVar, newMVar, putMVar, takeMVar, withMVar)
 import Control.Concurrent.STM (STM, atomically, orElse)
-import Control.Exception (IOException, catch, finally, throwIO)
-import Control.Monad (forever, void)
+import Control.Exception (IOException, catch, finally, throwIO, uninterruptibleMask_)
+import Control.Monad (forever, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Foreign.C.String (CString, withCString)
-import Foreign.C.Error (Errno (..), getErrno, eAGAIN, eWOULDBLOCK, eINTR)
+import Foreign.C.Error (Errno (..), errnoToIOError, getErrno, eAGAIN, ePIPE, eWOULDBLOCK, eINTR)
 import Foreign.C.Types (CInt (..), CUInt (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
-import System.IO.Error (userError)
+import System.IO.Error (eofErrorType, mkIOError, userError)
+import GHC.Conc (closeFdWith)
 import GHC.IO.Exception (ioe_errno)
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.IO (closeFd, setFdOption, FdOption (CloseOnExec, NonBlockingRead))
 import System.Posix.IO.ByteString (fdRead, fdWrite)
 import System.Posix.Types (Fd (..))
 
-data Socket = Socket !Fd !(Maybe (MVar ()))
+-- | A descriptor and, for the connection of a client, what its users share.
+data Socket = Socket !Fd !(Maybe Connection)
+
+data Connection = Connection
+  { connectionWriter :: !(MVar ())
+    -- ^ One frame at a time.  Held while the writer waits.
+  , connectionOpen :: !(MVar Bool)
+    -- ^ Held for each system call on the descriptor, never while waiting.
+  }
+
+-- | The connection of a client, on the descriptor of its socket.
+clientFromFd :: Fd -> IO Socket
+clientFromFd fd = do
+  writer <- newMVar ()
+  open <- newMVar True
+  -- Non-blocking so that no use waits while it holds the descriptor, and so
+  -- that waits go through the IO manager instead of holding a capability.
+  setFdOption fd NonBlockingRead True
+  pure (Socket fd (Just (Connection writer open)))
+
+-- | Use the descriptor while it cannot be closed; 'Nothing' if it has been.
+-- ACTION must not wait.
+whileOpen :: Socket -> IO a -> IO (Maybe a)
+whileOpen (Socket _ Nothing) action = Just <$> action
+whileOpen (Socket _ (Just connection)) action =
+  withMVar (connectionOpen connection) $ \open ->
+    if open then Just <$> action else pure Nothing
+
+-- | Wait until the descriptor is ready or the connection is closed.  The
+-- interest is registered while it cannot be closed, so never for a number
+-- which names something else.
+await :: Socket -> (Fd -> IO (STM (), IO ())) -> IO ()
+await socket@(Socket fd _) interest =
+  whileOpen socket (interest fd) >>= mapM_ (\(ready, forget) ->
+    (atomically ready `finally` forget) `catch` \(failure :: IOException) ->
+      -- Closing the descriptor ends a wait in this way.
+      whileOpen socket (pure ()) >>= mapM_ (const (throwIO failure)))
 
 foreign import ccall unsafe "goonix_listen_unix" c_listen_unix :: CString -> IO CInt
 foreign import ccall unsafe "goonix_socket_errno" c_socket_errno :: IO CInt
@@ -91,12 +132,7 @@ acceptSocket (Socket (Fd fd) _) = do
   if client < 0 then do
     errno <- getErrno
     socketError ("cannot accept client: errno=" ++ show (case errno of Errno number -> number))
-    else do
-      lock <- newMVar ()
-      -- Non-blocking so readSocket/writeFrame can wait through the IO manager
-      -- instead of holding a capability in a raw blocking read/write.
-      setFdOption (Fd client) NonBlockingRead True
-      pure (Socket (Fd client) (Just lock))
+    else clientFromFd (Fd client)
 
 -- | Accept the next client, or return 'Nothing' as soon as @stop@ succeeds.
 -- 'acceptSocket' sits in a foreign call that nothing can interrupt, so a
@@ -111,10 +147,7 @@ acceptSocketUnless stop (Socket fd@(Fd raw) _) = do
     next = do
       client <- c_accept_ready raw
       if client >= 0
-        then do
-          lock <- newMVar ()
-          setFdOption (Fd client) NonBlockingRead True
-          pure (Just (Socket (Fd client) (Just lock)))
+        then Just <$> clientFromFd (Fd client)
         else if client == noClientWaiting
           then do
             (ready, forget) <- threadWaitReadSTM fd
@@ -128,8 +161,20 @@ acceptSocketUnless stop (Socket fd@(Fd raw) _) = do
 fromFd :: Fd -> Socket
 fromFd fd = Socket fd Nothing
 
+-- | Close, once.  Later uses find the connection gone: they do not reach
+-- whatever has the number then.  It counts as closed whatever closeFd says, for
+-- the number can be free, and another's, also when that fails.
 closeSocket :: Socket -> IO ()
-closeSocket (Socket fd _) = closeFd fd
+closeSocket socket@(Socket fd shared) = case shared of
+  Nothing -> closeFd fd
+  -- The lock is never held while waiting, so this is short, and an interrupted
+  -- close cannot leave the descriptor behind.
+  Just connection -> uninterruptibleMask_ $ do
+    -- First, so that a write which waits for a client that does not read ends.
+    shutdownSocket socket
+    open <- takeMVar (connectionOpen connection)
+    when open (closeFdWith closeFd fd)
+      `finally` putMVar (connectionOpen connection) False
 
 -- | Shut down both directions of a socket without closing its descriptor.
 -- A peer thread blocked in a read wakes with end-of-file (so its owner can
@@ -138,23 +183,23 @@ closeSocket (Socket fd _) = closeFd fd
 -- (already shut down, not connected) are ignored: the caller's intent --
 -- the peer is going away -- is already satisfied.
 shutdownSocket :: Socket -> IO ()
-shutdownSocket (Socket (Fd raw) _) = void (c_shutdown raw 2)
+shutdownSocket socket@(Socket (Fd raw) _) = void (whileOpen socket (c_shutdown raw 2))
 
 -- Read up to @size@ bytes, waiting through the GHC IO manager when the socket is
 -- non-blocking and empty.  A raw blocking fdRead would hold this thread's GHC
 -- capability until the client sends something; the next GC needs every capability
 -- to stop, so one idle client would freeze every other client and build in the
--- process.  threadWaitRead releases the capability while parked (and is
+-- process.  The wait releases the capability while parked (and is
 -- interruptible).  A blocking descriptor (e.g. an activation socket) still reads
--- directly; accepted client sockets are set non-blocking in acceptSocket.
+-- directly; the connections of clients are non-blocking (clientFromFd).  A
+-- closed connection is at its end: the error is that of a client which has gone.
 readSocket :: Socket -> Int -> IO ByteString
-readSocket (Socket fd _) size = go
+readSocket socket@(Socket fd _) size = go
   where
-    go = do
-      r <- (Just <$> fdRead fd (fromIntegral size)) `catch` wouldBlock
-      case r of
-        Just bytes -> pure bytes
-        Nothing -> threadWaitRead fd >> go
+    go = whileOpen socket ((Just <$> fdRead fd (fromIntegral size)) `catch` wouldBlock) >>= \case
+      Nothing -> ioError (mkIOError eofErrorType "readSocket" Nothing Nothing)
+      Just (Just bytes) -> pure bytes
+      Just Nothing -> await socket threadWaitReadSTM >> go
     wouldBlock :: IOException -> IO (Maybe ByteString)
     wouldBlock e
       | isWouldBlock e = pure Nothing
@@ -165,37 +210,40 @@ readSocket (Socket fd _) size = go
          || errno == Just (case eWOULDBLOCK of Errno n -> n)
 
 writeSocket :: Socket -> ByteString -> IO ()
-writeSocket (Socket fd writer) bytes = case writer of
-  Nothing -> writeFrame fd bytes
-  Just lock -> withMVar lock (const (writeFrame fd bytes))
+writeSocket socket@(Socket _ shared) bytes = case shared of
+  Nothing -> writeFrame socket bytes
+  Just connection -> withMVar (connectionWriter connection) (const (writeFrame socket bytes))
 
--- Wait for a hang-up without consuming a protocol byte. threadWaitRead is
--- managed by the GHC runtime, so killThread also stops this wait promptly.
--- If a client sends input while an operation is running, leave it queued and
--- sleep until the operation's owner stops this watcher.
+-- Wait for a hang-up without consuming a protocol byte.  The wait is the GHC
+-- runtime's, so killThread also stops it promptly.  If a client sends input
+-- while an operation is running, leave it queued and sleep until the
+-- operation's owner stops this watcher.
 waitForDisconnect :: Socket -> IO ()
-waitForDisconnect (Socket fd@(Fd raw) _) = do
-  threadWaitRead fd
-  state <- c_peek_socket raw
-  case state of
-    0 -> pure ()
-    3 -> pure ()
-    1 -> forever (threadDelay maxBound)
-    _ -> waitForDisconnect (Socket fd Nothing)
+waitForDisconnect socket@(Socket (Fd raw) _) = wait
+  where
+    wait = do
+      await socket threadWaitReadSTM
+      whileOpen socket (c_peek_socket raw) >>= \case
+        Nothing -> pure ()
+        Just 0 -> pure ()
+        Just 3 -> pure ()
+        Just 1 -> forever (threadDelay maxBound)
+        Just _ -> wait
 
 -- Write all bytes, waiting through the IO manager when a non-blocking socket's
 -- send buffer is full (a client that is not reading).  A raw blocking fdWrite
--- would hold the capability for as long as the client stalls; threadWaitWrite
--- releases it.  A blocking descriptor writes directly.
-writeFrame :: Fd -> ByteString -> IO ()
+-- would hold the capability for as long as the client stalls; the wait
+-- releases it.  A blocking descriptor writes directly.  On a closed
+-- connection the error is that of a client which has gone.
+writeFrame :: Socket -> ByteString -> IO ()
 writeFrame _ bytes | B.null bytes = pure ()
-writeFrame fd bytes = do
-  written <- (Just <$> fdWrite fd bytes) `catch` wouldBlock
-  case written of
-    Nothing -> threadWaitWrite fd >> writeFrame fd bytes
-    Just n
+writeFrame socket@(Socket fd _) bytes =
+  whileOpen socket ((Just <$> fdWrite fd bytes) `catch` wouldBlock) >>= \case
+    Nothing -> ioError (errnoToIOError "writeSocket" ePIPE Nothing Nothing)
+    Just Nothing -> await socket threadWaitWriteSTM >> writeFrame socket bytes
+    Just (Just n)
       | n == 0 -> socketError "cannot write to socket"
-      | otherwise -> writeFrame fd (B.drop (fromIntegral n) bytes)
+      | otherwise -> writeFrame socket (B.drop (fromIntegral n) bytes)
   where
     wouldBlock :: IOException -> IO (Maybe a)
     wouldBlock e

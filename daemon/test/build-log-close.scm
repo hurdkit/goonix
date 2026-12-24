@@ -71,6 +71,17 @@
       (unless (file-exists? (string-append signal "/release"))
         (usleep 50000)
         (wait)))))
+ ((string=? step "others")
+  ;; Clients which connect after the first one has gone receive nothing but the
+  ;; replies to what they ask.
+  (let* ((unasked (open-output-string))
+         (none (string-append (%store-prefix) "/" (make-string 32 #\0) "-none")))
+    (parameterize ((current-build-output-port unasked))
+      (let ((stores (map (lambda (n) (connect)) (iota 8))))
+        (do ((i 0 (+ i 1))) ((= i 10))
+          (usleep 100000)
+          (for-each (lambda (store) (valid-path? store none)) stores))))
+    (exit (string-null? (get-output-string unasked)))))
  ((string=? step "after")
   (let ((store (connect)))
     (build-derivations

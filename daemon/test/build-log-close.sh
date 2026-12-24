@@ -107,6 +107,17 @@ else
   failures=$((failures + 1))
 fi
 
+# While that process goes on writing.
+start_client others
+if wait "$client"; then
+  echo "PASS later clients receive only their own replies"
+else
+  echo "FAIL a later client receives something else"
+  tail -n 20 "$fixture/others.log" | cut -c1-200
+  failures=$((failures + 1))
+fi
+client=
+
 start_client sibling
 await "failure of the request" test -e "$fixture/signal/failed"
 closed "another goal failed" stopped "first line of stopped"
