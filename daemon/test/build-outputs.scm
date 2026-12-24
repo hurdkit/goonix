@@ -112,6 +112,51 @@
                  (set-build-options store #:use-substitutes? #f #:offload? #f)
                  (eq? #t (build drv store mode))))))
 
+;; A process of its own that builds DRV and writes what it is told to the file
+;; SAID; it exits with 0 when the build succeeds.
+(define (client-saying drv said)
+  (run-as #f (lambda ()
+               (let ((store (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
+                 (set-build-options store #:use-substitutes? #f #:offload? #f)
+                 (let ((result (call-with-output-file said
+                                 (lambda (port)
+                                   (parameterize ((current-build-output-port port))
+                                     (build drv store))))))
+                   (eq? #t result))))))
+
+;; Open for writing what the processes running the builder script NAME have as
+;; their standard output, where that is a pipe.  Return (PID . PORT) pairs.
+(define (take-logs name)
+  (filter-map
+   (lambda (pid)
+     (let* ((directory (string-append "/proc/" pid))
+            (line (false-if-exception
+                   (contents (string-append directory "/cmdline"))))
+            (file (string-append directory "/fd/1")))
+       (and line
+            (string-contains line name)
+            (let ((link (false-if-exception (readlink file))))
+              (and link (string-prefix? "pipe:" link)))
+            (let ((port (false-if-exception (open file O_WRONLY))))
+              (and port
+                   (begin (setvbuf port 'none) (cons pid port)))))))
+   (or (scandir "/proc" string->number) '())))
+
+;; #t or #f as the process PID exits with 0 or not within SECONDS, or #f when
+;; it has not ended by then.  Meanwhile write to the PORTS, when given.
+(define (ends-within pid seconds ports)
+  (let loop ((n (* seconds 20)))
+    (let ((done (waitpid pid WNOHANG)))
+      (cond ((not (zero? (car done)))
+             (if (eqv? 0 (status:exit-val (cdr done))) #t 'failed))
+            ((zero? n) #f)
+            (else
+             (for-each (lambda (port)
+                         (false-if-exception (display "." port)))
+                       (or ports '()))
+             (usleep 50000)
+             (loop (- n 1)))))))
+
 (define (store-items)
   (scandir (%store-prefix)
            (lambda (name)
@@ -426,6 +471,99 @@ echo done > \"$out\"
     (expect "it does not wait for what is left"
             (< (- (current-time) start) 60))
     (expect "the output is valid" (valid-path? store (output drv)))))
+ ;; A process which is no part of the build, this one, holds the builder's
+ ;; log: the build does not wait for it for long, and keeps the builder's
+ ;; result.  The first stranger is silent, the second writes all the time.
+ ((member case-name '("stranger" "chattering"))
+  (let* ((chattering? (string=? case-name "chattering"))
+         (drv (make (string-append "echo done > \"$out\"
+s=$SECONDS
+while [ ! -e " go " ] && [ $((SECONDS - s)) -lt 8 ]; do " (wait-on-tick) "; done\n")))
+         (said (string-append inputs "/signals/said-" case-name))
+         (building (client-saying drv said))
+         (held '()))
+    (sigaction SIGPIPE SIG_IGN)
+    (expect "the stranger takes the log while the builder runs"
+            (wait-until
+             (lambda ()
+               (set! held (take-logs (string-append "-outputs-" case-name ".sh")))
+               (pair? held))))
+    (let-go)
+    (let ((ended (ends-within building (if chattering? 100 45)
+                              (and chattering? (map cdr held)))))
+      (expect "the build does not wait for the stranger" ended)
+      ;; Then the daemon sees the end of the log after all.
+      (for-each (lambda (entry) (false-if-exception (close-port (cdr entry))))
+                held)
+      (unless ended (waitpid building))
+      (expect "the build succeeds" (eq? #t ended)))
+    (expect "the output is valid" (valid-path? store (output drv)))
+    (expect "the build log says why it ends"
+            (string-contains (contents said) "holds its log open"))
+    (expect "the daemon names who holds it"
+            (string-contains
+             (contents (string-append (getenv "GUIX_STATE_DIRECTORY")
+                                      "/../../daemon.log"))
+             (format #f " ~a (" (getpid))))))
+ ;; A client which does not read for longer than a log is waited for: what the
+ ;; builder wrote before it ended is all in the log and reaches the client, and
+ ;; nobody is said to hold the log.
+ ((string=? case-name "stopped-client")
+  (let* ((count-of-lines 6000)
+         (drv (make (string-append "echo done > \"$out\"
+while [ ! -e " go " ]; do " (wait-on-tick) "; done
+pad=$(printf '%0120d' 0)
+for ((i = 0; i < " (number->string count-of-lines) "; i++)); do
+  printf '%06d %s\\n' $i $pad
+done\n")))
+         (said (string-append inputs "/signals/said-" case-name))
+         (text (string-append inputs "/signals/log-" case-name))
+         (building (client-saying drv said))
+         (builder #f))
+    ;; The builder's pipe is made as large as can be asked for (F_SETPIPE_SZ),
+    ;; so that it can end with most of what it wrote still in there.
+    (expect "the builder runs"
+            (wait-until
+             (lambda ()
+               (let ((held (take-logs (string-append "-outputs-" case-name
+                                                     ".sh"))))
+                 (and (pair? held)
+                      (begin
+                        (fcntl (cdar held) 1031 (* 1024 1024))
+                        (for-each (lambda (entry) (close-port (cdr entry)))
+                                  held)
+                        (set! builder (caar held))
+                        #t))))))
+    (kill building SIGSTOP)
+    (let-go)
+    (expect "the builder ends while the client does not read"
+            (wait-until
+             (lambda ()
+               (not (false-if-exception
+                     (readlink (string-append "/proc/" builder "/exe")))))))
+    (let ((end (+ (current-time) 67)))
+      (let wait ()
+        (when (< (current-time) end)
+          (sleep 1)
+          (wait))))
+    (kill building SIGCONT)
+    (expect "the build succeeds" (eq? #t (ends-within building 60 #f)))
+    (let ((base (basename (derivation-file-name drv))))
+      (system (string-append "gzip -dc '" (getenv "GUIX_LOG_DIRECTORY")
+                             "/drvs/" (string-take base 2) "/"
+                             (string-drop base 2) ".gz' >'" text "'")))
+    (for-each
+     (lambda (what file)
+       (let ((all (contents file))
+             (end-of-line (string-append " " (make-string 120 #\0))))
+         (expect (string-append "every line " what)
+                 (= count-of-lines
+                    (count (lambda (line) (string-suffix? end-of-line line))
+                           (string-split all #\newline))))
+         (expect (string-append "no holder is named " what)
+                 (not (string-contains all "holds its log open")))))
+     '("is in the log" "reaches the client")
+     (list text said))))
  ;; The second output has a named pipe: the build fails.
  ((string=? case-name "pipe")
   (let* ((drv (make "\"$mkdir\" \"$out\"; printf x > \"$out/file\"

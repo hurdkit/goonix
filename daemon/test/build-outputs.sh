@@ -169,7 +169,7 @@ if test "$users" = pool; then
 fi
 
 failed=0
-cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding apart pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
+cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding apart stranger chattering stopped-client pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
 for mode in direct sandbox; do
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
@@ -194,8 +194,10 @@ for mode in direct sandbox; do
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
     sandbox:import | sandbox:new-files | sandbox:killed | sandbox:killed-waiting \
-    | sandbox:restarted | sandbox:checked | sandbox:valid)
+    | sandbox:restarted | sandbox:checked | sandbox:valid | sandbox:stopped-client)
       echo "$label: SKIP (the sandbox hides the signal)"; continue ;;
+    # A minute each time, and the sandbox does not change it.
+    sandbox:chattering) echo "$label: SKIP (shown without the sandbox)"; continue ;;
     esac
     # What becomes of a kept directory takes a client other than root.
     if test "$users:$case" = none:directory && test "$(id -u)" = 0; then

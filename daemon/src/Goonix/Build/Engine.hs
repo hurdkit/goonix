@@ -78,7 +78,7 @@ import System.Directory (findExecutable)
 import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError, isUserError)
 import GHC.IO.Exception (IOErrorType (IllegalOperation), ioe_type, ioe_errno, ioe_description)
 import Foreign.C.Error (Errno (..), ePIPE, getErrno, throwErrnoIfMinus1_)
-import Data.List (isInfixOf)
+import Data.List (intercalate, isInfixOf)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word8, Word64)
 import System.Posix.Types (Fd (..), CPid (..), CUid (..), CGid (..), FileMode)
@@ -1584,14 +1584,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   lastOutput <- getPOSIXTime >>= newIORef
   drained <- newEmptyMVar
   (admit, logPassed) <- newLogLimit settings (killBuilder childPid)
-  -- Without build users and without the sandbox, a process that has left the
-  -- builder's group is not found, and can hold the log open: what is left of
-  -- the log is waited for only for a while, from when this says.  C++ waits
-  -- for its end.
-  builderGone <- if isNothing buildUser && not sandboxed
-    then Just <$> newIORef Nothing else pure Nothing
+  -- What still holds the log when the builder and its processes are gone is
+  -- no part of the build: a process which was given the descriptor, or,
+  -- without build users and sandbox, one which left the builder's group, where
+  -- nothing finds it.  The rest of the log is waited for only for a while, from
+  -- when this says.  C++ waits for its end.
+  builderGone <- newIORef Nothing
   abandoned <- newIORef False
-  _ <- forkIO $ (copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput admit builderGone
+  _ <- forkIO $ (copyLog childPid (settingBool "multiplexed-build-output" False settings) readHandle logHandle trace lastOutput admit (Just builderGone)
     >>= writeIORef abandoned . not) `finally` putMVar drained ()
   (status, timeoutReason) <- traceHolding trace (HeldChild childPid)
     (waitForBuilder settings childPid wait lastOutput `onException` killBuilder childPid)
@@ -1600,19 +1600,26 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   -- is taken by now, so that the SIGKILL the Hurd shows for what is ended
   -- this way cannot pass for the builder's.
   endBuilderProcesses
-  mapM_ (\gone -> getPOSIXTime >>= writeIORef gone . Just) builderGone
+  getPOSIXTime >>= writeIORef builderGone . Just
   left <- readIORef processesLeft
   case left of
     Nothing -> do
       takeMVar drained `onException` hClose readHandle
-      hClose readHandle
       givenUp <- readIORef abandoned
+      -- Who it is can be asked only while our end is open.
+      holders <- if givenUp then pipeWriters readFd else pure []
+      hClose readHandle
       when givenUp $ do
-        let note = "guix-daemon: a process that outlived the builder holds its log open; no more of it is taken\n"
+        let who = if isNothing buildUser && not sandboxed
+              then "a process that outlived the builder" else "a process outside the build"
+            note = C.pack ("guix-daemon: " ++ who ++ " holds its log open; no more of it is taken\n")
+        logLine (C.pack ("guix-daemon: " ++ who ++ " holds the log of " ++ C.unpack drvPath ++ " open: "
+          ++ (if null holders then "/proc does not show which" else intercalate ", " (take 8 holders))))
         writeLog logHandle note
         traceNotice trace note `catch` \(_ :: SomeException) -> pure ()
       closeLog logHandle
-    -- What is left can keep the log open; it is closed when they let go.
+    -- What is left can keep the log open; it is closed when they let go, or
+    -- when that has taken too long.
     Just _ -> do
       _ <- forkIO (takeMVar drained >> hClose readHandle >> closeLog logHandle)
       writeIORef logHandedOver True
@@ -2273,26 +2280,40 @@ logLimitMessage settings drvPath = "building of `" ++ C.unpack drvPath
   ++ "' killed after writing more than "
   ++ show (settingInt "build-max-log-size" 0 settings) ++ " bytes of log output"
 
+-- | More than can still be on its way when a builder and its processes are
+-- gone: a pipe holds 1 MiB at most, unless a privileged process made it larger,
+-- and the daemon has read a little of it ahead.
+stillOnTheWay :: Int
+stillOnTheWay = 2 * 1024 * 1024
+
 -- | Pass what the builder writes to its log on to the log and the client,
 -- until the end of it or until ADMIT refuses a piece.  With BUILDERGONE, once
 -- that says when the builder was ended, the end is waited for only while
--- output comes, and not for long at all: False when it is given up.
+-- output comes, and not for long at all: False when it is given up.  What was
+-- written before that is all taken, however long the client makes it last.
 copyLog :: Int -> Bool -> Handle -> LogWriter -> BuildTrace -> IORef POSIXTime -> (ByteString -> IO Bool) -> Maybe (IORef (Maybe POSIXTime)) -> IO Bool
-copyLog pid multiplexed input output trace lastOutput admit builderGone = go
+copyLog pid multiplexed input output trace lastOutput admit builderGone = go 0 0
   where
-    go = do
+    -- Since the builder and its processes were gone, TAKEN is what has been
+    -- read and HELD how long it took to write that out.
+    go taken held = do
       ready <- case builderGone of
         Nothing -> pure True
         -- At the end, the read says so.
         Just _ -> hWaitForInput input 200 `catch` \(exception :: IOException) ->
           if isEOFError exception || isClosedHandle exception then pure True else throwIO exception
-      if ready then takeSome else do
-        since <- maybe (pure Nothing) readIORef builderGone
-        now <- getPOSIXTime
-        latest <- readIORef lastOutput
-        if maybe False (\gone -> now - max gone latest >= 10 || now - gone >= 60) since
-          then pure False else go
-    takeSome = do
+      since <- maybe (pure Nothing) readIORef builderGone
+      now <- getPOSIXTime
+      latest <- readIORef lastOutput
+      let givenUp gone
+            -- Something is there, and it may be theirs, left by a client which
+            -- did not read: the time it made us wait does not count, unless
+            -- more has been taken than they can have left.
+            | ready = now - gone >= 60 && (now - gone - held >= 60 || taken > stillOnTheWay)
+            | otherwise = now - max gone latest >= 10 || now - gone >= 60
+      if maybe False givenUp since then pure False
+        else if ready then takeSome taken held else go taken held
+    takeSome taken held = do
       -- The build thread closes this handle under us on client cancel
       -- (hClose in buildDerivationNow's onException path, then again after
       -- the drained wait).  A read racing that close fails IllegalOperation
@@ -2307,6 +2328,7 @@ copyLog pid multiplexed input output trace lastOutput admit builderGone = go
         getPOSIXTime >>= writeIORef lastOutput
         within <- admit bytes
         if not within then pure True else do
+          handed <- getPOSIXTime
           writeLog output bytes
           let prefix = if multiplexed
                 then "@ build-log " <> C.pack (show pid) <> " " <> C.pack (show (B.length bytes)) <> "\n"
@@ -2315,7 +2337,38 @@ copyLog pid multiplexed input output trace lastOutput admit builderGone = go
           -- the logger.  Any other trace failure propagates.
           traceOutput trace (prefix <> bytes) `catch` \(exception :: IOException) ->
             if isBrokenPipe exception then pure () else throwIO exception
-          go
+          written <- getPOSIXTime
+          since <- maybe (pure Nothing) readIORef builderGone
+          case since of
+            Nothing -> go taken held
+            Just gone -> go (taken + B.length bytes) (held + max 0 (written - max gone handed))
+
+-- | The processes which can write to the pipe behind a descriptor, each as
+-- its number and name, as far as /proc shows them.
+pipeWriters :: Fd -> IO [String]
+pipeWriters pipe = unseen [] $ do
+  inode <- Files.fileID <$> Files.getFdStatus pipe
+  let target = C.pack ("pipe:[" ++ show inode ++ "]")
+      writes directory descriptor = unseen False $ do
+        link <- Files.readSymbolicLink (directory <> "/fd/" <> descriptor)
+        if link /= target then pure False else do
+          info <- B.readFile (C.unpack (directory <> "/fdinfo/" <> descriptor))
+          -- The flags are in octal; their last two bits say how it is open.
+          pure (or [ (fromEnum (C.last value) - fromEnum '0') `mod` 4 /= 0
+                   | Just value <- map (B.stripPrefix "flags:") (C.lines info), not (B.null value) ])
+  processes <- filter (C.all (\c -> c >= '0' && c <= '9')) <$> directoryEntries "/proc"
+  fmap concat $ forM processes $ \process -> unseen [] $ do
+    let directory = "/proc/" <> process
+    holds <- directoryEntries (directory <> "/fd") >>= filterM (writes directory)
+    if null holds then pure [] else do
+      name <- unseen "?" (B.readFile (C.unpack (directory <> "/comm")))
+      -- A process chooses its own name: it must not write lines of ours.
+      let shown = [ if c >= ' ' && c <= '~' then c else '?' | c <- C.unpack (C.takeWhile (/= '\n') name) ]
+      pure [C.unpack process ++ " (" ++ shown ++ ")"]
+  where
+    -- A process which has ended, or one which may not be looked at.
+    unseen :: a -> IO a -> IO a
+    unseen none action = action `catch` \(_ :: IOException) -> pure none
 
 -- | The handle was closed under the reader (hGetBufSome's IllegalOperation
 -- on a closed handle; GHC words it "handle is closed" or "handle is not
