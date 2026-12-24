@@ -35,6 +35,10 @@
              (sqlite3)
              (srfi srfi-1) (srfi srfi-34) (srfi srfi-35))
 
+;; A write to a connection that the daemon closed has to fail with EPIPE, not
+;; end this program, whatever it was started by.
+(sigaction SIGPIPE SIG_IGN)
+
 ;; The errnos that mean the daemon connection is gone: a stopping daemon
 ;; closes the socket of an idle session, so the next write or read fails
 ;; with one of these (Broken pipe on the store connection after SIGTERM).

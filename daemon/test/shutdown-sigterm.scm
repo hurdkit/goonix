@@ -25,6 +25,9 @@
                        #:max-build-jobs 2)
     s))
 (%graft? #f)
+;; The probe of the idle role writes to a connection that the daemon closes:
+;; the write has to fail, not end this program, whatever it was started by.
+(sigaction SIGPIPE SIG_IGN)
 (case (string->symbol role)
   ((idle)
    (define s (open-test))
