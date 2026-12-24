@@ -745,11 +745,20 @@ system mounts, etc.  This is similar to the 'sysvinit' target in systemd."
 
                    (kill -1 SIGTERM)
                    (sleep #$grace-delay)
-                   (kill -1 SIGKILL)
+                   ;; goonix: the Hurd's 'kill' fails with ESRCH when TERM has
+                   ;; left no process to signal.
+                   (if (string-contains %host-type "linux")
+                       (kill -1 SIGKILL)
+                       (false-if-exception (kill -1 SIGKILL)))
 
                    (let wait ()
                      (let ((pids (processes)))
-                       (unless (equal? '(1) pids)
+                       ;; goonix: no wait on the Hurd.  /proc lists the servers
+                       ;; and translators too, which stay, and SIGKILL is
+                       ;; 'task_terminate' there, which GNU Mach completes
+                       ;; before 'kill' returns.
+                       (unless (or (equal? '(1) pids)
+                                   (not (string-contains %host-type "linux")))
                          (format #t "waiting for process termination\
  (processes left: ~s)~%"
                                  pids)
