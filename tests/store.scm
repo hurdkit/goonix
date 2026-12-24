@@ -2231,6 +2231,48 @@ System: x86_64-linux~%"
            (name  (derivation->output-path (make ""))))
       (check-and-repair store (make name)))))
 
+(test-assert "check and repair, output is a directory"
+  ;; A finished directory is read-only, and a daemon which is not root cannot
+  ;; move one out of the sandbox without making it writable.
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (md   (add-to-store store "mkdir" #t "sha256"
+                               (search-bootstrap-binary "mkdir"
+                                                        (%current-system))))
+           (drv  (derivation store "a-directory" bash
+                             '("-c" "\"$md\" \"$out\" && printf %s \"$text\" > \"$out/file\"")
+                             #:sources (list bash md)
+                             #:env-vars `(("md" . ,md)
+                                          ("text" . ,(random-text))))))
+      (check-and-repair store drv))))
+
+(test-assert "check and keep a directory output which differs"
+  (with-store store
+    (let* ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        (%current-system))))
+           (md   (add-to-store store "mkdir" #t "sha256"
+                               (search-bootstrap-binary "mkdir"
+                                                        (%current-system))))
+           (drv  (derivation store "a-changing-directory" bash
+                             '("-c" "\"$md\" \"$out\" && printf %s \"$RANDOM$RANDOM$RANDOM\" > \"$out/file\"")
+                             #:sources (list bash md)
+                             #:env-vars `(("md" . ,md)
+                                          ("text" . ,(random-text)))))
+           (kept (string-append (derivation->output-path drv) "-check")))
+      (set-build-options store #:use-substitutes? #f)
+      (build-derivations store (list drv))
+      (set-build-options store #:use-substitutes? #f #:keep-failed? #t)
+      (guard (c ((store-protocol-error? c)
+                 (pk 'refused (store-protocol-error-message c))
+                 (and (string-contains (store-protocol-error-message c)
+                                       "may not be deterministic")
+                      (file-exists? (string-append kept "/file")))))
+        (build-derivations store (list drv) (build-mode check))
+        #f))))
+
 (test-assert "build of a missing output beside a valid one"
   (with-store store
     (let* ((bash (add-to-store store "bash" #t "sha256"

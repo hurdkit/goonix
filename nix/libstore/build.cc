@@ -1325,6 +1325,22 @@ void DerivationGoal::tryToBuild()
 }
 
 
+// goonix: rename() of a store item into another directory.  A directory has
+// to be writable for that, and a finished output is not.
+static int renameStoreItem(const Path & from, const Path & to)
+{
+    struct stat st;
+    if (lstat(from.c_str(), &st) == -1 || !S_ISDIR(st.st_mode))
+        return rename(from.c_str(), to.c_str());
+    if (chmod(from.c_str(), st.st_mode | S_IWUSR) == -1) return -1;
+    int res = rename(from.c_str(), to.c_str());
+    int error = errno;
+    if (chmod((res == 0 ? to : from).c_str(), st.st_mode) == -1) return -1;
+    errno = error;
+    return res;
+}
+
+
 void replaceValidPath(const Path & storePath, const Path tmpPath)
 {
     /* We can't atomically replace storePath (the original) with
@@ -1334,7 +1350,7 @@ void replaceValidPath(const Path & storePath, const Path tmpPath)
     Path oldPath = std::format("{}.old-{}-{}", storePath, getpid(), rand());
     if (pathExists(storePath))
         rename(storePath.c_str(), oldPath.c_str());
-    if (rename(tmpPath.c_str(), storePath.c_str()) == -1)
+    if (renameStoreItem(tmpPath, storePath) == -1) // goonix
         throw SysError(std::format("moving `{}' to `{}'", tmpPath, storePath));
     if (pathExists(oldPath))
         deletePath(oldPath);
@@ -3322,7 +3338,7 @@ void DerivationGoal::registerOutputs()
                 if (settings.keepFailed) {
                     Path dst = path + checkSuffix;
                     if (pathExists(dst)) deletePath(dst);
-                    if (rename(actualPath.c_str(), dst.c_str()))
+                    if (renameStoreItem(actualPath, dst)) // goonix
                         throw SysError(std::format("renaming `{}' to `{}'", actualPath, dst));
                     throw Error(std::format("derivation `{}' may not be deterministic: output `{}' differs from `{}'",
                         drvPath, path, dst));
