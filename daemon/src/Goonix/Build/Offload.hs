@@ -17,7 +17,7 @@ module Goonix.Build.Offload
   ) where
 
 import Control.Concurrent (forkFinally, forkIO)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, newMVar, putMVar, takeMVar)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, newMVar, putMVar, takeMVar, withMVar)
 import Control.Exception (IOException, SomeException, bracketOnError, catch, throwIO, finally, uninterruptibleMask_)
 import Control.Concurrent.STM (atomically)
 import Control.Monad (forM_, unless)
@@ -31,7 +31,7 @@ import Goonix.Store.Files (createPipeCloseOnExec)
 import System.IO (Handle, hClose, hFlush)
 import System.IO.Error (isEOFError)
 import System.Posix.IO.ByteString (closeFd, fdToHandle, setFdOption, FdOption (NonBlockingRead), fdRead)
-import GHC.Conc (threadWaitReadSTM)
+import GHC.Conc (closeFdWith, threadWaitReadSTM)
 import GHC.IO.Exception (ioe_errno)
 import Foreign.C.Error (eAGAIN, eWOULDBLOCK, Errno (..))
 import System.Posix.Process (ProcessStatus (Exited, Terminated, Stopped))
@@ -126,7 +126,7 @@ finishOffload :: Hook -> (ByteString -> IO ()) -> (ByteString -> IO ()) -> IO He
 finishOffload hook emit emitBuild = do
   agentDrained <- newEmptyMVar
   builderDrained <- newEmptyMVar
-  _ <- forkFinally (drainFd (hookOutputFd hook)) (putMVar agentDrained)
+  _ <- forkFinally drainOutput (putMVar agentDrained)
   _ <- forkFinally (drain (hookBuilder hook)) (putMVar builderDrained)
   status <- waitProcessStatusNonBlocking (hookPid hook)
   agentResult <- takeMVar agentDrained
@@ -151,9 +151,9 @@ finishOffload hook emit emitBuild = do
     -- returned, and the build hung — the very deadlock this drain prevents.  Wait
     -- through the IO manager on EAGAIN/EWOULDBLOCK (finally-unregister, as
     -- receiveLine) and read again; only a 0-byte read is EOF.
-    drainFd fd = do
-      bytes <- readSomeNonBlocking fd 32768
-      unless (B.null bytes) $ emit bytes >> drainFd fd
+    drainOutput = do
+      bytes <- readOutput hook 32768
+      unless (B.null bytes) $ emit bytes >> drainOutput
 
 -- | Kill a helper and reap it.  It cannot be left half done: a second caller
 -- would wait for ever, and the process would stay as a zombie.
@@ -165,7 +165,10 @@ stopHook hook = uninterruptibleMask_ $ do
     -- nothing below waits for the helper.
     signalProcessGroup sigKILL (hookPid hook) `catchAny` pure ()
     closeIgnore (hookInput hook)
-    closeFd (hookOutputFd hook) `catchAny` pure ()
+    -- finishOffload's reader of this one may still be there, if its wait was
+    -- abandoned.  A close which wakes it, under the lock it reads under: the
+    -- number may be another's next.
+    closeFdWith closeFd (hookOutputFd hook) `catchAny` pure ()
     -- finishOffload's reader of this one holds the handle until it sees the
     -- end, which a process outside the group could put off: not waited for.
     _ <- forkIO (closeIgnore (hookBuilder hook))
@@ -195,9 +198,8 @@ sendLine hook line = do
 receiveLine :: Hook -> IO ByteString
 receiveLine hook = go []
   where
-    fd = hookOutputFd hook
     go acc = do
-      byte <- readSomeNonBlocking fd 1
+      byte <- readOutput hook 1
       if B.null byte
         then throwIO (storeError "offload hook closed its output")
         else case C.head byte of
@@ -207,30 +209,41 @@ receiveLine hook = go []
 fdNumber :: Fd -> CInt
 fdNumber (Fd fd) = fd
 
--- | Read up to n bytes from a NON-BLOCKING fd through the GHC IO manager.
--- EAGAIN/EWOULDBLOCK (the pipe is momentarily empty) is NOT EOF: wait with
--- threadWaitReadSTM (finally-unregister) and read again, releasing the capability
--- while parked.  EOF is reported by fdRead as an IOException with isEOFError (it
--- does NOT return an empty ByteString), so catch it and return B.empty — the
--- caller decides what EOF means (receiveLine: the hook died; drainFd: done).  Any
--- other error propagates.
-readSomeNonBlocking :: Fd -> ByteCount -> IO ByteString
-readSomeNonBlocking fd n = go
+-- | Read up to n bytes of the hook's output, whose descriptor is non-blocking,
+-- through the GHC IO manager.  EAGAIN/EWOULDBLOCK (the pipe is momentarily
+-- empty) is NOT EOF: wait with threadWaitReadSTM (finally-unregister) and read
+-- again, releasing the capability while parked.  EOF is reported by fdRead as an
+-- IOException with isEOFError (it does NOT return an empty ByteString), so catch
+-- it and return B.empty — the caller decides what EOF means (receiveLine: the
+-- hook died; finishOffload: done).  Any other error propagates.
+--
+-- The number is read and waited for only while the hook is not stopped, under
+-- the lock of stopHook, which closes it: the reader in finishOffload outlives a
+-- wait which is abandoned, and the number may then name something else.  A
+-- stopped hook is at its end.
+readOutput :: Hook -> ByteCount -> IO ByteString
+readOutput hook n = go
   where
-    go = do
-      r <- (Just <$> fdRead fd n) `catch` handle
-      case r of
-        Just bytes -> pure bytes
-        Nothing -> do
-          (wait, unregister) <- threadWaitReadSTM fd
-          atomically wait `finally` unregister
-          go
+    fd = hookOutputFd hook
+    -- ACTION must not wait.
+    whileRunning :: IO a -> IO (Maybe a)
+    whileRunning action = withMVar (hookStopped hook) $ \stopped ->
+      if stopped then pure Nothing else Just <$> action
+    go = whileRunning ((Just <$> fdRead fd n) `catch` handle) >>= \case
+      Nothing -> pure B.empty
+      Just (Just bytes) -> pure bytes
+      Just Nothing -> do
+        whileRunning (threadWaitReadSTM fd) >>= mapM_ (\(wait, unregister) ->
+          (atomically wait `finally` unregister) `catch` \(failure :: IOException) ->
+            -- Closing the descriptor ends a wait in this way.
+            whileRunning (pure ()) >>= mapM_ (const (throwIO failure)))
+        go
     handle :: IOException -> IO (Maybe ByteString)
     handle e
       | isEOFError e = pure (Just B.empty)
       | let errno = ioe_errno e
-      , errno == Just (case eAGAIN of Errno n -> n)
-        || errno == Just (case eWOULDBLOCK of Errno n -> n) = pure Nothing
+      , errno == Just (case eAGAIN of Errno n' -> n')
+        || errno == Just (case eWOULDBLOCK of Errno n' -> n') = pure Nothing
       | otherwise = throwIO e
 
 closeIgnore :: Handle -> IO ()

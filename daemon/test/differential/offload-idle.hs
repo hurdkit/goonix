@@ -16,7 +16,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar)
 import Control.Exception (IOException, catch)
 import Control.Monad (unless)
 import qualified Data.ByteString as B
@@ -54,7 +54,7 @@ main = do
   setFdOption outFd NonBlockingRead True
   -- Match production: the output stays a RAW fd (no fdToHandle); receiveLine reads
   -- hookOutputFd via fdRead + threadWaitReadSTM.  A dummy Handle fills hookInput.
-  stopped <- newEmptyMVar
+  stopped <- newMVar False
   let hook = Hook { hookInput = stdin, hookOutputFd = outFd
                   , hookBuilder = stdin, hookPid = 0, hookStopped = stopped }
   ready <- newEmptyMVar
