@@ -282,6 +282,13 @@ files embedded in the derivation (`__files`) as well; this daemon writes them
 as the derivation has them.  Only a fixed output's embedded file can hold the
 path of its own output, so no other derivation can see the difference.
 
+## Putting a rebuilt item in place
+
+Both daemons leave the item where it was when the result of a repair cannot
+take its place.  The C++ daemon renames a finished output out of the chroot,
+and makes a directory writable for that; this daemon copies outputs out of the
+sandbox.
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,

@@ -1325,19 +1325,24 @@ void DerivationGoal::tryToBuild()
 }
 
 
-// goonix: rename() of a store item into another directory.  A directory has
-// to be writable for that, and a finished output is not.
+// goonix: rename() of a store item into another directory.  A directory has to
+// be writable for that, and a finished output is not.  A directory that cannot
+// be made read-only again is an error of its own: the item has moved then.
 static int renameStoreItem(const Path & from, const Path & to)
 {
     struct stat st;
     if (lstat(from.c_str(), &st) == -1 || !S_ISDIR(st.st_mode))
         return rename(from.c_str(), to.c_str());
     if (chmod(from.c_str(), st.st_mode | S_IWUSR) == -1) return -1;
-    int res = rename(from.c_str(), to.c_str());
-    int error = errno;
-    if (chmod((res == 0 ? to : from).c_str(), st.st_mode) == -1) return -1;
-    errno = error;
-    return res;
+    if (rename(from.c_str(), to.c_str()) == -1) {
+        int error = errno;
+        chmod(from.c_str(), st.st_mode);
+        errno = error;
+        return -1;
+    }
+    if (chmod(to.c_str(), st.st_mode) == -1)
+        throw SysError(std::format("restoring the permissions of `{}'", to));
+    return 0;
 }
 
 
@@ -1348,10 +1353,17 @@ void replaceValidPath(const Path & storePath, const Path tmpPath)
        way first.  We'd better not be interrupted here, because if
        we're repairing (say) Glibc, we end up with a broken system. */
     Path oldPath = std::format("{}.old-{}-{}", storePath, getpid(), rand());
-    if (pathExists(storePath))
-        rename(storePath.c_str(), oldPath.c_str());
-    if (renameStoreItem(tmpPath, storePath) == -1) // goonix
-        throw SysError(std::format("moving `{}' to `{}'", tmpPath, storePath));
+    // goonix: a replacement which fails leaves the old item where it was.
+    if (pathExists(storePath) && rename(storePath.c_str(), oldPath.c_str()) == -1)
+        throw SysError(std::format("moving `{}' out of the way", storePath));
+    if (renameStoreItem(tmpPath, storePath) == -1) {
+        int error = errno;
+        string left;
+        if (pathExists(oldPath) && rename(oldPath.c_str(), storePath.c_str()) == -1)
+            left = std::format("; the old item is left at `{}'", oldPath);
+        errno = error;
+        throw SysError(std::format("moving `{}' to `{}'{}", tmpPath, storePath, left));
+    }
     if (pathExists(oldPath))
         deletePath(oldPath);
 }

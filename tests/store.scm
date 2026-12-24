@@ -2273,6 +2273,36 @@ System: x86_64-linux~%"
         (build-derivations store (list drv) (build-mode check))
         #f))))
 
+(test-assert "a repair which cannot put its result in place keeps the item"
+  ;; With seven build cores the builder leaves the directory it builds in not
+  ;; writable, so that nothing can be renamed out of it.
+  (with-store store
+    (let* ((drv  (build-expression->derivation
+                  store "cannot-be-moved"
+                  '(let ((out (assoc-ref %outputs "out")))
+                     (mkdir out)
+                     (call-with-output-file (string-append out "/file")
+                       (lambda (port) (display "built" port)))
+                     (when (equal? "7" (getenv "NIX_BUILD_CORES"))
+                       (chmod (dirname out) #o555)))
+                  #:guile-for-build
+                  (package-derivation store %bootstrap-guile (%current-system))))
+           (item (derivation->output-path drv))
+           (mode (stat:perms (stat (%store-prefix)))))
+      (set-build-options store #:use-substitutes? #f #:build-cores 1)
+      (build-derivations store (list drv))
+      (damage item)
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (guard (c ((store-protocol-error? c) #t))
+            (with-store other
+              (set-build-options other #:use-substitutes? #f #:build-cores 7)
+              (build-derivations other (list drv) (build-mode repair)))))
+        ;; Without a sandbox that directory is the store itself.
+        (lambda () (chmod (%store-prefix) mode)))
+      (file-exists? (string-append item "/file")))))
+
 (test-assert "build of a missing output beside a valid one"
   (with-store store
     (let* ((bash (add-to-store store "bash" #t "sha256"
