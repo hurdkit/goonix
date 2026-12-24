@@ -54,7 +54,7 @@ await() { # what test...
     sleep .05
   done
   echo "FAIL no $what"
-  tail -20 "$fixture"/*.log
+  tail -n 20 "$fixture"/*.log | cut -c1-200
   exit 1
 }
 failures=0
