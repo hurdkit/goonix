@@ -2304,19 +2304,21 @@ System: x86_64-linux~%"
       (file-exists? (string-append item "/file")))))
 
 (test-assert "a lock file which cannot be removed stops no later build"
-  ;; Without a sandbox the builder leaves the store itself not writable, so
-  ;; that the lock file of its output stays.
+  ;; With seven build cores the builder leaves the directory it builds in not
+  ;; writable.  Without a sandbox that is the store itself, and the lock file
+  ;; of its output stays.
   (with-store store
     (let* ((drv  (build-expression->derivation
                   store "lock-stays"
                   '(let ((out (assoc-ref %outputs "out")))
                      (mkdir out)
-                     (chmod (dirname out) #o555))
+                     (when (equal? "7" (getenv "NIX_BUILD_CORES"))
+                       (chmod (dirname out) #o555)))
                   #:guile-for-build
                   (package-derivation store %bootstrap-guile (%current-system))))
            (out  (derivation->output-path drv))
            (mode (stat:perms (stat (%store-prefix)))))
-      (set-build-options store #:use-substitutes? #f)
+      (set-build-options store #:use-substitutes? #f #:build-cores 7)
       (dynamic-wind
         (const #t)
         (lambda ()
@@ -2326,6 +2328,7 @@ System: x86_64-linux~%"
       ;; Make the daemon take the lock of that output again.
       (when (valid-path? store out)
         (delete-paths store (list out)))
+      (set-build-options store #:use-substitutes? #f #:build-cores 1)
       (build-derivations store (list drv))
       (valid-path? store out))))
 
