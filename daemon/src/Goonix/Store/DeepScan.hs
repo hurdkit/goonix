@@ -16,12 +16,14 @@ import Control.Exception (SomeException, bracket, catch, evaluate, onException, 
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
+import Foreign.C.Error (Errno (..), getErrno)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CUInt (..))
 import Foreign.Marshal.Array (withArray0)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek)
+import Goonix.Failure (ownFailure)
 import Goonix.Store.Settings (Settings, setting, settingBool, settingInt)
 import Goonix.Store.Files (createPipeCloseOnExec)
 import qualified Goonix.Config as Config
@@ -110,7 +112,9 @@ spawn helper tree tokens (Fd writeFd) buildUid buildGid =
           result <- c_spawn_deep_scan helper' tree' tokens' (fromIntegral (length tokens))
                       writeFd buildUid buildGid pidPointer
           if result < 0
-            then ioError (userError "cannot spawn deep CA scan helper")
+            then do
+              Errno number <- getErrno
+              ioError (ownFailure number ("cannot spawn deep CA scan helper: errno=" ++ show number))
             else fromIntegral <$> peek pidPointer
 
 withCStringArray :: [B.ByteString] -> (Ptr CString -> IO a) -> IO a

@@ -300,6 +300,7 @@ EXTRA_DIST += \
   daemon/test/request-errors.sh daemon/test/request-errors.scm \
   daemon/test/accept-backlog.sh daemon/test/accept-backlog.scm \
   daemon/test/accept-errors.sh daemon/test/accept-errors.scm \
+  daemon/test/own-failures.sh daemon/test/own-failures.scm \
   daemon/test/client-profile.sh daemon/test/client-profile.scm \
   daemon/test/schema-version.sh daemon/test/schema-version.scm \
   daemon/test/homeless-shelter.sh daemon/test/homeless-shelter.scm \

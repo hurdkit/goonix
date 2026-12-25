@@ -4,11 +4,16 @@
 module Goonix.Failure
   ( failureText
   , logLine
+  , ownFailure
+  , isOwnFailure
   ) where
 
 import Control.Exception (Exception (displayException), SomeException (..))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C
+import Data.Maybe (isJust)
+import Foreign.C.Types (CInt)
+import GHC.IO.Exception (IOException (..))
 import System.IO (stderr)
 
 -- | The text of what was thrown, as C++ prints it (@what()@): the message
@@ -16,6 +21,17 @@ import System.IO (stderr)
 -- never to be had by 'show'.  An IOError keeps its usual text.
 failureText :: SomeException -> ByteString
 failureText (SomeException exception) = C.pack (displayException exception)
+
+-- | A failure of what the daemon works with, a system call or the database,
+-- worded as 'userError' words it.  The number, that of errno or 0 where there
+-- is none, tells it from a judgement of what was looked at: C++ raises
+-- SysError and SQLiteError there, which are no BuildError, so nothing of a
+-- build is remembered for one.
+ownFailure :: CInt -> String -> IOException
+ownFailure number text = (userError text) { ioe_errno = Just number }
+
+isOwnFailure :: IOException -> Bool
+isOwnFailure = isJust . ioe_errno
 
 -- | Say a line on standard error, in one write: neither another writer's line
 -- nor the end of the process can then fall inside it.  The handle is not

@@ -37,6 +37,7 @@ import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
 import Control.Monad (unless, when)
 import Data.ByteString (ByteString)
+import Goonix.Failure (ownFailure)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Int (Int64)
@@ -190,7 +191,7 @@ openDatabase flags path = do
         lock <- newTVarIO Nothing
         databaseError (Database handle lock)
       _ <- if handle == nullPtr then pure 0 else c_close handle
-      throwIO (userError message)
+      throwIO (ownFailure 0 message)
     else do
       lock <- newTVarIO Nothing
       let db = Database handle lock
@@ -279,7 +280,7 @@ prepare database@(Database handle lock) sql = withDatabaseLock database $
       c_prepare handle text (fromIntegral len) statement nullPtr
     pointer <- peek statement
     if result /= 0 || pointer == nullPtr
-      then databaseError database >>= \message -> throwIO (userError ("SQLite prepare `" ++ C.unpack sql ++ "': " ++ message))
+      then databaseError database >>= \message -> throwIO (ownFailure 0 ("SQLite prepare `" ++ C.unpack sql ++ "': " ++ message))
       else pure (Statement sql pointer lock)
 
 closeStatement :: Statement -> IO ()
@@ -316,7 +317,7 @@ query database statement values = withDatabaseLock database $ do
           rows (Statement sql handle lock) (row:acc)
         101 -> pure (reverse acc)
         _ | result == 5 || result == 6 -> throwIO (DatabaseBusy ("SQLite step `" ++ C.unpack sql ++ "': database is busy"))
-          | otherwise -> databaseError database >>= \message -> throwIO (userError ("SQLite step `" ++ C.unpack sql ++ "': " ++ message))
+          | otherwise -> databaseError database >>= \message -> throwIO (ownFailure 0 ("SQLite step `" ++ C.unpack sql ++ "': " ++ message))
 
 column :: Ptr () -> CInt -> IO Value
 column statement index = do
@@ -328,7 +329,7 @@ column statement index = do
       pointer <- c_column_blob statement index
       size <- c_column_bytes statement index
       if size < 0 || (size > 0 && pointer == nullPtr)
-        then throwIO (userError "invalid SQLite column value")
+        then throwIO (ownFailure 0 "invalid SQLite column value")
         else Bytes <$> B.packCStringLen (castPtr pointer, fromIntegral size)
 
 queryValues :: Database -> ByteString -> [Value] -> IO [[Value]]
@@ -350,7 +351,7 @@ statementPtr (Statement _ pointer _) = pointer
 check :: Database -> CInt -> IO ()
 check database result
   | result == 0 = pure ()
-  | otherwise = databaseError database >>= throwIO . userError
+  | otherwise = databaseError database >>= throwIO . ownFailure 0
 
 databaseError :: Database -> IO String
 databaseError (Database handle _) = do

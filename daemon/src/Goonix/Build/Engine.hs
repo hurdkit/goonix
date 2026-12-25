@@ -52,7 +52,7 @@ import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
-import Goonix.Failure (failureText, logLine)
+import Goonix.Failure (failureText, isOwnFailure, logLine)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -1803,9 +1803,11 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
           (not (isFixedOutput drv) && not full) False (not full)
   where
     -- What the daemon's own checks of a build's outputs raise: StoreError, or
-    -- userError from the modules that have no store error.
+    -- userError from the modules that have no store error.  A userError which
+    -- is a failure of a system call or of the database judges nothing.
     isRejection exception = isJust (fromException exception :: Maybe StoreError)
-      || maybe False isUserError (fromException exception)
+      || maybe False (\failure -> isUserError failure && not (isOwnFailure failure))
+           (fromException exception)
     rejection exception = case fromException exception of
       Just (StoreError message _) -> C.unpack message
       Nothing -> maybe (C.unpack (failureText exception)) ioeGetErrorString (fromException exception)

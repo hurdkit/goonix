@@ -73,6 +73,7 @@ import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable (peek, peekElemOff, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
+import Goonix.Failure (ownFailure)
 import Goonix.Store.Open (pathExists)
 import Goonix.Store.Nar (Nar (..), hashNar)
 import Goonix.Store.Base32 (encodeBase32)
@@ -950,4 +951,4 @@ checkIO message action = do
 errnoIO :: String -> IO a
 errnoIO message = do
   Errno number <- getErrno
-  ioError (userError (message ++ ": errno=" ++ show number))
+  ioError (ownFailure number (message ++ ": errno=" ++ show number))
