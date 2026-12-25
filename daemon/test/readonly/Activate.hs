@@ -1,14 +1,18 @@
 {-# LANGUAGE GHC2024 #-}
 {-# LANGUAGE StrictData #-}
 module Main where
-import Control.Monad (when)
-import Network.Socket
+import Control.Monad (void, when)
+import Foreign.C.String (CString, withCString)
+import Foreign.C.Types (CInt (..))
 import System.Environment (getArgs, setEnv)
 import System.Posix.Process (executeFile, getProcessID)
 import System.Posix.IO (setFdOption, FdOption (..), dupTo)
 import System.Posix.Types (Fd (..))
-import System.Directory (createDirectoryIfMissing, removeFile)
-import System.Posix.Files (fileExist)
+
+-- The daemon's own: the directory made, what was at the path removed, a socket
+-- bound and listening.
+foreign import ccall safe "goonix_listen_unix" c_listen_unix :: CString -> IO CInt
+
 main :: IO ()
 main = getArgs >>= \case
   [socketPath, daemon, store, db] -> activate socketPath daemon store db
@@ -16,16 +20,9 @@ main = getArgs >>= \case
 
 activate :: FilePath -> FilePath -> FilePath -> FilePath -> IO ()
 activate socketPath daemon store db = do
-  createDirectoryIfMissing True (reverse (dropWhile (/= '/') (reverse socketPath)))
-  exists <- fileExist socketPath
-  if exists then removeFile socketPath else pure ()
-  listener <- socket AF_UNIX Stream defaultProtocol
-  bind listener (SockAddrUnix socketPath)
-  listen listener 16
-  fd <- socketToFd listener
-  when (fd /= 3) $ do
-    _ <- dupTo (Fd fd) (Fd 3)
-    pure ()
+  fd <- withCString socketPath c_listen_unix
+  when (fd < 0) $ error ("cannot listen on " ++ socketPath)
+  when (fd /= 3) $ void (dupTo (Fd fd) (Fd 3))
   setFdOption (Fd 3) CloseOnExec False
   pid <- getProcessID
   setEnv "LISTEN_PID" (show pid)

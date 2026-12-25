@@ -175,6 +175,7 @@ EXTRA_DIST += \
   daemon/test/formats/Main.hs daemon/test/properties/Main.hs \
   daemon/test/archive-import/Main.hs \
   daemon/test/readonly/RawClient.hs daemon/test/readonly/Activate.hs \
+  daemon/test/readonly/connect.c \
   daemon/test/differential/prepare-write-fixture.sh \
   daemon/test/differential/write.sh \
   daemon/test/differential/write-probe.scm \
@@ -182,7 +183,13 @@ EXTRA_DIST += \
   daemon/test/differential/build.sh \
   daemon/test/differential/prepare-readonly-fixture.sh \
   daemon/test/differential/read-only.sh daemon/test/differential/transports.sh \
-  daemon/test/differential/guix-readonly.sh \
+  daemon/test/differential/archive.sh daemon/test/differential/archive-check.scm \
+  daemon/test/differential/collector-inuse.sh daemon/test/differential/collector-seed.scm \
+  daemon/test/differential/collector-watch.scm daemon/test/differential/collector-client.scm \
+  daemon/test/differential/collector-resp-client.scm \
+  daemon/test/differential/collector-check.scm \
+  daemon/test/differential/fresh-store.sh daemon/test/differential/optimise-probe.scm \
+  daemon/test/build-slots.sh daemon/test/build-slots.scm \
   daemon/test/differential/socket-startup.sh \
   daemon/test/differential/error-text.sh daemon/test/differential/error-text.scm \
   daemon/test/differential/stale-socket.c daemon/test/differential/socket-connect.c \

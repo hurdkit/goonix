@@ -213,11 +213,12 @@ executable goonix-readonly-probe
     import: warnings
     hs-source-dirs: test/readonly
     main-is: RawClient.hs
+    c-sources: test/readonly/connect.c
     ghc-options: -threaded -rtsopts -with-rtsopts=-N
     build-depends:
         base,
         bytestring,
-        network,
+        unix,
         guix-daemon-hs
 
 executable goonix-activation-probe
@@ -227,7 +228,5 @@ executable goonix-activation-probe
     ghc-options: -threaded -rtsopts -with-rtsopts=-N
     build-depends:
         base,
-        network,
         unix,
-        directory,
         guix-daemon-hs

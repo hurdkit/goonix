@@ -62,7 +62,8 @@
 #
 # Usage: regressions.sh [TREE]
 set -uo pipefail
-root=${1:-$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)}
+# Absolute, for every test below: make gives a relative one.
+root=$(CDPATH= cd -- "${1:-$(dirname "$0")/../../..}" && pwd)
 here="$root/daemon/test/differential"
 # A run of one test file (daemon/test/gate-file.sh) reaches this through
 # check-local.
@@ -132,6 +133,17 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
   run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
   run build-log-close bash "$root/daemon/test/build-log-close.sh"
+  for scenario in valid-first waiter-free owner-gone lock-held zero-limit; do
+    run "build-slots-$scenario" env HS_BUILD_SLOTS_SCENARIO=$scenario \
+      bash "$root/daemon/test/build-slots.sh" "$root/.scratch/build-slots-$scenario"
+  done
+  run archive bash "$here/archive.sh"
+  run build-failure bash "$here/build-failure.sh"
+  run daemon-options bash "$here/daemon-options.sh" "$root/.scratch/daemon-options" "$root/guix-daemon"
+  run collector-inuse bash "$here/collector-inuse.sh" "$root/guix-daemon"
+  run read-only bash "$here/read-only.sh"
+  run transports bash "$here/transports.sh"
+  run optimise-probe bash "$here/fresh-store.sh" "$here/optimise-probe.scm"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi
