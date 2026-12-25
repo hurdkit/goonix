@@ -12,7 +12,7 @@ cleanup() {
   status=$?
   trap - EXIT
   rm -f "$fixture/hold-lock"
-  for name in x y z v w; do test -e "$fixture/release-$name" || touch "$fixture/release-$name"; done
+  for name in x y z v w u; do test -e "$fixture/release-$name" || touch "$fixture/release-$name"; done
   exec 9>&- 2>/dev/null || true
   if test -n "$pid"; then goonix_stop_capped "$pid" "$scope"; fi
   if test "$status" -ne 0; then cp -a "$fixture" "$out/fixture"; fi
