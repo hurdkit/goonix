@@ -29,6 +29,14 @@ clear_away() { # DIRECTORY
   if test -e "$1"; then chmod -R u+rwX "$1" 2>/dev/null || true; rm -rf "$1"; fi
 }
 
+# Only the Haskell daemon counts its work.  Another one is told by what it
+# holds: a program in machine code without that runtime.  Anything else is run,
+# and fails if nothing is counted.
+if test "$(head -c 4 "$daemon")" = $'\177ELF' && ! grep -qa 'GHC RTS' "$daemon"; then
+  echo 'SKIP: upload-work (not the Haskell daemon)'
+  exit 77
+fi
+
 clear_away "$work"
 mkdir -p "$work"
 allocated=() # MiB
@@ -64,9 +72,9 @@ for entries in 256 512; do
   fi
   count=$(awk '/\(Gen: *[0-9]+\)/ { total += $1 } END { printf "%.0f", total / 1048576 }' "$fixture/daemon.log")
   if test "$count" -eq 0; then
-    echo 'SKIP: upload-work (the daemon counts no work: not the Haskell one)'
-    clear_away "$work"
-    exit 77
+    echo "FAIL upload-work: the runtime of the daemon counted no work (no lines of -S)"
+    tail -n 5 "$fixture/daemon.log"
+    exit 1
   fi
   echo "upload of $entries entries: $count MiB allocated"
   allocated+=("$count")

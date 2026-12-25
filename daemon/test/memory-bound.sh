@@ -2,9 +2,10 @@
 # The daemon's peak memory does not grow with the size of what it registers.
 # Each case is a registration of 256 MiB by a daemon of its own, whose peak is
 # held against a bound.  What a build made is read in pieces: a bound well
-# below its size.  What a client uploads the daemon holds once, as the C++ one
-# does: a bound of three times its size.  The client is memory-bound.scm, which
-# also checks the registered hash and size.
+# below its size.  What a client uploads the daemon holds in memory, as the C++
+# one does, and twice while it joins the pieces in which it came: a bound of
+# three times its size.  The client is memory-bound.scm, which also checks the
+# registered hash and size.
 #
 # Usage: memory-bound.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree).
