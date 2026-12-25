@@ -152,6 +152,12 @@ none of which changes the store's behaviour:
   memory, the Hurd's, is set back to a rollback journal: at start-up, under
   `DB/big-lock`, and when a connection is opened. A client whose SQLite has
   shared memory can leave it so. C++ then refuses every connection.
+- A wait for a database which another holds is unbounded, as C++'s, for a
+  client which is there. It ends when that client has gone, and when the daemon
+  is stopping: at once for a client which has not been let in yet, else ten
+  seconds into the wait. Here one process serves every client, and its stop
+  would wait with them. After a minute it is told of
+  once, in the daemon's log and to the client.
 - `STORE/.links` is made when the daemon starts, C++ makes it at each store
   open. Here it has to be a directory of the daemon's own user, else the daemon
   does not start; C++ also takes a link to a directory.

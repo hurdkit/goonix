@@ -92,7 +92,7 @@ initialiseRecords db = do
     , "create index if not exists GoonixConflictLookup\
     \ on GoonixConflicts(resolvedHash, output);"
     ]
-  withTransaction db $ do
+  retryBusy $ withTransaction db $ do
     legacy <- queryValues db "select id, signature from GoonixBuildRecords where substr(signature, 1, 1) = '(' order by id;" []
     mapM_ migrate legacy
   where

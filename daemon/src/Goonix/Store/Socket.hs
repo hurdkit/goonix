@@ -25,6 +25,7 @@ module Goonix.Store.Socket
   , isTcp
   , isListening
   , waitForDisconnect
+  , hasHungUp
   , setCloseOnExec
   ) where
 
@@ -227,6 +228,12 @@ writeSocket :: Socket -> ByteString -> IO ()
 writeSocket socket@(Socket _ shared) bytes = case shared of
   Nothing -> writeFrame socket bytes
   Just connection -> withMVar (connectionWriter connection) (const (writeFrame socket bytes))
+
+-- | Whether the client has hung up, without waiting and without consuming a
+-- protocol byte.
+hasHungUp :: Socket -> IO Bool
+hasHungUp socket@(Socket (Fd raw) _) =
+  maybe True (\seen -> seen == 0 || seen == 3) <$> whileOpen socket (c_peek_socket raw)
 
 -- Wait for a hang-up without consuming a protocol byte.  The wait is the GHC
 -- runtime's, so killThread also stops it promptly.  If a client sends input

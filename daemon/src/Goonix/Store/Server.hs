@@ -47,7 +47,7 @@ import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
 import Goonix.Store.GuixProgram (absPath, canonPath)
-import Goonix.Store.Database (DatabaseBusy (..), Value (Bytes), setBackFromWal, walLocksOut)
+import Goonix.Store.Database (DatabaseBusy (..), Value (Bytes), Waiter (..), endDatabaseWaits, setBackFromWal, walLocksOut, withWaiter)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
 import Goonix.Failure (failureText, logLine)
@@ -151,10 +151,12 @@ newLifecycle = Lifecycle <$> newTVarIO False <*> newTVarIO Map.empty <*> newTVar
 
 -- | Ask the daemon to stop.  Returns whether this call was the first to ask.
 requestStop :: Lifecycle -> IO Bool
-requestStop lifecycle = atomically $ do
-  stopping <- readTVar (lifecycleStopping lifecycle)
-  writeTVar (lifecycleStopping lifecycle) True
-  pure (not stopping)
+requestStop lifecycle = do
+  endDatabaseWaits
+  atomically $ do
+    stopping <- readTVar (lifecycleStopping lifecycle)
+    writeTVar (lifecycleStopping lifecycle) True
+    pure (not stopping)
 
 -- | The PIDs of the clients connected now, one per session.
 connectedClients :: Lifecycle -> IO [Int]
@@ -592,7 +594,10 @@ handleClient config session client = do
   -- Whether the client has had the answer to its greeting, or is about to get
   -- it from the code which serves it.
   answered <- newIORef False
-  handle (unserved answered)
+  -- A wait for the database ends with the client it is for.  Before the
+  -- greeting is answered there is nowhere for a line about it to go, and a stop
+  -- ends it at once: clients wait in line for the store to be opened.
+  withWaiter (Waiter (hasHungUp client) (const (pure ())) True) $ handle (unserved answered)
     (withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
       bracket (try (openStore (configStore config) (configDatabase config) (configStateDirectory config)))
         (either (\(_ :: StoreError) -> pure ()) closeStore) $ \case
@@ -735,7 +740,10 @@ handleConnection config session store client settingsRef rootFd rootPath = do
           -- Nothing to go on, or whether the rest of a refused request is
           -- still to be dropped.
           ended <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
-            result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
+            -- An operation reads the database before it answers, so a line
+            -- about a wait can go among its messages.
+            result <- try $ withWaiter (Waiter (hasHungUp client) (stderrEmit client) False) $
+              dispatch config session store client settingsRef rootFd rootPath clientVersion operation
             case result of
               Left exception -> do
                 reportOperation (show operation) exception

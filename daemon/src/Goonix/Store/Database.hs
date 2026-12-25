@@ -25,6 +25,10 @@ module Goonix.Store.Database
   , execute
   , DatabaseBusy (..)
   , retryBusy
+  , Waiter (..)
+  , withWaiter
+  , endDatabaseWaits
+  , setDatabaseWaitTimes
   , withTransaction
   , prepare
   , closeStatement
@@ -41,6 +45,8 @@ import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
 import Control.Monad (unless, when)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -86,7 +92,7 @@ withSchemaLock = withMVar schemaLock . const
 -- stop.  Two client connections (or a connection and a build goal) each open their
 -- OWN SQLite handle, and SQLite WAL allows only one writer.  While one handle holds
 -- an uncommitted write transaction, another handle's sqlite3_step hits SQLITE_BUSY
--- and sleeps in the busy handler (up to the 60s busy_timeout).  If that sleep were
+-- and sleeps in the busy handler (up to the busy_timeout).  If that sleep were
 -- inside an unsafe call it would hold its capability, the GC would stop the thread
 -- that must run the first handle's commit, and the whole process would freeze until
 -- the timeout — then the insert fails with DatabaseBusy.  A safe call runs the sleep
@@ -119,6 +125,8 @@ foreign import ccall unsafe "sqlite3_errmsg"
   c_errmsg :: Ptr () -> IO CString
 foreign import ccall unsafe "sqlite3_errcode"
   c_errcode :: Ptr () -> IO CInt
+foreign import ccall unsafe "sqlite3_get_autocommit"
+  c_get_autocommit :: Ptr () -> IO CInt
 foreign import ccall safe "sqlite3_prepare_v2"
   c_prepare :: Ptr () -> CString -> CInt -> Ptr (Ptr ()) -> Ptr CString -> IO CInt
 foreign import ccall safe "sqlite3_finalize"
@@ -212,7 +220,9 @@ openDatabase vfs flags path = do
   db@(Database handle _) <- openHandle vfs flags path
   -- A connection which cannot be set up is closed again: the database's
   -- log is opened only here, which can fail for want of a descriptor.
-  (do check db =<< c_busy_timeout handle 60000
+  -- One attempt is short: what waits is 'retryBusy', which between two
+  -- attempts sees whether the wait is to end.
+  (do check db =<< c_busy_timeout handle 1000
       execute db "pragma foreign_keys = on;" []
       execute db "pragma main.journal_mode = wal;" []) `onException` c_close handle
   pure db
@@ -278,8 +288,12 @@ setBackFromWal :: Maybe String -> FilePath -> IO ()
 setBackFromWal vfs path =
   bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _) -> do
     check db =<< c_busy_timeout handle 60000
-    execute db "pragma main.locking_mode = exclusive;" []
-    mode <- queryValues db "pragma main.journal_mode = delete;" []
+    -- One attempt each: a repair which another keeps from the database is
+    -- reported, not waited for.
+    let once sql = bracket (prepareOnce db sql) closeStatement $ \statement ->
+          queryOnce db statement []
+    _ <- once "pragma main.locking_mode = exclusive;"
+    mode <- once "pragma main.journal_mode = delete;"
     unless (mode == [[Bytes "delete"]]) $
       throwIO (userError ("the journal mode was not changed: " ++ show mode))
     logLine "guix-daemon: the store database was in write-ahead-log mode, which cannot be read here; it has a rollback journal again"
@@ -325,45 +339,110 @@ withTransaction database action = withDatabaseLock database $ do
   (action >>= \result -> execute database "commit;" [] >> pure result)
     `onException` execute database "rollback;" []
 
+-- | What a thread's wait for a busy database has to know of its client:
+-- whether it has hung up, where a line for it goes, and whether a stop of the
+-- daemon ends the wait at once, the client having asked for nothing yet.
+data Waiter = Waiter
+  { waiterGone :: IO Bool
+  , waiterTell :: ByteString -> IO ()
+  , waiterAtOnce :: Bool
+  }
+
+{-# NOINLINE waiters #-}
+waiters :: IORef (Map.Map ThreadId Waiter)
+waiters = unsafePerformIO (newIORef Map.empty)
+
+-- | Run ACTION with WAITER for the client of this thread's waits.  A thread
+-- without one, a build goal's, has its wait ended by being cancelled.
+withWaiter :: Waiter -> IO a -> IO a
+withWaiter waiter action = do
+  self <- myThreadId
+  let set entry = atomicModifyIORef' waiters $ \table ->
+        (Map.alter (const entry) self table, Map.lookup self table)
+  bracket (set (Just waiter)) set (const action)
+
+{-# NOINLINE waitsEnding #-}
+waitsEnding :: IORef Bool
+waitsEnding = unsafePerformIO (newIORef False)
+
+-- | How long a wait lasts before it is told of, and how long one may still
+-- last once the daemon is to stop, in nanoseconds.
+{-# NOINLINE waitTimes #-}
+waitTimes :: IORef (Word64, Word64)
+waitTimes = unsafePerformIO (newIORef (60 * 1000000000, 10 * 1000000000))
+
+setDatabaseWaitTimes :: Word64 -> Word64 -> IO ()
+setDatabaseWaitTimes notice grace = writeIORef waitTimes (notice, grace)
+
+-- | The daemon is to stop: a wait for a busy database, which another program
+-- could make endless, now ends.  What holds the database for a moment, as
+-- another of the daemon's own connections does, is still waited for.
+endDatabaseWaits :: IO ()
+endDatabaseWaits = writeIORef waitsEnding True
+
 -- | Retry a database action for as long as it fails with SQLITE_BUSY/LOCKED, as
 -- the C++ daemon's retrySQLite (sqlite.hh) does: `while (true) { try ... catch
 -- (SQLiteBusy &) {} }`.  Each client connection and each build goal opens its OWN
 -- handle, and WAL permits one writer, so concurrent registrations and GC
 -- invalidations routinely meet a busy database; the busy_timeout bounds each
--- sqlite3_step, and a transaction that still returns BUSY (e.g. a WAL snapshot
--- conflict the busy handler cannot wait out) must be retried, not surfaced to the
--- client as DatabaseBusy.  C++ sleeps a random <= 0.1s before retrying
--- (throwSQLiteError, sqlite.cc) so competing writers do not retry in lockstep.
--- Without a random package we take the low bits of the monotonic nanosecond clock
--- (GHC.Clock.getMonotonicTimeNSec): they differ on every call and between threads,
--- unlike a thread-id hash (nearly constant) or attempt*37 (identical at the same
--- attempt), which would still let competing writers retry in lockstep.  The retry
--- is unbounded exactly as C++: a writer that holds the lock forever is a bug
--- elsewhere, and giving up here turns normal contention (two clients registering
--- paths at once, a GC running during builds) into a spurious client error.  Only
--- DatabaseBusy is retried; any other exception propagates.
+-- sqlite3_step, and what still returns BUSY must be tried again, not surfaced to
+-- the client as DatabaseBusy.  A statement outside a transaction is retried by
+-- itself ('query', 'prepare'), a transaction as a whole.  C++ sleeps a random
+-- <= 0.1s before retrying (throwSQLiteError, sqlite.cc) so competing writers do
+-- not retry in lockstep.  Without a random package we take the low bits of the
+-- monotonic nanosecond clock (GHC.Clock.getMonotonicTimeNSec): they differ on
+-- every call and between threads, unlike a thread-id hash (nearly constant) or
+-- attempt*37 (identical at the same attempt), which would still let competing
+-- writers retry in lockstep.  Only DatabaseBusy is retried; any other exception
+-- propagates.  The retry is unbounded as in C++, for a client which is there: it
+-- ends when that client has gone, or when the daemon is stopping, and after a
+-- minute it is told of once, in the daemon's log and to the client.
 retryBusy :: IO a -> IO a
-retryBusy action = go
+retryBusy action = try action >>= \case
+  Right value -> pure value
+  Left (_ :: DatabaseBusy) -> getMonotonicTimeNSec >>= again False
   where
-    go = do
-      result <- try action
-      case result of
+    again told began = do
+      now <- getMonotonicTimeNSec
+      (notice, grace) <- readIORef waitTimes
+      waiter <- Map.lookup <$> myThreadId <*> readIORef waiters
+      gone <- maybe (pure False) waiterGone waiter
+      when gone $ throwIO (userError "the client has gone while its request waited for the store database")
+      ending <- readIORef waitsEnding
+      when (ending && (maybe False waiterAtOnce waiter || now - began >= grace)) $
+        throwIO (userError "the daemon is stopping, and the store database is still held")
+      let tell = not told && now - began >= notice
+      when tell $ do
+        let line = "guix-daemon: waiting for the store database, which another connection or program holds"
+        logLine line
+        mapM_ (`waiterTell` line) waiter
+      let jitter = fromIntegral (now `mod` 100)   -- 0..99, varied per call
+      threadDelay (1000 + jitter * 1000)          -- 1..100 ms, as C++ <= 0.1s
+      try action >>= \case
         Right value -> pure value
-        Left (_ :: DatabaseBusy) -> do
-          now <- getMonotonicTimeNSec
-          let jitter = fromIntegral (now `mod` 100)   -- 0..99, varied per call
-          threadDelay (1000 + jitter * 1000)          -- 1..100 ms, as C++ <= 0.1s
-          go
+        Left (_ :: DatabaseBusy) -> again (told || tell) began
+
+-- | Outside a transaction a statement which finds the database busy holds
+-- nothing of it and is run again; inside one the whole transaction is.
+alone :: Database -> IO a -> IO a
+alone (Database handle _) action = do
+  outside <- (/= 0) <$> c_get_autocommit handle
+  if outside then retryBusy action else action
 
 prepare :: Database -> ByteString -> IO Statement
-prepare database@(Database handle lock) sql = withDatabaseLock database $
+prepare database sql = withDatabaseLock database $ alone database (prepareOnce database sql)
+
+prepareOnce :: Database -> ByteString -> IO Statement
+prepareOnce database@(Database handle lock) sql = withDatabaseLock database $
   bracketOnError (mallocBytes 8) free $ \statement -> do
     result <- B.useAsCStringLen sql $ \(text, len) ->
       c_prepare handle text (fromIntegral len) statement nullPtr
     pointer <- peek statement
-    if result /= 0 || pointer == nullPtr
-      then databaseError database >>= \message -> throwIO (userError ("SQLite prepare `" ++ C.unpack sql ++ "': " ++ message))
-      else pure (Statement sql pointer lock)
+    if result == 5 || result == 6
+      then throwIO (DatabaseBusy ("SQLite prepare `" ++ C.unpack sql ++ "': database is busy"))
+      else if result /= 0 || pointer == nullPtr
+        then databaseError database >>= \message -> throwIO (userError ("SQLite prepare `" ++ C.unpack sql ++ "': " ++ message))
+        else pure (Statement sql pointer lock)
 
 closeStatement :: Statement -> IO ()
 closeStatement (Statement _ statement _) = do
@@ -388,7 +467,11 @@ bindValues database statement values = do
         check database =<< c_bind_text (statementPtr statement) index pointer (fromIntegral len) transient 1
 
 query :: Database -> Statement -> [Value] -> IO [[Value]]
-query database statement values = withDatabaseLock database $ do
+query database statement values =
+  withDatabaseLock database $ alone database (queryOnce database statement values)
+
+queryOnce :: Database -> Statement -> [Value] -> IO [[Value]]
+queryOnce database statement values = withDatabaseLock database $ do
   bindValues database statement values
   rows statement []
   where
