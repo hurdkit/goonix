@@ -42,6 +42,7 @@ module Goonix.Store.Files
   , catchMissing
   , withWritableStore
   , writeBytes
+  , replaceFile
   , writePrivateBytes
   , secureKeptTree
   , giveKeptTree
@@ -81,6 +82,7 @@ import System.IO.Error (isDoesNotExistError)
 import System.Posix.IO.ByteString (closeFd, openFd, OpenMode (WriteOnly), OpenFileFlags (..), defaultFileFlags, fdWrite)
 import System.Posix.Types (Fd (..), FileMode, UserID, GroupID, CUid (..), CGid (..))
 import System.Posix.Process (getProcessID)
+import System.Posix.Unistd (fileSynchronise)
 
 foreign import ccall unsafe "goonix_pipe" c_pipe :: Ptr CInt -> IO CInt
 
@@ -179,15 +181,26 @@ withWritableDirectory path action = bracket_ acquire release action
         Files.setFileMode path original `finally` atomically (modifyTVar' writableDirectories (Map.delete path))
 
 writeBytes :: RawFilePath -> ByteString -> IO ()
-writeBytes = writeOpened defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }
+writeBytes = writeOpened noMore defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }
+  where noMore _ = pure ()
+
+-- | Make PATH hold BYTES or leave it as it was: written beside it, synced and
+-- renamed, so that a machine which dies leaves no part of the file there.
+replaceFile :: RawFilePath -> ByteString -> IO ()
+replaceFile path bytes = do
+  let beside = path <> ".tmp"
+  writeOpened fileSynchronise defaultFileFlags
+    { System.Posix.IO.ByteString.creat = Just 0o666, System.Posix.IO.ByteString.trunc = True } beside bytes
+  Files.rename beside path
 
 -- | Create PATH, which must not exist, for the daemon alone to read.
 writePrivateBytes :: RawFilePath -> ByteString -> IO ()
-writePrivateBytes = writeOpened defaultFileFlags
+writePrivateBytes = writeOpened (\_ -> pure ()) defaultFileFlags
   { System.Posix.IO.ByteString.creat = Just 0o600, System.Posix.IO.ByteString.exclusive = True }
 
-writeOpened :: OpenFileFlags -> RawFilePath -> ByteString -> IO ()
-writeOpened flags path bytes = bracket (openFd path WriteOnly flags) closeFd $ \fd -> do
+-- | Write BYTES to PATH, opened with FLAGS, and hand the descriptor to DONE.
+writeOpened :: (Fd -> IO ()) -> OpenFileFlags -> RawFilePath -> ByteString -> IO ()
+writeOpened done flags path bytes = bracket (openFd path WriteOnly flags) closeFd $ \fd -> do
   let writeAll rest
         | B.null rest = pure ()
         | otherwise = do
@@ -195,6 +208,7 @@ writeOpened flags path bytes = bracket (openFd path WriteOnly flags) closeFd $ \
             when (written == 0) (ioError (userError "cannot write file"))
             writeAll (B.drop (fromIntegral written) rest)
   writeAll bytes
+  done fd
 
 canonicaliseTree :: RawFilePath -> IO ()
 canonicaliseTree path = do

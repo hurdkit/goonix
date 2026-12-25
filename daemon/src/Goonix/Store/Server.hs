@@ -23,7 +23,7 @@ module Goonix.Store.Server
 
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
 import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
-import Control.Exception (Exception (displayException), IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
+import Control.Exception (Exception (displayException), IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.Either (isRight)
@@ -465,11 +465,18 @@ handleClient config session client = do
   refused <- newIORef False
   catch
     (withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
-      bracket (openStore (configStore config) (configDatabase config) (configStateDirectory config)) closeStore $ \store -> do
-        -- goonix: the records tables are created if absent (HS-11).
-        initCaRecords store
-        catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
-                >>= writeIORef refused) report)
+      bracket (try (openStore (configStore config) (configDatabase config) (configStateDirectory config)))
+        (either (\(_ :: StoreError) -> pure ()) closeStore) $ \case
+          -- As C++ processConnection: a client whose store cannot be opened
+          -- is told why.
+          Left failure -> do
+            report (toException failure)
+            refuseClient client failure
+          Right store -> do
+            -- goonix: the records tables are created if absent (HS-11).
+            initCaRecords store
+            catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
+                    >>= writeIORef refused) report)
     report
   -- Here the roots of the session are gone, as with the C++ process.
   dropRest <- readIORef refused
@@ -526,10 +533,9 @@ discardInput client = do
     Just bytes | not (B.null bytes) -> discardInput client
     _ -> pure ()
 
--- | Serve the operations of one client.  True when the connection is to end
--- because a request was refused and not read to its end.
-handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO Bool
-handleConnection config session store client settingsRef rootFd rootPath = do
+-- | Exchange the greeting, and return the client's version.
+greet :: Socket -> IO Word32
+greet client = do
   magic <- readIntSocket client
   unless (magic == workerMagic1) (throwIO (userError "protocol mismatch"))
   -- goonix: upstream's version below the signal (Wire.hs).
@@ -540,6 +546,21 @@ handleConnection config session store client settingsRef rootFd rootPath = do
     affinity <- readIntSocket client
     when (affinity /= 0) (void (readIntSocket client))
   when (minor >= 11) (void (readIntSocket client))
+  pure clientVersion
+
+-- | Greet a client who is not to be served, and send FAILURE where the client
+-- waits for the end of the greeting.
+refuseClient :: Socket -> StoreError -> IO ()
+refuseClient client (StoreError message _) = do
+  clientVersion <- greet client
+  writeSocket client (encodeInt stderrError <> encodeString message
+    <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
+
+-- | Serve the operations of one client.  True when the connection is to end
+-- because a request was refused and not read to its end.
+handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO Bool
+handleConnection config session store client settingsRef rootFd rootPath = do
+  clientVersion <- greet client
   startup <- try (writeFrame client stderrLast)
   case startup of
     Left exception -> throwIO (exception :: IOException)

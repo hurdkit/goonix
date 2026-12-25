@@ -33,21 +33,21 @@ module Goonix.Store.ReadOnly
   ) where
 
 import Control.Exception (Exception (displayException), bracketOnError, catch, throwIO)
-import Control.Monad (foldM)
+import Control.Monad (foldM, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.List (sort)
-import System.FilePath (takeDirectory)
+import System.FilePath (takeDirectory, (</>))
 import Foreign.C.Error (Errno (..), eACCES, eNOENT, eNOTDIR)
 import GHC.IO.Exception (ioe_errno)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
 import Data.Word (Word32, Word64)
 import qualified Goonix.Config as Config
-import Goonix.Store.Files (directoryEntries, mkdirParents)
+import Goonix.Store.Files (directoryEntries, mkdirParents, replaceFile)
 import Goonix.Store.GuixProgram (canonPath)
 import Goonix.Store.Base32 (decodeBase16, base32Alphabet)
 import Goonix.Store.Database
@@ -116,8 +116,13 @@ assertStorePathStrict store path = either (throwIO . storeError) pure (storePath
 openStore :: ByteString -> FilePath -> ByteString -> IO Store
 openStore directory databasePath state = withSchemaLock $ do
   mkdirParents (C.pack (takeDirectory databasePath))
+  -- Before anything is written to the database.
+  let schemaFile = C.pack (takeDirectory databasePath </> "schema")
+  new <- isNewStore schemaFile
   bracketOnError (openReadWrite databasePath) closeDatabase $ \db -> do
     initializeSchemaSql db (C.pack Config.schemaSql)
+    -- C++ writes the file in place; an empty one is refused for good.
+    when new $ replaceFile schemaFile (C.pack (show schemaVersion))
     let prepare' = prepare db
     Store directory databasePath state db
       <$> prepare' "select id, hash, registrationTime, deriver, narSize from ValidPaths where path = ?;"
@@ -128,6 +133,37 @@ openStore directory databasePath state = withSchemaLock $ do
       <*> prepare' "select id, path from DerivationOutputs where drv = ?;"
       <*> prepare' "select path from ValidPaths where path >= ? limit 1;"
       <*> prepare' "select path from FailedPaths;"
+
+-- | The version of the database's layout (C++ nixSchemaVersion).
+schemaVersion :: Int
+schemaVersion = 7
+
+-- | C++ LocalStore's constructor with getSchema: refuse the database of
+-- another version than 'schemaVersion', which FILE gives; True when there is
+-- no database yet.
+isNewStore :: ByteString -> IO Bool
+isNewStore file = do
+  present <- (True <$ Files.getFileStatus file) `catch` \failure ->
+    if absent failure then pure False else throwIO failure
+  version <- if present then parse <$> B.readFile (C.unpack file) else pure (Just 0)
+  case version of
+    Nothing -> refuse ("`" ++ C.unpack file ++ "' is corrupt")
+    Just number
+      | number > schemaVersion -> refuse ("current store schema is version "
+          ++ show number ++ ", but I only support " ++ show schemaVersion)
+      | number /= 0 && number < schemaVersion -> refuse
+          ("Your store database uses an implausibly old schema, version "
+           ++ show number ++ ".")
+      | otherwise -> pure (number == 0)
+  where
+    refuse = throwIO . storeError
+    absent failure = fmap Errno (ioe_errno failure) `elem` [Just eNOENT, Just eNOTDIR]
+    -- C++ string2Int: white space, then an int and nothing after it.
+    parse text = case C.readInt (C.dropWhile isSpace text) of
+      Just (number, rest)
+        | B.null rest, abs number <= 2147483647 -> Just number
+      _ -> Nothing
+    isSpace character = character == ' ' || (character >= '\t' && character <= '\r')
 
 closeStore :: Store -> IO ()
 closeStore store = do
