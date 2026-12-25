@@ -106,6 +106,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run ca-temporary bash "$root/daemon/test/ca-temporary.sh"
   run gc-trash bash "$root/daemon/test/gc-trash.sh"
   run derivation-read bash "$root/daemon/test/derivation-read.sh"
+  run derivation-inputs bash "$root/daemon/test/derivation-inputs.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"

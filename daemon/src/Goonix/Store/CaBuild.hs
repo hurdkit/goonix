@@ -544,17 +544,18 @@ checkInputAddressedPolicy drv load = do
           caError ("input-addressed derivation depends on content/resolved-addressed `"
             ++ C.unpack input ++ "'; mark the dependent as content-addressed too (goonix mixed policy)")
 
--- | C++ resolveDerivation: the realised callback chooses each input output's
+-- | C++ resolveDerivation: LOAD reads an input derivation (C++
+-- derivationFromPath), the realised callback chooses each input output's
 -- path; placeholders are substituted in builder/args/env; content outputs stay
 -- at token paths, resolved outputs get resolvedAddressedPath over the canonical
 -- bytes without goonixResolved, then the marker is set and the env synced.
-resolveDerivation :: ByteString -> ByteString -> Derivation
+resolveDerivation :: ByteString -> (ByteString -> IO Derivation) -> ByteString -> Derivation
   -> (ByteString -> Derivation -> ByteString -> IO ByteString)
   -> IO Derivation
-resolveDerivation store unresolvedPath unresolved realised = do
+resolveDerivation store load unresolvedPath unresolved realised = do
   replacementLists <- forM (Map.toList (inputDrvs unresolved)) $ \(input, outs) ->
     forM (Set.toList outs) $ \output -> do
-      inDrv <- loadDerivation input
+      inDrv <- load input
       case Map.lookup output (outputs inDrv) of
         Nothing -> caError ("derivation has no output `" ++ C.unpack output ++ "'")
         Just out -> do
@@ -600,10 +601,6 @@ resolveDerivation store unresolvedPath unresolved realised = do
   let resolved = syncEnv (marked { outputs = Map.fromList resolvedOutputs })
   either caError pure (checkResolvedDerivation store resolved)
   pure resolved
-  where
-    loadDerivation path = do
-      bytes <- B.readFile (C.unpack path)
-      either caError pure (parseDerivation bytes)
 
 -- | C++ contentOutputOrder: an output referring to a sibling's token is
 -- finalised after that sibling; cycles are refused.

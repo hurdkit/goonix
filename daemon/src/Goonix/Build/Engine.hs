@@ -107,7 +107,7 @@ import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
-import Goonix.Store.CaStore (chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
+import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
 import Goonix.Store.Records (chosenOutput, chooseOutput, allChoices)
 
 data BuildMode = Normal | Repair | Check deriving (Eq, Show)
@@ -330,7 +330,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- goonixPrepareLocalBuild: a failed selected-output
                             -- fetch falls back to the logical token, never to
                             -- another substitution of the collected path.
-                            resolved <- resolveDerivation (storeDirectory store) path drv (realisedOutputPath store)
+                            resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             selected <- selectGoonixOutputs store path resolved
@@ -344,7 +344,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- text path is the deriver in the permanent record.
                             resolved <- if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
                               then pure drv
-                              else resolveDerivation (storeDirectory store) path drv (realisedOutputPath store)
+                              else resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             -- C++ resolveGoonixBuild calls selectGoonixOutputs
@@ -594,7 +594,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
             | path <- Map.elems (decisionOutputs decision), not (null path)])
         CaSubstituteInputs
           | Map.null (inputDrvs drv) -> do
-              resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
               prepared <- prepareResolvedBuild (traceOutput trace) rootFd store mode drvPath resolved
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
@@ -618,7 +618,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
             then buildDerivationNow (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath
             else do
-              resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               prepared <- prepareResolvedCaBuild drvPath resolved
@@ -821,7 +821,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
        && not (resolvedDerivation (Map.lookup "goonixResolved" (environment drv)))
       then do
-        resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
+        resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
         resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
         appendTempRoot rootFd resolvedPath
         -- goonix: a --check of a content-addressed derivation rebuilds at the
@@ -1141,7 +1141,7 @@ derivationInputs store drvPath current = do
 derivationInputPaths :: Store -> ByteString -> Derivation -> IO (Set.Set ByteString)
 derivationInputPaths store drvPath current = do
   let direct = Set.filter (\path -> not ("builtin:" `B.isPrefixOf` path)) (inputSrcs current)
-  dependencies <- mapM (\(path, selected) -> (\drv -> (path, selected, drv)) <$> readStoreDerivation path)
+  dependencies <- mapM (\(path, selected) -> (\drv -> (path, selected, drv)) <$> derivationFromPath store path)
     (Map.toList (inputDrvs current))
   -- C++: for each direct input derivation, iterate the SELECTED output names; a
   -- selected name absent from the input's outputs is an error; an EMPTY selection
@@ -1156,10 +1156,6 @@ derivationInputPaths store drvPath current = do
             ("derivation `" ++ C.unpack drvPath ++ "' requires non-existent output `"
               ++ C.unpack name ++ "' from input derivation `" ++ C.unpack path ++ "'"))
   pure (Set.union direct (Set.fromList dependencyOutputs))
-  where
-    readStoreDerivation path = do
-      bytes <- readPlainFile path
-      either (throwIO . storeError) pure (parseDerivation bytes)
 
 -- | The paths a built output of an input-addressed derivation may refer to:
 -- C++ allPaths, its outputs and the closure of its input paths
