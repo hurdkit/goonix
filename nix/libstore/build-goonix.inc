@@ -60,6 +60,38 @@ bool DerivationGoal::goonixHaveDerivation()
         checkInputAddressedPolicy(worker.store, drv);
         return false;
     }
+    /* A check compares content addresses, so it needs an earlier result: a
+       choice or a record, whose path may have been collected, for every content
+       output asked for, and every asked output with a declared hash valid.  A
+       declared one is first fetched where substitutes are allowed, as other
+       outputs are.  originalDrvPath is empty until the goal is prepared. */
+    if (buildMode == bmCheck && originalDrvPath.empty()) {
+        bool unchosen = false;
+        PathSet missing;
+        for (auto & output : drv.outputs) {
+            if (!wantedOutputs.empty() && !wantedOutputs.count(output.first))
+                continue;
+            bool chosen;
+            if (output.second.hash.empty())
+                unchosen = unchosen || goonixEarlierResults(worker.store,
+                    drvPath, output.first, chosen).empty();
+            else if (!worker.store.isValidPath(output.second.path))
+                missing.insert(output.second.path);
+        }
+        if (!unchosen && !missing.empty() && !goonixCheckFetched &&
+            settings.useSubstitutes && substitutesAllowed(drv)) {
+            goonixCheckFetched = true;
+            for (auto & path : missing)
+                addWaitee(worker.makeSubstitutionGoal(path));
+            /* outputsSubstituted comes back to haveDerivation. */
+            needRestart = true;
+            state = &DerivationGoal::outputsSubstituted;
+            if (waitees.empty()) worker.wakeUp(shared_from_this());
+            return true;
+        }
+        if (unchosen || !missing.empty())
+            throw Error(std::format("`{}' is missing outputs; build it normally before using `--check'", drvPath));
+    }
     auto prepared = prepareGoonixGoal(worker.store, drvPath, originalDrvPath,
         drv, originalDrv, buildMode, settings.get("build-repeat", 0));
     originalDrvPath = prepared.originalPath;

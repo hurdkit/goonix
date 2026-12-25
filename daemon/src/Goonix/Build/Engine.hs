@@ -108,7 +108,7 @@ import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addre
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
 import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
-import Goonix.Store.Records (chosenOutput, chooseOutput, allChoices)
+import Goonix.Store.Records (BuildRecord (..), chosenOutput, chooseOutput, allChoices, queryRecordsByResolved)
 
 data BuildMode = Normal | Repair | Check deriving (Eq, Show)
 data BuildTrace = BuildTrace
@@ -295,6 +295,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                     drv <- either (throwIO . storeError) pure (parseDerivation bytes)
                     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
                       then do
+                        -- What a check fetched has to be there now.
+                        when (jobMode == Check) $ do
+                          (unchosen, missing) <- caCheckLacks store path drv requested
+                          unless (null unchosen && null missing) $ throwIO (missingForCheck path)
                         decision <- prepareCaGoalDecision substitutionSettled path drv requested graphRequested inputsRealised
                         -- C++ goonixHaveDerivation, once the graph has settled:
                         -- an input goal of this request that is still running
@@ -593,6 +597,18 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
     -- inputs first (C++ goonixRealiseInputsFirst clears wantedOutputs), then
     -- resolves to a resolved derivation and re-enters the goal machinery on it.
     buildCaDerivation drvPath drv = do
+      -- C++ goonixHaveDerivation, for --check: a declared output which is
+      -- missing is fetched first where substitutes are allowed.
+      fetch <- if mode /= Check then pure [] else do
+        (unchosen, missing) <- caCheckLacks store drvPath drv wanted
+        let substituting = isJust config && settingBool "build-use-substitutes" False settings
+              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
+        unless (null unchosen && (null missing || substituting)) $ throwIO (missingForCheck drvPath)
+        pure missing
+      if not (null fetch)
+        then pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- fetch])
+        else buildCaPrepared drvPath drv
+    buildCaPrepared drvPath drv = do
       decision <- prepareCaGoalDecision drvPath drv wanted graphRequested
       case decisionAction decision of
         CaGraph -> do
@@ -739,6 +755,33 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
       if not good then pure False else do
         closure <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) paths
         allM (pathContentsGood store) closure
+
+-- | C++ goonixEarlierResults: what a --check compares OUTPUT of the derivation
+-- at DRVPATH with.  That is its choice (True), or, where it has none, as for a
+-- resolved derivation checked by itself, what its records hold but for those
+-- of checks.
+earlierResults :: Store -> ByteString -> ByteString -> IO (Bool, [ByteString])
+earlierResults store drvPath output = do
+  chosen <- chosenOutput (database store) drvPath output
+  if not (B.null chosen)
+    then pure (True, [chosen])
+    else do
+      records <- queryRecordsByResolved (database store) drvPath
+      pure (False, [ recordPath record | record <- records
+                   , recordOutput record == output, recordOrigin record /= "local-check" ])
+
+-- | What a --check of a content-addressed derivation lacks.  It compares
+-- content addresses, so each content output asked for needs an earlier result,
+-- whose path may have been collected, and each one with a declared hash has to
+-- be valid.  The content outputs without a result, and the declared paths
+-- which are not there.
+caCheckLacks :: Store -> ByteString -> Derivation -> Set.Set ByteString -> IO ([ByteString], [RawFilePath])
+caCheckLacks store drvPath drv wanted = do
+  let asked = if Set.null wanted then outputs drv else Map.restrictKeys (outputs drv) wanted
+      (content, declared) = Map.partition (B.null . outputHash) asked
+  unchosen <- filterM (fmap (null . snd) . earlierResults store drvPath) (Map.keys content)
+  missing <- filterM (fmap not . isValidPath store) (map outputPath (Map.elems declared))
+  pure (unchosen, missing)
 
 -- | C++ outputsSubstituted, for --check of a derivation whose outputs are not
 -- all there.
@@ -2625,21 +2668,26 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
       unless valid $
         registerPath store checkFinal (finalNarHash finalised) (finalNarSize finalised)
           (finalReferences finalised) drvPath
-      recordGoonixOutput store originalPath drvPath output checkFinal "local-check"
-      chosen <- chosenOutput (database store) originalPath output
-      when (not (B.null chosen) && checkFinal /= chosen) $
-        traceFailed trace drvPath ("goonix: `" ++ C.unpack originalPath
-          ++ "' is not reproducible: output `" ++ C.unpack output ++ "' rebuilt to `"
-          ++ C.unpack checkFinal ++ "', choice is `" ++ C.unpack chosen ++ "' (second record stored)")
+      -- The record alone: a check makes no choice.  A resolved derivation
+      -- checked by itself has none, and would be compared with this result.
+      recordBuild store drvPath output checkFinal "local-check" False
+      (chosen, earlier) <- earlierResults store originalPath output
+      -- C++ prints this as a line of its own: the build did not fail.
+      case earlier of
+        first : _ | checkFinal `notElem` earlier ->
+          traceError trace ("goonix: `" <> originalPath
+            <> "' is not reproducible: output `" <> output <> "' rebuilt to `"
+            <> checkFinal <> "', " <> (if chosen then "choice" else "record")
+            <> " is `" <> first <> "' (second record stored)")
+        _ -> pure ()
       pure (Map.insert token checkFinal finals, Map.insert token finalised seen)
 
 -- | contentOutputOrder for the content outputs alone: C++
 -- finaliseGoonixOutputs passes over an output with a declared hash, whose
 -- path is that hash's.
 contentAddressedOrder :: Derivation -> [RawFilePath] -> IO [(ByteString, ByteString)]
-contentAddressedOrder drv allPaths = filter content <$> contentOutputOrder drv allPaths ""
-  where
-    content (output, _) = maybe False (B.null . outputHash) (Map.lookup output (outputs drv))
+contentAddressedOrder drv allPaths = contentOutputOrder drv
+  { outputs = Map.filter (B.null . outputHash) (outputs drv) } allPaths ""
 
 -- | C++ checkGoonixReferences: an output-name reference specifier names that
 -- output's FINAL path (or the path being checked for the current token).

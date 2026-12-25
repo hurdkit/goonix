@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Regression: --check compares with outputs that are there.  One whose outputs
 # are not all there, after what can be substituted, is refused before anything
-# is built.  The cases are in check-outputs.scm.
+# is built.  A check of a content-addressed derivation compares content
+# addresses: it needs a choice for each content output, and each output with a
+# declared hash.  The cases are in check-outputs.scm.
 #
 # Usage: check-outputs.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree) with and without the sandbox.
@@ -29,6 +31,10 @@ for mode in sandboxed direct; do
   mkdir -p "$fixtures"
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
   mkdir -p "$fixture/etc" "$fixture/cache" "$fixture/signal" "$fixture/substituter-data"
+  # The keys which sign the records of content-addressed builds.
+  cp "$root/tests/keys/openpgp/signing-key.sec" \
+     "$root/tests/keys/openpgp/signing-key.pub" "$fixture/etc/"
+  chmod 400 "$fixture/etc/signing-key.sec"
   export NIX_STORE_DIR="$fixture/store" GUIX_DATABASE_DIRECTORY="$fixture/db"
   export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/socket"
   export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"

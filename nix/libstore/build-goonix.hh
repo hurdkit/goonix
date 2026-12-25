@@ -4,6 +4,7 @@ Derivation originalDrv;
 bool goonixGraphRequested = false;
 bool goonixGraphSettled = false;
 bool goonixSubstitutionRequested = false;
+bool goonixCheckFetched = false;
 void addInputWaitees();
 bool goonixHaveDerivation();
 bool goonixRealiseInputsFirst();

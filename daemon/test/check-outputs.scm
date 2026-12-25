@@ -1,7 +1,11 @@
 ;; The client side of check-outputs.sh: --check of derivations whose outputs
 ;; are or are not there, in a daemon that check-outputs.sh started.
 (use-modules (guix store) (guix derivations) (guix tests)
+             ((gcrypt hash) #:select (sha256))
              (gnu packages bootstrap)
+             ((guix ca records) #:select (build-graph-records))
+             (rnrs bytevectors)
+             (ice-9 match)
              (ice-9 textual-ports)
              (ice-9 format)
              (srfi srfi-1)
@@ -146,5 +150,175 @@
                 (refused? (check drv #:substitutes? #t) drv)))
       (expect "not substitutable: no output"
               (not (file-exists? (output drv)))))))
+
+;; A content-addressed derivation whose builder notes that it ran and runs
+;; TEXT; "one" is written by default.  HASH is the declared one, if any.
+(define* (make-content name #:key (inputs '()) hash
+                       (text "echo one > $out\n"))
+  (with-connection
+   (lambda (store)
+     (let ((bash (add-to-store store "bash" #t "sha256"
+                               (search-bootstrap-binary "bash"
+                                                        "x86_64-linux"))))
+       (derivation store name bash
+                   (list "-c" (string-append
+                               "echo run >> " signal "/" name ".runs\n" text))
+                   #:inputs (map derivation-input inputs)
+                   #:env-vars (map (lambda (input)
+                                     (cons "input" (output input)))
+                                   inputs)
+                   #:sources (list bash)
+                   #:addressing 'content
+                   #:hash hash #:hash-algo (and hash 'sha256))))))
+
+(define one (sha256 (string->utf8 "one\n")))
+
+(define (chosen drv)
+  (with-connection
+   (lambda (store) (realised-output-path store drv "out"))))
+
+;; What the daemon answers to a check of DRV, and the lines it sends.
+(define (check/lines drv)
+  (let* ((port (open-output-string))
+         (answer (parameterize ((current-build-output-port port))
+                   (check drv))))
+    (values answer (string-split (get-output-string port) #\newline))))
+
+(define (says-not-reproducible? line)
+  (and (string-prefix? "goonix: `" line)
+       (->bool (string-contains line "is not reproducible"))))
+
+;; The resolved derivation of DRV, which has been built, as the record of its
+;; result names it.  A choice is recorded for DRV, not for this one.
+(define (resolved drv)
+  (let ((result (chosen drv)))
+    (with-connection
+     (lambda (store)
+       (read-derivation-from-file
+        (any (match-lambda
+               ((_ file _ path . _) (and (string=? path result) file)))
+             (build-graph-records store (derivation-file-name drv))))))))
+
+;; The text of a builder whose output holds one line for every run of the
+;; builder NAME so far.
+(define (counting name)
+  (string-append "while read -r line; do echo $line; done < "
+                 signal "/" name ".runs > $out\n"))
+
+(scenario "content, nothing built"
+  (lambda ()
+    (let* ((input (make-content "check-ca-input"))
+           (drv (make-content "check-ca-unbuilt" #:inputs (list input))))
+      (expect "content, nothing built: refused" (refused? (check drv) drv))
+      (expect "content, nothing built: no builder ran"
+              (zero? (+ (runs "check-ca-unbuilt")
+                        (runs "check-ca-input")))))))
+
+(scenario "declared, nothing built"
+  (lambda ()
+    (let ((drv (make-content "check-ca-declared-unbuilt" #:hash one)))
+      (expect "declared, nothing built: refused" (refused? (check drv) drv))
+      (expect "declared, nothing built: the builder did not run"
+              (zero? (runs "check-ca-declared-unbuilt"))))))
+
+(scenario "content built"
+  (lambda ()
+    (let ((drv (make-content "check-ca-built")))
+      (expect "content built: built first" (eq? #t (realise drv)))
+      (call-with-values (lambda () (check/lines drv))
+        (lambda (answer lines)
+          (expect "content built: the check succeeds" (eq? #t answer))
+          (expect "content built: nothing differs"
+                  (not (any says-not-reproducible? lines)))))
+      (let ((path (chosen drv)))
+        (delete path)
+        (expect "content collected: deleted" (not (valid? path))))
+      (expect "content collected: a choice is enough" (eq? #t (check drv)))
+      (expect "content collected: built to compare"
+              (= 3 (runs "check-ca-built"))))))
+
+(scenario "content differs"
+  (lambda ()
+    (let ((drv (make-content "check-ca-differs"
+                             #:text (counting "check-ca-differs"))))
+      (expect "content differs: built first" (eq? #t (realise drv)))
+      (call-with-values (lambda () (check/lines drv))
+        (lambda (answer lines)
+          (expect "content differs: the check succeeds" (eq? #t answer))
+          (expect "content differs: the daemon says so in a line of its own"
+                  (any says-not-reproducible? lines))
+          (expect "content differs: no build is called failed"
+                  (not (any (lambda (line)
+                              (string-prefix? "@ build-failed" line))
+                            lines))))))))
+
+(scenario "declared output"
+  (lambda ()
+    (let ((drv (make-content "check-ca-declared" #:hash one)))
+      (expect "declared output: built first" (eq? #t (realise drv)))
+      (expect "declared output: there, the check runs through"
+              (eq? #t (check drv)))
+      (delete (output drv))
+      (expect "declared output: deleted" (not (valid? (output drv))))
+      (with-derivation-substitute drv "one\n"
+        (expect "declared output: gone, without substitutes refused"
+                (refused? (check drv) drv))
+        (expect "declared output: with them, fetched and compared"
+                (eq? #t (check drv #:substitutes? #t))))
+      (expect "declared output: built to compare"
+              (= 3 (runs "check-ca-declared"))))))
+
+(scenario "resolved, checked by itself"
+  (lambda ()
+    (let* ((input (make-content "check-ca-resolved-input"))
+           (drv (make-content "check-ca-resolved" #:inputs (list input))))
+      (expect "resolved: built first, through the original"
+              (eq? #t (realise drv)))
+      (let ((by-itself (resolved drv)))
+        (expect "resolved: a derivation of its own"
+                (not (string=? (derivation-file-name by-itself)
+                               (derivation-file-name drv))))
+        (call-with-values (lambda () (check/lines by-itself))
+          (lambda (answer lines)
+            (expect "resolved: the check succeeds" (eq? #t answer))
+            (expect "resolved: nothing differs"
+                    (not (any says-not-reproducible? lines)))))
+        (delete (chosen drv))
+        (expect "resolved, collected: the record is enough"
+                (eq? #t (check by-itself)))
+        (expect "resolved: built to compare"
+                (= 3 (runs "check-ca-resolved")))))))
+
+(scenario "resolved, differs"
+  (lambda ()
+    (let* ((input (make-content "check-ca-moved-input"))
+           (drv (make-content "check-ca-moved" #:inputs (list input)
+                              #:text (counting "check-ca-moved"))))
+      (expect "resolved, differs: built first" (eq? #t (realise drv)))
+      (let* ((built (chosen drv))
+             (by-itself (resolved drv)))
+        ;; The second check has the first one's record beside it.
+        (for-each
+         (lambda (which)
+           (call-with-values (lambda () (check/lines by-itself))
+             (lambda (answer lines)
+               (expect (string-append "resolved, differs: " which
+                                      " check succeeds")
+                       (eq? #t answer))
+               ;; With the result of the build, from its record or from a
+               ;; choice taken from that record, never with a check's.
+               (for-each (lambda (line)
+                           (when (says-not-reproducible? line)
+                             (format #t "~a~%" line)))
+                         lines)
+               (expect (string-append "resolved, differs: " which
+                                      " check says so")
+                       (any (lambda (line)
+                              (and (says-not-reproducible? line)
+                                   (->bool (string-contains
+                                            line
+                                            (string-append " is `" built "' ")))))
+                            lines)))))
+         '("first" "second"))))))
 
 (exit (if (zero? failures) 0 1))

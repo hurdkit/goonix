@@ -33,6 +33,11 @@ struct GoonixGoalState {
     unsigned int rounds = 0;
     GoonixGoalAction action = GoonixGoalAction::ordinary;
 };
+/* What a check compares OUTPUT of the derivation DRVPATH with: its choice, or,
+   where it has none, as for a resolved derivation checked by itself, what its
+   records hold but for those of checks.  CHOSEN is set for a choice. */
+std::vector<Path> goonixEarlierResults(LocalStore & store, const Path & drvPath,
+    const string & output, bool & chosen);
 GoonixGoalState prepareGoonixGoal(LocalStore & store, const Path & path,
     const Path & originalPath, const Derivation & input,
     const Derivation & original, BuildMode mode, unsigned int repeat);

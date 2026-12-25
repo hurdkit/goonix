@@ -19,6 +19,21 @@ GoonixBuildKind goonixBuildKind(const Derivation & drv, unsigned int repeat)
     return {fixedOutput, fixedOutput ? 1 : repeat + 1};
 }
 
+std::vector<Path> goonixEarlierResults(LocalStore & store, const Path & drvPath,
+    const string & output, bool & chosen)
+{
+    std::vector<Path> earlier;
+    Path choice = store.chosenOutput(drvPath, output);
+    chosen = !choice.empty();
+    if (chosen)
+        earlier.push_back(choice);
+    else
+        for (auto & record : store.queryGoonixRecordsByResolved(drvPath))
+            if (record.output == output && record.origin != "local-check")
+                earlier.push_back(record.path);
+    return earlier;
+}
+
 GoonixResolvedState prepareResolvedBuild(LocalStore & store,
     const Path & originalPath, const Derivation & original,
     const Derivation & resolved, BuildMode mode)
@@ -322,11 +337,16 @@ GoonixOutputResult finaliseGoonixOutputs(LocalStore & store,
                 context.store.registerValidPath(checkInfo);
             context.store.recordBuild(context.resolvedPath, i.first, checkFinal,
                 "local-check", false);
-            Path chosen = context.store.chosenOutput(context.originalPath, i.first);
-            if (checkFinal != chosen)
+            bool chosen;
+            auto earlier = goonixEarlierResults(context.store,
+                context.originalPath, i.first, chosen);
+            /* With no earlier result there is nothing to compare with. */
+            if (!earlier.empty() &&
+                std::find(earlier.begin(), earlier.end(), checkFinal) == earlier.end())
                 printMsg(lvlError, std::format(
-                    "goonix: `{0}' is not reproducible: output `{1}' rebuilt to `{2}', choice is `{3}' (second record stored)",
-                    context.originalPath, i.first, checkFinal, chosen));
+                    "goonix: `{0}' is not reproducible: output `{1}' rebuilt to `{2}', {3} is `{4}' (second record stored)",
+                    context.originalPath, i.first, checkFinal,
+                    chosen ? "choice" : "record", earlier.front()));
             result.check = true;
             continue;
         }
