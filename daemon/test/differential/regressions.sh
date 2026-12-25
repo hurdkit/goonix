@@ -109,6 +109,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run derivation-inputs bash "$root/daemon/test/derivation-inputs.sh"
   run links-directory bash "$root/daemon/test/links-directory.sh"
   run dangling-output bash "$root/daemon/test/dangling-output.sh"
+  run check-outputs bash "$root/daemon/test/check-outputs.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"

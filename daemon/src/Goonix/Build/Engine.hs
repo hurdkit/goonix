@@ -386,6 +386,12 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                           -- incomplete closure, the outputs' substitution is
                           -- tried once more after them (retrySubstitution).
                           OutputsWaited
+                            -- C++ outputsSubstituted: what a check could not
+                            -- fetch it does not build.
+                            | jobMode == Check -> do
+                                unless (null invalid) $ throwIO (missingForCheck path)
+                                writeIORef outputGoals (InputsWaited False)
+                                Need <$> inputGoals store drv
                             | null invalid -> pure Done
                             | otherwise -> do
                                 seen <- readIORef substitutions
@@ -679,6 +685,13 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         traceError trace message
         traceFailed trace drvPath "cached"
         throwIO (GoalFailure message True False)
+      invalid <- filterM (fmap not . isValidPath store) requestedPaths
+      -- A check of outputs that are all there has nothing to fetch.
+      let substituting = settingBool "build-use-substitutes" False settings && case mode of
+            Normal -> True
+            Check -> not (null invalid)
+              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
+            Repair -> False
       case config of
         -- C++ haveDerivation: with substitutes on, a substitution goal for
         -- every invalid output, which realises the output's missing
@@ -686,14 +699,15 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         -- job comes back in outputsSubstituted once they have ended.  With
         -- build-separate-download-slots, those goals have a job limit of
         -- their own; the sequence is the same.
-        Just _ | mode == Normal && settingBool "build-use-substitutes" False settings -> do
-          invalid <- filterM (fmap not . isValidPath store) requestedPaths
+        Just _ | substituting -> do
           writeIORef outputGoals OutputsWaited
           pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- invalid])
         _ -> do
+          -- C++ outputsSubstituted: a check compares with what is there.
+          when (mode == Check && not (null invalid)) $ throwIO (missingForCheck drvPath)
           -- Otherwise the derivation is built after its inputs; a repair
           -- first substitutes what it can of the outputs that are missing or
-          -- damaged, a check substitutes nothing.
+          -- damaged.
           case config of
             Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
               forM_ requestedPaths $ \path -> do
@@ -718,6 +732,12 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
       if not good then pure False else do
         closure <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) paths
         allM (pathContentsGood store) closure
+
+-- | C++ outputsSubstituted, for --check of a derivation whose outputs are not
+-- all there.
+missingForCheck :: ByteString -> StoreError
+missingForCheck drvPath = storeError ("`" ++ C.unpack drvPath
+  ++ "' is missing outputs; build it normally before using `--check'")
 
 -- | C++ prepareResolvedBuild, allRealised: in normal mode a prepared resolved
 -- derivation whose every output is valid needs no build.  A check or a repair
