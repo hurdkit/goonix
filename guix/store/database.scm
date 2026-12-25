@@ -86,7 +86,12 @@ as specified by SQL-SCHEMA."
 
   (sqlite-exec db (call-with-input-file schema get-string-all)))
 
-(define* (call-with-database file proc #:key (wal-mode? #t))
+;; goonix: the daemon's SQLite has no memory shared between processes on the
+;; Hurd, so a database left in WAL mode locks it out: WAL only elsewhere.
+(define (default-wal-mode?)
+  (not (string=? (utsname:sysname (uname)) "GNU")))
+
+(define* (call-with-database file proc #:key (wal-mode? (default-wal-mode?))) ; goonix:
   "Pass PROC a database record corresponding to FILE.  If FILE doesn't exist,
 create it and initialize it as a new database.  Unless WAL-MODE? is set to #f,
 set journal_mode=WAL."
