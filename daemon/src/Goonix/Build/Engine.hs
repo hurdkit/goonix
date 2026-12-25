@@ -2696,13 +2696,24 @@ prepareReferenceGraphs :: Store -> RawFilePath -> Derivation -> IO ()
 prepareReferenceGraphs store work drv =
   case Map.lookup "exportReferencesGraph" (environment drv) of
     Nothing -> pure ()
-    Just fields -> go (C.words fields)
+    Just fields -> do
+      -- C++ startBuilder: the number of words before any of them is looked at.
+      when (odd (length (C.words fields))) $ rejected
+        ("odd number of tokens in `exportReferencesGraph': `" ++ C.unpack fields ++ "'")
+      go (C.words fields)
       where
-        go [] = pure ()
+        rejected = throwIO . storeError
+        inStore path = (storeDirectory store <> "/") `B.isPrefixOf` path
+          && B.length path > B.length (storeDirectory store) + 1
         go (name:path:rest) = do
           -- C++ startBuilder: checkStoreName on the file name.
-          either (throwIO . storeError) pure (validateStoreName name)
+          either rejected pure (validateStoreName name)
+          unless (inStore path) $ rejected
+            ("`exportReferencesGraph' contains a non-store path `" ++ C.unpack path ++ "'")
           let root = topLevelStorePath store path
+          valid <- isValidPath store root
+          unless valid $ rejected
+            ("`exportReferencesGraph' contains an invalid path `" ++ C.unpack root ++ "'")
           initial <- referenceClosure store root
           withOutputs <- foldM includeDerivationOutputs initial initial
           entries <- forM withOutputs $ \item -> do
@@ -2712,7 +2723,7 @@ prepareReferenceGraphs store work drv =
                   <> if null (infoReferences info) then "" else "\n")
           B.writeFile (C.unpack (work <> "/" <> name)) (B.concat entries)
           go rest
-        go _ = throwIO (storeError "odd number of tokens in exportReferencesGraph")
+        go _ = pure ()
         includeDerivationOutputs result item
           | not (".drv" `B.isSuffixOf` item) = pure result
           | otherwise = do

@@ -116,6 +116,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run optimise-roots bash "$root/daemon/test/optimise-roots.sh"
   run ensure-path bash "$root/daemon/test/ensure-path.sh"
   run request-malformed bash "$root/daemon/test/request-malformed.sh"
+  run reference-graphs bash "$root/daemon/test/reference-graphs.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"

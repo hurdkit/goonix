@@ -296,6 +296,7 @@ EXTRA_DIST += \
   daemon/test/optimise-roots.sh daemon/test/optimise-roots.scm \
   daemon/test/ensure-path.sh daemon/test/ensure-path.scm \
   daemon/test/request-malformed.sh daemon/test/request-malformed.scm \
+  daemon/test/reference-graphs.sh daemon/test/reference-graphs.scm \
   daemon/test/replace-item.sh daemon/test/replace-item/Main.hs \
   daemon/test/deny-renameat2.c \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
