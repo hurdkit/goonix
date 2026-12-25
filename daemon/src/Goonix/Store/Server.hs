@@ -69,7 +69,7 @@ import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
-import System.Posix.User (getRealUserID)
+import System.Posix.User (getEffectiveUserID, getRealUserID)
 import System.IO.Error (isDoesNotExistError)
 
 -- | What the accept loops and the connections of one daemon process share so
@@ -374,6 +374,19 @@ checkStoreNotSymlink store = do
       let parent = B.init (fst (C.breakEnd (== '/') path))
       in if B.null parent then "/" else parent
 
+-- | Make STORE/.links, which C++ makes when the store is opened
+-- (local-store.cc:74): before anything is built.  Deduplication and the
+-- collector work on what is in it, so it is to be a directory of the daemon's
+-- own.
+prepareLinks :: ByteString -> IO ()
+prepareLinks store = do
+  let links = store <> "/.links"
+  mkdirParents links
+  status <- Files.getSymbolicLinkStatus links
+  self <- getEffectiveUserID
+  unless (Files.isDirectory status && Files.fileOwner status == self) $
+    throwIO (storeError ("`" ++ C.unpack links ++ "' is not a directory of the daemon's own"))
+
 initialiseState :: ServerConfig -> IO ()
 initialiseState config = do
   mkdirParents (configStore config)
@@ -398,6 +411,7 @@ initialiseState config = do
           || Files.fileMode status .&. 0o7777 /= 0o1775) $ do
       Files.setOwnerAndGroup (configStore config) 0 gid
       Files.setFileMode (configStore config) 0o1775
+  prepareLinks (configStore config)
   let state = configStateDirectory config
   user <- getUserEntryForID uid
   mkdirParents (state <> "/gcroots/auto")
