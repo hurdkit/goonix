@@ -1,5 +1,6 @@
 ;; The client side of reference-graphs.sh.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 format)
              (srfi srfi-34))
@@ -18,7 +19,7 @@
 
 (define bash
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 (define (item name)
   (string-append (%store-prefix) "/00000000000000000000000000000000-" name))

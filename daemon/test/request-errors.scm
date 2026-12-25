@@ -1,6 +1,7 @@
 ;; The client side of request-errors.sh: what the connection is after a request
 ;; which the daemon refuses.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 format)
              (srfi srfi-34))
@@ -74,14 +75,14 @@
 (refused "an unknown hash algorithm" "unknown hash" 'stays
   (lambda (store)
     (add-to-store store "file" #f "crc32"
-                  (search-bootstrap-binary "bash" "x86_64-linux"))))
+                  (search-bootstrap-binary "bash" (%current-system)))))
 (refused "a path which is not valid" "is not valid" 'stays
   (lambda (store) (query-path-info store (item "none"))))
 (refused "a failed build" "failed" 'stays
   (lambda (store)
     (let* ((bash (add-to-store store "bash" #t "sha256"
                                (search-bootstrap-binary "bash"
-                                                        "x86_64-linux")))
+                                                        (%current-system))))
            (drv (derivation store "request-errors-fails" bash
                             '("-c" "exit 1") #:sources (list bash))))
       (build-derivations store (list drv)))))

@@ -6,7 +6,8 @@
 # declared hash.  The cases are in check-outputs.scm.
 #
 # Usage: check-outputs.sh [DAEMON] [FIXTURE]
-# Runs DAEMON (default the daemon of this tree) with and without the sandbox.
+# Runs DAEMON (default the daemon of this tree) with and without the sandbox,
+# on GNU/Hurd without only: the daemon builds without a chroot there.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
@@ -24,8 +25,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+modes='sandboxed direct'
+if test "$(uname -s)" = GNU; then
+  echo 'SKIP: check-outputs sandboxed (the daemon has no chroot on GNU/Hurd)'
+  modes=direct
+fi
 status=0
-for mode in sandboxed direct; do
+for mode in $modes; do
   fixture=$fixtures/$mode
   if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -rf "$fixture"; fi
   mkdir -p "$fixtures"

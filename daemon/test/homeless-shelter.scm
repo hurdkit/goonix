@@ -1,6 +1,7 @@
 ;; The client side of homeless-shelter.sh: a build while /homeless-shelter
 ;; exists.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 format)
              (srfi srfi-34))
@@ -19,7 +20,7 @@
 
 (define bash
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 (define drv
   (derivation store "homeless-shelter" bash '("-c" "echo built > $out")

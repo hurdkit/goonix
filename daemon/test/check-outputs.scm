@@ -1,6 +1,7 @@
 ;; The client side of check-outputs.sh: --check of derivations whose outputs
 ;; are or are not there, in a daemon that check-outputs.sh started.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              ((gcrypt hash) #:select (sha256))
              (gnu packages bootstrap)
              ((guix ca records)
@@ -47,7 +48,7 @@
    (lambda (store)
      (let ((bash (add-to-store store "bash" #t "sha256"
                                (search-bootstrap-binary "bash"
-                                                        "x86_64-linux"))))
+                                                        (%current-system)))))
        (derivation store name bash
                    (list "-c" (string-append
                                "echo run >> " signal "/" name ".runs\n"
@@ -160,7 +161,7 @@
    (lambda (store)
      (let ((bash (add-to-store store "bash" #t "sha256"
                                (search-bootstrap-binary "bash"
-                                                        "x86_64-linux"))))
+                                                        (%current-system)))))
        (derivation store name bash
                    (list "-c" (string-append
                                "echo run >> " signal "/" name ".runs\n" text))

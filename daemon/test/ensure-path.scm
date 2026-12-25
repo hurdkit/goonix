@@ -1,5 +1,6 @@
 ;; The client side of ensure-path.sh.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              ((guix serialization) #:select (write-file))
              ((guix base32) #:select (bytevector->nix-base32-string))
              ((gcrypt hash) #:select (port-sha256))
@@ -48,7 +49,7 @@
    (lambda (store)
      (let ((bash (add-to-store store "bash" #t "sha256"
                                (search-bootstrap-binary "bash"
-                                                        "x86_64-linux"))))
+                                                        (%current-system)))))
        (derivation store name bash
                    (list "-c" (string-append "echo run >> " signal "/" name
                                              "\necho one > $out\n"))
