@@ -52,7 +52,7 @@ import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
-import Goonix.Failure (failureText, isOwnFailure, logLine)
+import Goonix.Failure (Rejection (..), failureText, logLine, ownFailure, reject)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -76,7 +76,7 @@ import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError, isUserError)
+import System.IO.Error (isDoesNotExistError, isEOFError)
 import GHC.IO.Exception (IOErrorType (IllegalOperation), ioe_type, ioe_errno, ioe_description)
 import Foreign.C.Error (Errno (..), ePIPE, getErrno, throwErrnoIfMinus1_)
 import Data.List (intercalate, isInfixOf)
@@ -1745,7 +1745,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             Just _ -> do
               deleteTree path
               found <- copyOutput buildUser path made path
-              unless found $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+              unless found $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
             -- The builder made it in its place: the copy is made beside that
             -- and then takes it.
             Nothing -> do
@@ -1781,7 +1781,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             if isRejection exception
               -- C++ BuildError from registerOutputs: OutputRejected, neither
               -- permanent nor a timeout, and remembered like any failure.
-              then buildFailed (rejection exception) False False True
+              then buildFailed (C.unpack (failureText exception)) False False True
               else do
                 -- No failure of the build (C++ SysError, or a cancelled
                 -- request): the error passes through and nothing is remembered.
@@ -1802,15 +1802,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         buildFailed ("builder for `" ++ C.unpack drvPath ++ "' " ++ ended)
           (not (isFixedOutput drv) && not full) False (not full)
   where
-    -- What the daemon's own checks of a build's outputs raise: StoreError, or
-    -- userError from the modules that have no store error.  A userError which
-    -- is a failure of a system call or of the database judges nothing.
-    isRejection exception = isJust (fromException exception :: Maybe StoreError)
-      || maybe False (\failure -> isUserError failure && not (isOwnFailure failure))
-           (fromException exception)
-    rejection exception = case fromException exception of
-      Just (StoreError message _) -> C.unpack message
-      Nothing -> maybe (C.unpack (failureText exception)) ioeGetErrorString (fromException exception)
+    -- Only what a check raised when it refused an output; a system call, the
+    -- database or a helper which failed on the way judges nothing.
+    isRejection exception = isJust (fromException exception :: Maybe Rejection)
     -- C++ Worker::waitForInput; the goal's name is "building of `DRV'".
     timeoutMessage "log limit" = logLimitMessage settings drvPath
     timeoutMessage reason = "building of `" ++ C.unpack drvPath ++ "' timed out after "
@@ -1861,19 +1855,17 @@ copyOutput buildUser path source destination =
         c_copy_output from to (maybe (-1) (fromIntegral . buildUserUid) buildUser) which 4096
     Errno failure <- getErrno
     let output = "build output `" ++ C.unpack path ++ "'"
-        rejected what = do
-          file <- C.unpack <$> B.packCString which
-          pure (storeError (what file))
-        refused what = rejected what >>= throwIO
+        named what = what . C.unpack <$> B.packCString which
+        refused what = named what >>= reject
     case result of
       0 -> pure True
       1 -> pure False
-      2 -> rejected (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
-        >>= throwIO . PlainError
+      2 -> named (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+        >>= throwIO . PlainError . storeError
       3 -> refused (\file -> "invalid ownership on file `" ++ file ++ "' of " ++ output)
       4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
-      5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
-      _ -> ioError (userError ("cannot copy " ++ output ++ ": errno=" ++ show failure))
+      5 -> reject ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output")
+      _ -> ioError (ownFailure failure ("cannot copy " ++ output ++ ": errno=" ++ show failure))
 
 foreign import ccall safe "goonix_copy_output"
   c_copy_output :: CString -> CString -> CInt -> CString -> CSize -> IO CInt
@@ -2266,7 +2258,7 @@ instance Exception PlainError where
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
   exists <- pathExists temporary
-  unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'"))
+  unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'")
   -- The check build ran with every output redirected, so a builder that
   -- embeds $out (e.g. the bootstrap Guile wrapper) or the path of a sibling
   -- output wrote their temporary paths into this one.  Rewrite all of them
@@ -2508,7 +2500,7 @@ registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
     let path = outputPath output
         built = fromMaybe path (lookup path beside)
     exists <- pathExists built
-    unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+    unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
     -- As C++ registerOutputs, a fixed output is checked as the builder left
     -- it, before anything else reads it.
     when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path built
@@ -2547,7 +2539,7 @@ siblingOrder entries = reverse . snd <$> foldM (visit Set.empty) (Set.empty, [])
     visit visiting (done, acc) path
       | Set.member path done = pure (done, acc)
       | Set.member path visiting =
-          throwIO (storeError ("cycle detected in the references of `" ++ C.unpack path ++ "'"))
+          reject ("cycle detected in the references of `" ++ C.unpack path ++ "'")
       | otherwise = do
           let siblings = [reference | reference <- Map.findWithDefault [] path table
                          , reference /= path, Map.member reference table]
@@ -2593,7 +2585,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
     if alreadyFinalised then pure [] else do
       let built = fromMaybe path (lookup path beside)
       exists <- pathExists built
-      unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+      unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
       -- As C++ registerOutputs, a fixed output is checked as the builder left
       -- it, before anything else reads it.
       when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path built
@@ -2619,8 +2611,8 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
       chosen <- chosenOutput (database store) originalPath output
       if B.null chosen || chosen == finalPath finalised then pure True else do
         good <- pathContentsGood store chosen
-        unless good $ throwIO (storeError ("cannot repair `" ++ C.unpack chosen
-          ++ "': its derivation now gives `" ++ C.unpack (finalPath finalised) ++ "'"))
+        unless good $ reject ("cannot repair `" ++ C.unpack chosen
+          ++ "': its derivation now gives `" ++ C.unpack (finalPath finalised) ++ "'")
         pure False
     finaliseOne allPaths (finals, finaliseds) (output, token) = do
       finalised <- finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths finals output token
@@ -2636,7 +2628,7 @@ finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths 
   let storeDir = storeDirectory store
       name = storePathToName storeDir token
   exists <- pathExists token
-  unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack token ++ "'"))
+  unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack token ++ "'")
   _ <- canonicaliseAndHash store token
   -- goonix: deep CA scan (C++ checkDeepOutput) before finalisation, when
   -- goonix-deep-scan is set.  Every output's self token is checked in the
@@ -2670,7 +2662,7 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
     when (not (B.null (outputHash out))) $ do
       let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
       exists <- pathExists path
-      unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+      unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
       verifyFixedOutput trace out path path
   where
     checkOne allPaths (finals, seen) (output, token) = do
@@ -2715,7 +2707,7 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
         else pure (Set.fromList references)
       forM_ (Set.toList used) $ \reference ->
         when (Set.member reference specified /= allowed) $
-          throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
+          reject ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'")
   where
     final output
       | output == token = path
@@ -2738,7 +2730,7 @@ verifyFixedOutput trace output path built = do
       -- C++ looks at what is there before it reads it.
       status <- Files.getSymbolicLinkStatus built
       unless (Files.isRegularFile status && Files.fileMode status .&. 0o100 == 0) $
-        throwIO (storeError ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file"))
+        reject ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file")
       hashFile algorithm built
   when (hashDigest hash /= expected) $ do
     let printHash = case algorithm of
@@ -2746,7 +2738,7 @@ verifyFixedOutput trace output path built = do
           _ -> encodeBase32
     traceHashMismatch trace path (outputHashAlgo output)
       (printHash expected) (printHash (hashDigest hash))
-    throwIO (storeError ("hash mismatch for store item '" ++ C.unpack path ++ "'"))
+    reject ("hash mismatch for store item '" ++ C.unpack path ++ "'")
   where
     toUpperAscii character
       | character >= 'a' && character <= 'z' = toEnum (fromEnum character - 32)
@@ -2835,7 +2827,7 @@ enforceReferencePolicy store drv path references = do
         else pure (Set.fromList references)
       forM_ (Set.toList used) $ \reference ->
         when (Set.member reference specified /= allowed) $
-          throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
+          reject ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'")
 
 -- | C++ parseReferenceSpecifiers (nix/libstore/build.cc), and its copy in
 -- checkGoonixReferences (nix/libstore/build-ca.cc): each token of the
@@ -2851,7 +2843,7 @@ parseReferenceSpecifiers store drv final specification =
     expand specified token
       | either (const False) (const True) (storePath store token) = pure (Set.insert token specified)
       | Just out <- Map.lookup token (outputs drv) = pure (Set.insert (final (outputPath out)) specified)
-      | otherwise = throwIO (storeError ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'"))
+      | otherwise = reject ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'")
 
 
 -- | Make OUTER, which other users cannot enter, and in it the directory "top"

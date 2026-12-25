@@ -23,7 +23,7 @@ import Foreign.Marshal.Array (withArray0)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek)
-import Goonix.Failure (ownFailure)
+import Goonix.Failure (ownFailure, reject)
 import Goonix.Store.Settings (Settings, setting, settingBool, settingInt)
 import Goonix.Store.Files (createPipeCloseOnExec)
 import qualified Goonix.Config as Config
@@ -89,7 +89,10 @@ runDeepScanHelper settings tree tokens buildUser = do
     status <- waitFor pid
     case status of
       Exited ExitSuccess -> pure ()
-      Exited (ExitFailure 1) -> throwIO (userError (foundMessage diagnostic))
+      -- What it found judges the output.  A helper which cannot be run, fails
+      -- or does not end says nothing of it (though C++ raises BuildError for
+      -- those too).
+      Exited (ExitFailure 1) -> reject (foundMessage diagnostic)
       Exited (ExitFailure 127) -> ioError (userError ("deep CA scan helper could not be executed: `" ++ C.unpack helper ++ "'"))
       Exited (ExitFailure code) -> ioError (userError ("deep CA scan helper failed (status " ++ show code ++ "): " ++ diagnostic))
       _ -> ioError (userError ("deep CA scan helper crashed: " ++ show status))

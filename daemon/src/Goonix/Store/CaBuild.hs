@@ -37,6 +37,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64, Word8)
 import Goonix.Store.Base32 (base32Alphabet)
+import Goonix.Failure (reject)
 import Goonix.Store.Ca
 import Goonix.Store.Derivation
 import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents, besidePath, putInPlace)
@@ -55,6 +56,8 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.IO (IOMode (..), withBinaryFile, hFlush)
 import Goonix.Store.Open (pathExists, withFileForReading, withNewFile)
 
+-- | A failure which judges no output: C++ raises a plain Error there.  Where
+-- it raises BuildError, this module uses 'reject'.
 caError :: String -> IO a
 caError message = throwIO (userError message)
 
@@ -181,10 +184,10 @@ checkReservedFile path = withBinaryFile (C.unpack path) ReadMode $ \handle ->
   let loop pending = do
         chunk <- B.hGetSome handle (128 * 1024)
         if B.null chunk
-          then either caError pure (checkReserved path pending)
+          then either reject pure (checkReserved path pending)
           else do
             let combined = pending <> chunk
-            when (B.length combined > 32) (either caError pure (checkReserved path combined))
+            when (B.length combined > 32) (either reject pure (checkReserved path combined))
             loop (B.drop (max 0 (B.length combined - 32)) combined)
   in loop B.empty
 
@@ -192,10 +195,10 @@ checkReservedFile path = withBinaryFile (C.unpack path) ReadMode $ \handle ->
 -- contents, symlink targets (C++ checkReservedTree).
 checkReservedTree :: RawFilePath -> Int -> ByteString -> IO ()
 checkReservedTree path depth logicalName = do
-  when (depth > 1024) (caError "CA tree nesting exceeds limit")
+  when (depth > 1024) (reject "CA tree nesting exceeds limit")
   status <- Files.getSymbolicLinkStatus path
   let name = if depth == 0 && not (B.null logicalName) then logicalName else baseName path
-  either caError pure (checkReserved path name)
+  either reject pure (checkReserved path name)
   if Files.isDirectory status
     then do
       entries <- directoryEntries path
@@ -205,8 +208,8 @@ checkReservedTree path depth logicalName = do
       else if Files.isSymbolicLink status
         then do
           target <- Files.readSymbolicLink path
-          either caError pure (checkReserved path target)
-        else caError ("unsupported CA output file `" ++ C.unpack path ++ "'")
+          either reject pure (checkReserved path target)
+        else reject ("unsupported CA output file `" ++ C.unpack path ++ "'")
 
 -- | Rewrite a regular file in bounded chunks, retaining enough tail to catch
 -- matches (including UTF-32LE encodings) across read boundaries; restore the
@@ -224,7 +227,7 @@ rewriteRegularFile path from to mode = do
   when (original .&. 0o400 == 0) (Files.setFileMode path ((original .&. 0o7777) .|. 0o400))
   let temporary = path <> ".goonix-rewrite"
   exists <- pathExists temporary
-  when exists (caError ("CA temporary file `" ++ C.unpack temporary ++ "' already exists"))
+  when exists (reject ("CA temporary file `" ++ C.unpack temporary ++ "' already exists"))
   let keep = B.length from * 4 - 1
       -- The emit point: hold back only a WHOLE match of FROM that straddles it.
       -- A prefix test is wrong (the same trap as inverseTree, 057b2a097b9): a
@@ -250,12 +253,12 @@ rewriteRegularFile path from to mode = do
       -- `consumed' is the FILE offset of buffer[0], so a rejection names the
       -- file's byte rather than the buffer's (C++ checkOpaque offset+consumed).
       rewriteChunk buffer count consumed =
-        either caError pure (replaceWholeAt buffer from to path True count consumed)
+        either reject pure (replaceWholeAt buffer from to path True count consumed)
           >>= pure . B.take count
       -- The final flush is the last `pending', which starts at file offset
       -- `consumed'; replaceWhole alone would name the offset WITHIN that tail.
       rewriteTail part consumed =
-        either caError pure (replaceWholeAt part from to path True (B.length part) consumed)
+        either reject pure (replaceWholeAt part from to path True (B.length part) consumed)
       -- C++ AutoDelete cleanup(temporary, false): remove the temporary on any
       -- failure (cancelled only after the rename succeeds), so a rejected
       -- output does not leave a .goonix-rewrite that poisons the next build.
@@ -288,7 +291,7 @@ rewriteTree :: RawFilePath -> ByteString -> ByteString -> IO ()
 rewriteTree path from to = go path 0 True
   where
     go current depth outputRoot = do
-      when (depth > 1024) (caError "CA tree nesting exceeds limit")
+      when (depth > 1024) (reject "CA tree nesting exceeds limit")
       status <- Files.getSymbolicLinkStatus current
       if Files.isDirectory status
         then do
@@ -298,10 +301,10 @@ rewriteTree path from to = go path 0 True
             entries <- directoryEntries current
             forM_ entries $ \entry -> go (current <> "/" <> entry) (depth + 1) False
             forM_ entries $ \entry -> do
-              name <- either caError pure (replaceWhole entry from to (current <> "/" <> entry) True)
+              name <- either reject pure (replaceWhole entry from to (current <> "/" <> entry) True)
               when (name /= entry) $ do
                 when (B.null name || name == "." || name == ".." || B.elem 47 name)
-                  (caError ("invalid CA file name in `" ++ C.unpack current ++ "'"))
+                  (reject ("invalid CA file name in `" ++ C.unpack current ++ "'"))
                 Files.rename (current <> "/" <> entry) (current <> "/" <> name)
             restoreMtime current False
             Files.setFileMode current originalMode)
@@ -313,7 +316,7 @@ rewriteTree path from to = go path 0 True
           else if Files.isSymbolicLink status
             then do
               target <- Files.readSymbolicLink current
-              target' <- either caError pure (replaceWhole target from to current True)
+              target' <- either reject pure (replaceWhole target from to current True)
               when (target' /= target) $ do
                 let parentPath0 = C.dropWhileEnd (/= '/') current
                     parentPath = if B.null parentPath0 then "." else B.init parentPath0
@@ -323,14 +326,14 @@ rewriteTree path from to = go path 0 True
                 (do
                   let replacement = current <> ".goonix-new-link"
                   replacementExists <- pathExists replacement
-                  when replacementExists (caError ("CA temporary symlink `" ++ C.unpack replacement ++ "' already exists"))
+                  when replacementExists (reject ("CA temporary symlink `" ++ C.unpack replacement ++ "' already exists"))
                   Files.createSymbolicLink target' replacement
                   Files.rename replacement current
                   restoreMtime current True
                   Files.setFileMode parentPath (Files.fileMode parentStatus .&. 0o7777))
                   `catch` (\(exception :: SomeException) ->
                     Files.setFileMode parentPath (Files.fileMode parentStatus .&. 0o7777) >> throwIO exception)
-            else caError ("unsupported CA output file `" ++ C.unpack current ++ "'")
+            else reject ("unsupported CA output file `" ++ C.unpack current ++ "'")
 
 -- | The inverse mapping: rewrite the final hash back to the token (and the
 -- siblings' final hashes back to their tokens, in reverse order) and hash the
@@ -612,7 +615,7 @@ contentOutputOrder drv allPaths chrootRoot = do
   where
     visit outputPaths (visiting, done, order) path
       | Set.member path done = pure (visiting, done, order)
-      | Set.member path visiting = caError "cycle between content-addressed sibling outputs"
+      | Set.member path visiting = reject "cycle between content-addressed sibling outputs"
       | otherwise = do
           let physical = chrootRoot <> path
           (references, _) <- scanReferences physical allPaths
@@ -664,7 +667,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         -- makes inverseTree reverse sibling hashes the C++ side leaves alone,
         -- so the digest differs and a legitimate reuse reads as a collision.
         same <- sameContent final final token built Map.empty
-        unless same (caError ("CA content address collision at `" ++ C.unpack final ++ "': existing item differs"))
+        unless same (reject ("CA content address collision at `" ++ C.unpack final ++ "': existing item differs"))
         physicalValid <- isValidPath store physical
         unless physicalValid (deleteTree physical)
         (references, nar, size) <- scanAndHash final
@@ -679,7 +682,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
       replaceDamaged = do
         rewriteTree physical oldHash newHash
         good <- sameContent physical final token built Map.empty
-        unless good (caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
+        unless good (reject ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
         (references, nar, size) <- scanAndHash physical
         old <- putInPlace physical final (besidePath storeDir "replaced" final)
         forM_ old deleteTree
@@ -688,7 +691,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         rewriteTree physical oldHash newHash
         Files.rename physical final
         good <- sameContent final final token built Map.empty
-        unless good (deleteTree final >> caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
+        unless good (deleteTree final >> reject ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
         (references, nar, size) <- scanAndHash final
         pure (Finalised final references nar size True)
   exists <- pathExists final
