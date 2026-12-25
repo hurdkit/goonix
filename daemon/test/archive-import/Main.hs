@@ -142,8 +142,7 @@ makeFixtures store largeBytes fileCount = map fixture
            (patternBytes (number `mod` 251) (fromIntegral number)))
 
 patternBytes :: Int -> Word8 -> ByteString
-patternBytes count seed = B.pack (take count (iterate next seed))
-  where next byte = byte * 73 + 41
+patternBytes count seed = fst (B.unfoldrN count (\byte -> Just (byte, byte * 73 + 41)) seed)
 
 readTree :: RawFilePath -> IO Nar
 readTree path = do
