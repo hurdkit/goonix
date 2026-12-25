@@ -914,7 +914,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
                 pure (live, 0)
               1 -> do
                 live <- Collector.livePathsWithSettings settings rootPaths store
-                pure (filter (`notElem` live) allPaths, 0)
+                let alive = Set.fromList live
+                pure (filter (`Set.notMember` alive) allPaths, 0)
               2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
               _ -> throwIO (storeError "unsupported garbage-collection action"))
       `finally` killThread watcher
