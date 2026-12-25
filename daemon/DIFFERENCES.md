@@ -141,9 +141,9 @@ none of which changes the store's behaviour:
   Both are process-wide exclusive locks for collection; the path is internal.
 - `gcroots/auto` is created at start-up here; C++ creates it lazily when the
   first indirect root is added. Both daemons read it when finding roots.
-- C++ writes a `DB/schema` version file and creates `STORE/.links` at store
-  open; here the schema is applied from the compiled SQL on each open and
-  `.links` is created on the first deduplication. Neither is read by a client.
+- `STORE/.links` is made when the daemon starts, C++ makes it at each store
+  open. Here it has to be a directory of the daemon's own user, else the daemon
+  does not start; C++ also takes a link to a directory.
 - C++ creates the `gcroots/profiles -> profiles` symlink at store open. It is
   redundant: both root walkers scan `profiles` directly and follow a
   symlink-to-directory no further, so the symlink adds no root. It is not
@@ -367,6 +367,17 @@ sees under both daemons and leaves that field out.
 
 This daemon reads a derivation only from a plain file, as far as its size when
 opened.  C++ `readFile` takes the same size, and follows a link at the name.
+
+## The length of a string in a request
+
+A request string longer than 64 MiB is refused, and the connection ends; C++
+takes what its 32-bit length can say. It bounds texts which a client adds
+(`add-text-to-store`, `plain-file`). Files are not affected: they are sent as
+archives.
+
+A chunk of an imported archive with a malformed length or padding ends the
+connection too. C++ reads the chunks after the request has begun and keeps the
+connection, on a stream it can no longer follow.
 
 ## The command line
 
