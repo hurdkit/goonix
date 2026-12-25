@@ -11,7 +11,8 @@ module Goonix.Store.Archive
   , verifySignature
   ) where
 
-import Control.Exception (SomeException, catch, mask, onException, throwIO, try)
+import Control.Exception (IOException, SomeException, catch, mask, onException, throwIO, try)
+import GHC.IO.Exception (IOException (ioe_description))
 import Control.Monad (unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -98,6 +99,9 @@ importPaths settings store addRoot input = do
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
+truncatedArchive :: StoreError
+truncatedArchive = storeError "truncated archive"
+
 -- | Import the items that READMORE gives.  ADDROOT makes a path a temporary
 -- root of the caller's before the store is looked at for it.
 importPathsFrom :: Settings -> Store -> (ByteString -> IO ()) -> IO ByteString -> IO ([ByteString], ByteString)
@@ -111,7 +115,7 @@ importPathsFrom settings store addRoot readMore = do
                   then pure (B.concat (bytes : reverse extra))
                   else do
                     more <- readMore
-                    when (B.null more) (throwIO (storeError "truncated archive"))
+                    when (B.null more) (throwIO truncatedArchive)
                     collect (more : extra) (buffered + B.length more)
           in collect [] (B.length bytes)
       consume count = do
@@ -222,11 +226,16 @@ readString consume integer = do
 
 readNar :: Consume -> ReadString -> IO (ByteString, Nar)
 readNar consume string = do
-  header <- string
-  when (header /= "nix-archive-1") (throwIO (storeError "invalid NAR header"))
+  -- C++ parseDump: whatever is wrong with the first string, this is what it
+  -- says.  The end of the input is not the string's fault.
+  header <- string `catch` \(failure :: StoreError) ->
+    if failure == truncatedArchive then throwIO failure else notAnArchive
+  when (header /= "nix-archive-1") notAnArchive
   (node, tree) <- readNode 256
   pure (encodeString header <> node, tree)
   where
+    notAnArchive :: IO a
+    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
     tagged tag = do
       value <- string
       when (value /= tag) (throwIO (storeError ("invalid NAR tag: " ++ C.unpack value)))
@@ -340,8 +349,11 @@ signHash hash = do
   let directory = canonPath (maybe (C.pack Config.configurationDirectory) C.pack configured)
       key = C.unpack directory ++ "/signing-key.sec"
       hexHash = encodeBase16 hash
-  status <- getFileStatus key
-  when (fileMode status .&. 0o077 /= 0) (throwIO (storeError "signing key is accessible to others"))
+  -- C++ checkSecrecy, in its words.
+  status <- getFileStatus key `catch` \(exception :: IOException) ->
+    throwIO (storeError ("getting status of `" ++ key ++ "': " ++ ioe_description exception))
+  when (fileMode status .&. 0o077 /= 0) $
+    throwIO (storeError ("file `" ++ key ++ "' should be secret (inaccessible to everybody else)!"))
   authenticate ("sign " ++ show (length key) ++ ":" ++ key ++ " " ++ show (B.length hexHash) ++ ":" ++ C.unpack hexHash)
 verifySignature :: ByteString -> IO ByteString
 verifySignature signature = authenticate ("verify " ++ show (B.length signature) ++ ":" ++ C.unpack signature)

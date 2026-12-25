@@ -14,5 +14,5 @@
                      (string-contains make feature))
           (error "Cabal and direct-build flags differ" feature)))
       '("GHC2024" "StrictData" "-Wall" "-Wcompat" "-Widentities"
-        "-Wredundant-constraints" "-threaded" "-with-rtsopts=-N"))))
+        "-Wredundant-constraints" "-threaded" "-with-rtsopts=-maxN4 -qg"))))
   (_ (error "usage: check-build-flags.scm CABAL-FILE MAKE-FILE")))

@@ -10,7 +10,8 @@
 ;;; The builder script writes builder-started, waits for the
 ;;; release file, writes its output; on completion this process
 ;;; writes builder-done and records the output path.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (srfi srfi-1) (srfi srfi-34))
 (define fixture (getenv "HS_SHUTDOWN_FIXTURE"))
 (define role (getenv "HS_SHUTDOWN_ROLE"))
@@ -40,7 +41,7 @@
   ((builder)
    (define warm (open-test))
    (define shell (add-to-store warm "bash" #t "sha256"
-                   (search-bootstrap-binary "bash" "x86_64-linux")))
+                   (search-bootstrap-binary "bash" (%current-system))))
    (define script
      (add-text-to-store warm "shutdown-builder.sh"
        (string-append

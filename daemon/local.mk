@@ -45,8 +45,12 @@ guix-sandbox: $(top_srcdir)/daemon/sandbox/guix-sandbox.cc $(top_srcdir)/daemon/
 	  $(top_srcdir)/daemon/sandbox/guix-sandbox.cc $@-helpers.o && \
 	mv $@.tmp $@
 # Keep the direct build independent of Cabal's package database and of Hackage.
+# Four capabilities at most (-maxN4), not one for each processor: the daemon
+# mostly waits for what it started and hashes a few outputs at once.  No
+# parallel collection (-qg): it keeps little alive, so a collection is short,
+# and collecting in parallel costs more in waiting than it saves.
 DAEMON_GHC_FLAGS = -O2 -Wall -Wcompat -Widentities -Wredundant-constraints \
-  -threaded -rtsopts -with-rtsopts=-N \
+  -threaded -rtsopts "-with-rtsopts=-maxN4 -qg" \
   -XGHC2024 -XStrictData -package process -package directory \
   -i$(top_srcdir)/daemon/src \
   -i$(top_builddir)/daemon/src $(LIBGCRYPT_CPPFLAGS) \
@@ -123,6 +127,14 @@ EXTRA_DIST += \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
   daemon/test/runtime-cancellation.hs daemon/test/runtime-cancellation.sh \
+  daemon/test/temporary-roots-read.hs daemon/test/temporary-roots-read.sh \
+  daemon/test/path-contents.hs daemon/test/path-contents.sh \
+  daemon/test/file-limit.scm daemon/test/file-limit.sh \
+  daemon/test/ca-names.scm daemon/test/ca-names.sh \
+  daemon/test/memory-bound.scm daemon/test/memory-bound.sh \
+  daemon/test/long-lists.scm daemon/test/long-lists.sh \
+  daemon/test/upload-work.sh \
+  daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
   daemon/test/wanted-outputs-substituter.scm \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \
@@ -175,6 +187,7 @@ EXTRA_DIST += \
   daemon/test/formats/Main.hs daemon/test/properties/Main.hs \
   daemon/test/archive-import/Main.hs \
   daemon/test/readonly/RawClient.hs daemon/test/readonly/Activate.hs \
+  daemon/test/readonly/connect.c \
   daemon/test/differential/prepare-write-fixture.sh \
   daemon/test/differential/write.sh \
   daemon/test/differential/write-probe.scm \
@@ -182,7 +195,13 @@ EXTRA_DIST += \
   daemon/test/differential/build.sh \
   daemon/test/differential/prepare-readonly-fixture.sh \
   daemon/test/differential/read-only.sh daemon/test/differential/transports.sh \
-  daemon/test/differential/guix-readonly.sh \
+  daemon/test/differential/archive.sh daemon/test/differential/archive-check.scm \
+  daemon/test/differential/collector-inuse.sh daemon/test/differential/collector-seed.scm \
+  daemon/test/differential/collector-watch.scm daemon/test/differential/collector-client.scm \
+  daemon/test/differential/collector-resp-client.scm \
+  daemon/test/differential/collector-check.scm \
+  daemon/test/differential/fresh-store.sh daemon/test/differential/optimise-probe.scm \
+  daemon/test/build-slots.sh daemon/test/build-slots.scm \
   daemon/test/differential/socket-startup.sh \
   daemon/test/differential/error-text.sh daemon/test/differential/error-text.scm \
   daemon/test/differential/stale-socket.c daemon/test/differential/socket-connect.c \
@@ -289,6 +308,22 @@ EXTRA_DIST += \
   daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/seed-restore.scm \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
   daemon/test/repair.sh daemon/test/repair.scm \
+  daemon/test/check-outputs.sh daemon/test/check-outputs.scm \
+  daemon/test/request-errors.sh daemon/test/request-errors.scm \
+  daemon/test/accept-backlog.sh daemon/test/accept-backlog.scm \
+  daemon/test/accept-errors.sh daemon/test/accept-errors.scm \
+  daemon/test/own-failures.sh daemon/test/own-failures.scm \
+  daemon/test/processes-unseen.sh daemon/test/processes-unseen-test.c \
+  daemon/test/client-profile.sh daemon/test/client-profile.scm \
+  daemon/test/schema-version.sh daemon/test/schema-version.scm \
+  daemon/test/database-wal.sh daemon/test/database-wal.hs \
+  daemon/test/database-wal-client.sh daemon/test/database-wal-client.scm \
+  daemon/test/homeless-shelter.sh daemon/test/homeless-shelter.scm \
+  daemon/test/optimise-roots.sh daemon/test/optimise-roots.scm \
+  daemon/test/ensure-path.sh daemon/test/ensure-path.scm \
+  daemon/test/request-malformed.sh daemon/test/request-malformed.scm \
+  daemon/test/reference-graphs.sh daemon/test/reference-graphs.scm \
+  daemon/test/helper-words.sh daemon/test/helper-words.scm \
   daemon/test/replace-item.sh daemon/test/replace-item/Main.hs \
   daemon/test/deny-renameat2.c \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \

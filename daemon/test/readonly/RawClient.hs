@@ -4,17 +4,21 @@
 
 module Main where
 
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (bracket)
 import Control.Concurrent (threadDelay)
+import Control.Monad (unless)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Word (Word32)
-import Network.Socket.ByteString (recv, sendAll)
 import Goonix.Store.Hash (sha256)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Wire
-import Network.Socket
+import Foreign.C.String (CString, withCString)
+import Foreign.C.Types (CInt (..))
 import System.Environment (getArgs)
+import System.Posix.IO (closeFd)
+import System.Posix.IO.ByteString (fdRead, fdWrite)
+import System.Posix.Types (Fd (..))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
 main :: IO ()
@@ -66,17 +70,27 @@ clientMain store state client = do
   query store state client 1 [encodeString (C.pack (store ++ "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo"))]
   query store state client 1 [encodeString (C.pack (store ++ "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-foo/child"))]
 
+foreign import ccall safe "goonix_probe_connect" c_connect :: CString -> IO CInt
+
+-- | The connection to the daemon.
+type Socket = Fd
+
+recv :: Socket -> Int -> IO B.ByteString
+recv client count = fdRead client (fromIntegral count)
+
+sendAll :: Socket -> B.ByteString -> IO ()
+sendAll client bytes = unless (B.null bytes) $ do
+  written <- fdWrite client bytes
+  sendAll client (B.drop (fromIntegral written) bytes)
+
 withUnix :: FilePath -> (Socket -> IO a) -> IO a
-withUnix path action = bracket (socket AF_UNIX Stream defaultProtocol) close $ \client -> do
-  connectRetry client 200
-  action client
+withUnix path = bracket (connectRetry (200 :: Int)) closeFd
   where
-    connectRetry client 0 = connect client (SockAddrUnix path)
-    connectRetry client remaining = do
-      result <- try (connect client (SockAddrUnix path)) :: IO (Either IOException ())
-      case result of
-        Right () -> pure ()
-        Left _ -> threadDelay 10000 >> connectRetry client (remaining - 1)
+    connectRetry remaining = do
+      fd <- withCString path c_connect
+      if fd >= 0 then pure (Fd fd)
+        else if remaining == 0 then error ("cannot connect to " ++ path)
+        else threadDelay 10000 >> connectRetry (remaining - 1)
 
 readInt :: Socket -> IO Word32
 readInt client = do

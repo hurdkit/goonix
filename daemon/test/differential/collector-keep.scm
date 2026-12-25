@@ -1,6 +1,7 @@
 ;; What a daemon keeps when it is not told: see collector-keep.sh.  Each failed
 ;; case is printed, and the script fails at the end if there is any.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (ice-9 match) (srfi srfi-34))
 
 (setvbuf (current-output-port) 'line)
@@ -22,7 +23,7 @@
   (on-store
    (lambda (store)
      (add-to-store store "bash" #t "sha256"
-                   (search-bootstrap-binary "bash" "x86_64-linux")))))
+                   (search-bootstrap-binary "bash" (%current-system))))))
 
 ;; A builder that the derivation names and its output does not: what stands for
 ;; a downloaded source.

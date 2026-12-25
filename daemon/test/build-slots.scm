@@ -8,7 +8,8 @@
 ;; HS_BUILD_SLOTS_SCENARIO selects one scenario; each runs against a
 ;; fresh daemon, so the raised limit of one scenario cannot leak into
 ;; the next.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (ice-9 rdelim)
              (ice-9 textual-ports) (srfi srfi-1) (srfi srfi-34))
 (define fixture (getenv "HS_BUILD_SLOTS_FIXTURE"))
@@ -55,7 +56,7 @@
 ;; instead of by the zero-limit exemption.
 (define warm (open-slots (if (string=? scenario "zero-limit") 0 1)))
 (define shell (add-to-store warm "bash" #t "sha256"
-                 (search-bootstrap-binary "bash" "x86_64-linux")))
+                 (search-bootstrap-binary "bash" (%current-system))))
 (define (blocked-builder name)
   (let ((script
          (add-text-to-store warm (string-append "slot-" name "-builder.sh")

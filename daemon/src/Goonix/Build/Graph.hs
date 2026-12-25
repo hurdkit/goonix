@@ -35,7 +35,7 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
 import Goonix.Store.CaStore (importGoonixGraph)
-import Goonix.Store.Files (createPipeCloseOnExec)
+import Goonix.Store.Files (createThreePipesCloseOnExec)
 import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly (Store)
 import Goonix.Store.Settings (Settings, settingInt)
@@ -92,9 +92,7 @@ runGraphLookup rootFd store settings guixProgram drvPath caches emit = go caches
             NoGraph -> go rest
 
     startOne cache = do
-      (inputRead, inputWrite) <- createPipeCloseOnExec
-      (logRead, logWrite) <- createPipeCloseOnExec
-      (replyRead, replyWrite) <- createPipeCloseOnExec
+      ((inputRead, inputWrite), (logRead, logWrite), (replyRead, replyWrite)) <- createThreePipesCloseOnExec
       pid <- withCString (C.unpack guixProgram) $ \program ->
         withCString "--goonix-graph" $ \argument ->
           B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do

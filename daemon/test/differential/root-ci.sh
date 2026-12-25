@@ -37,7 +37,7 @@ gid=$(id -g)
 # --- fixture-tool preflight, BEFORE anything is set up or started ---
 # root-ci-part.sh runs `socat TCP-LISTEN' for builtin:download and `git daemon'
 # for builtin:git-download.  Taking them from the host PATH made the gate depend
-# on the machine: on zergling2 socat was absent, the HTTP fixture never started,
+# on the machine: on a host without socat the HTTP fixture never started,
 # and the builder's "Connection refused" was reported as a daemon FAIL.  Resolve
 # them in the DEV SHELL (flake.nix provides socat and git) and refuse to run at
 # all when either is missing, the same way the pidns guard refuses with exit 3.

@@ -1,5 +1,6 @@
 ;; The client side of child-descriptors.sh.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (rnrs bytevectors)
              (ice-9 textual-ports)
@@ -19,7 +20,7 @@
 
 (define (build store name body)
   (let* ((shell (add-to-store store "bash" #t "sha256"
-                              (search-bootstrap-binary "bash" "x86_64-linux")))
+                              (search-bootstrap-binary "bash" (%current-system))))
          (script (add-text-to-store store (string-append name ".sh") body))
          (drv (derivation store name shell (list "-e" script)
                           #:sources (list shell script))))

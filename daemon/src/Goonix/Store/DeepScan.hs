@@ -12,16 +12,18 @@ module Goonix.Store.DeepScan
   , readDiagnostic
   ) where
 
-import Control.Exception (SomeException, bracket, catch, evaluate, throwIO, try)
+import Control.Exception (SomeException, bracket, catch, evaluate, onException, throwIO, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
+import Foreign.C.Error (Errno (..), getErrno)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CUInt (..))
 import Foreign.Marshal.Array (withArray0)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek)
+import Goonix.Failure (ownFailure, reject)
 import Goonix.Store.Settings (Settings, setting, settingBool, settingInt)
 import Goonix.Store.Files (createPipeCloseOnExec)
 import qualified Goonix.Config as Config
@@ -81,13 +83,16 @@ runDeepScanHelper settings tree tokens buildUser = do
   -- The child inherits writeFd (dup2 to stdout/stderr); the parent closes its
   -- copy right after the spawn so EOF arrives when the child exits.
   bracket (fdToHandle readFd) hClose $ \readHandle -> do
-    pid <- spawn helper tree tokens writeFd buildUid buildGid
+    pid <- spawn helper tree tokens writeFd buildUid buildGid `onException` closeFd writeFd
     closeFd writeFd
     diagnostic <- readDiagnostic readHandle timeoutSeconds pid
     status <- waitFor pid
     case status of
       Exited ExitSuccess -> pure ()
-      Exited (ExitFailure 1) -> throwIO (userError (foundMessage diagnostic))
+      -- What it found judges the output.  A helper which cannot be run, fails
+      -- or does not end says nothing of it (though C++ raises BuildError for
+      -- those too).
+      Exited (ExitFailure 1) -> reject (foundMessage diagnostic)
       Exited (ExitFailure 127) -> ioError (userError ("deep CA scan helper could not be executed: `" ++ C.unpack helper ++ "'"))
       Exited (ExitFailure code) -> ioError (userError ("deep CA scan helper failed (status " ++ show code ++ "): " ++ diagnostic))
       _ -> ioError (userError ("deep CA scan helper crashed: " ++ show status))
@@ -110,7 +115,9 @@ spawn helper tree tokens (Fd writeFd) buildUid buildGid =
           result <- c_spawn_deep_scan helper' tree' tokens' (fromIntegral (length tokens))
                       writeFd buildUid buildGid pidPointer
           if result < 0
-            then ioError (userError "cannot spawn deep CA scan helper")
+            then do
+              Errno number <- getErrno
+              ioError (ownFailure number ("cannot spawn deep CA scan helper: errno=" ++ show number))
             else fromIntegral <$> peek pidPointer
 
 withCStringArray :: [B.ByteString] -> (Ptr CString -> IO a) -> IO a

@@ -1,6 +1,7 @@
 ;; Regression: each output name of a derivation is part of a store path name,
 ;; checked at registration, as C++ makeStorePath does with checkStoreName.
-(use-modules (guix store)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store)
              (gcrypt hash)
              (guix base16)
              (rnrs bytevectors)
@@ -25,7 +26,7 @@
 (define (derivation-text output algorithm hash environment)
   (let ((path (string-append (%store-prefix) "/x")))
     (string-append "Derive([" (quoted output path algorithm hash) "],[],[],"
-                   "\"x86_64-linux\",\"/bin/sh\",[],["
+                   "\"" (%current-system) "\",\"/bin/sh\",[],["
                    (string-join (cons (quoted output path)
                                       (map (lambda (pair)
                                              (quoted (car pair) (cdr pair)))

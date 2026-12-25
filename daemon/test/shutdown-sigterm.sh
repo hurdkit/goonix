@@ -3,7 +3,7 @@
 # forever, but a session with an active build is served to completion first,
 # and one without work is kept for 30 s from its last operation.  The idle
 # hold is the browser-sandbox shape (guix shell --container connected for 27h
-# holding no work) that wedged the laptop daemon: herd had to SIGKILL it.
+# holding no work) that wedged a live daemon: herd had to SIGKILL it.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"

@@ -1,5 +1,6 @@
 ;; Opt-in download slots. The default control keeps C++ slot accounting.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 rdelim) (ice-9 threads) (srfi srfi-34))
 (define fixture (getenv "HS4_SCHEDULER_FIXTURE"))
 (define separate? (equal? (getenv "HS4_DOWNLOAD_MODE") "separate"))
@@ -21,7 +22,7 @@
 (configure-downloads store)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define mode-name (if separate? "separate" "default"))
 (define waiting-script
   (add-text-to-store store (string-append "download-slot-waiting-" mode-name ".sh")

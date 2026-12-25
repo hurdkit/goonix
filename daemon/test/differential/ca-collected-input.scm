@@ -2,7 +2,8 @@
 ;; realises its inputs even when its own choice is valid (see
 ;; ca-collected-input.sh).  Each builder appends a line to a marker file, so
 ;; the test counts builder runs without reading the daemon's trace.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 textual-ports) (srfi srfi-1))
 
@@ -26,7 +27,7 @@
 (%graft? #f)
 (define store (connect))
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define input-script
   (add-text-to-store store "ca-collected-input-builder.sh"
     (string-append "printf 'input\\n' >> " marker "\n"

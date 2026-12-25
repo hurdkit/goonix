@@ -10,6 +10,7 @@ module Goonix.Store.Server
   , openListener
   , activationSockets
   , prepareStore
+  , repairDatabase
   , Lifecycle
   , newLifecycle
   , requestStop
@@ -21,26 +22,32 @@ module Goonix.Store.Server
   , writeFrame
   ) where
 
-import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
-import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
-import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
+import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo, yield)
+import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTVar)
+import Control.Exception (Exception (displayException), Handler (..), IOException, SomeAsyncException, SomeException, bracket, bracket_, catch, catches, finally, fromException, handle, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Internal as BI
+import qualified Data.ByteString.Unsafe as BU
 import qualified Data.ByteString.Char8 as C
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef, modifyIORef')
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
+import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Set as Set
-import Data.Word (Word32, Word64)
+import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
+import Foreign.Marshal.Utils (copyBytes)
+import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
 import Goonix.Store.GuixProgram (absPath, canonPath)
-import Goonix.Store.Database (Value (Bytes))
+import Goonix.Store.Database (DatabaseBusy (..), Value (Bytes), setBackFromWal, walLocksOut)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
 import Goonix.Failure (failureText, logLine)
@@ -59,18 +66,22 @@ import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
 import Goonix.Store.Path (validateStoreName)
 import Goonix.Store.Ca (assertNotReserved, isReservedStorePath)
-import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuildGraphWithLog, goonixRecordFields)
+import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, Selection (..), queryGoonixBuildGraphWithLog, goonixRecordFields)
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
-import System.Posix.IO (closeFd)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock, withGCLock, tryFileLock)
+import System.FilePath (takeDirectory)
+import System.Posix.IO (closeFd, dup, stdError)
+import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit), getResourceLimit, softLimit)
+import qualified System.Posix.Directory.ByteString as Directory
 import qualified System.Posix.Files.ByteString as Files
-import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
+import System.Posix.User (getUserEntryForID, getUserEntryForName, userID, userName, getGroupEntryForName, groupID)
 import System.Posix.Process (getProcessID)
-import System.Posix.Types (Fd (..))
+import System.Posix.Types (Fd (..), UserID)
 import System.Posix.User (getEffectiveUserID, getRealUserID)
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
+import System.Timeout (timeout)
 
 -- | What the accept loops and the connections of one daemon process share so
 -- that the daemon can stop in an orderly way.
@@ -241,9 +252,17 @@ serveListener config lifecycle listener = do
   -- request, but the shared limit bounds the whole process.
   shared <- newShared (settingInt "build-max-jobs" 1 (configDefaultSettings config))
   let sharedConfig = config { configBuildUsers = users, configSharedScheduler = Just shared }
+  -- Whether it has been said that clients have to wait, and still holds.
+  failing <- newIORef False
+  (room, limit) <- clientRoom
   let stopping = readTVar (lifecycleStopping lifecycle) >>= check
+      sayFailure failure = logLine (C.pack ("guix-daemon: " ++ failure))
+      sayFull = sayFailure (show room ++ " clients are served, as many as the limit of "
+        ++ show limit ++ " open files leaves room for: the next ones wait")
+      hasRoom = readTVar (lifecycleSessions lifecycle) >>= check . (< room) . Map.size
       accept = do
-        next <- acceptSocketUnless stopping listener
+        free <- waitForRoom failing sayFull hasRoom stopping listener
+        next <- if free then acceptSocketUnless failing sayFailure stopping listener else pure Nothing
         case next of
           Nothing -> pure ()
           Just client -> do
@@ -262,6 +281,39 @@ serveListener config lifecycle listener = do
   -- gone.  The socket file stays, as it does there.
   closeSocket listener
   drainSessions lifecycle shared
+
+-- | How many clients at once leave descriptors for their work, and the limit
+-- of open files which this comes from.  A client takes four while it only
+-- waits: its socket, its temporary roots, the database and the database's log.
+-- An eighth of the limit, at least 24, stays for what builds, substitutions
+-- and collections open.
+clientRoom :: IO (Int, Integer)
+clientRoom = do
+  limits <- getResourceLimit ResourceOpenFiles
+  -- The lowest number which is free: how many are open now.
+  taken <- bracket (dup stdError) closeFd (pure . toInteger)
+  pure $ case softLimit limits of
+    ResourceLimit limit ->
+      (fromInteger (max 1 ((limit - taken - max 24 (limit `quot` 8)) `quot` 4)), limit)
+    _ -> (maxBound, 0)
+
+-- | Wait until there is room for another client; False when the daemon is to
+-- stop instead.  A C++ daemon has a process for each client, and this one has
+-- one limit of open files for all: a client which would take the descriptors
+-- of the others' work waits.  That one waits is said once, until nobody does.
+waitForRoom :: IORef Bool -> IO () -> STM () -> STM () -> Socket -> IO Bool
+waitForRoom said sayFull hasRoom stopping listener = do
+  free <- atomically ((True <$ hasRoom) `orElse` pure False)
+  if free then pure True else do
+    (arrival, forget) <- awaitClient listener
+    first <- atomically ((Just False <$ stopping) `orElse` (Just True <$ hasRoom)
+                          `orElse` (Nothing <$ arrival)) `finally` forget
+    case first of
+      Just room -> pure room
+      Nothing -> do
+        told <- readIORef said
+        unless told $ sayFull >> writeIORef said True
+        atomically ((False <$ stopping) `orElse` (True <$ hasRoom))
 
 -- | How long a session without work is kept once the daemon was asked to
 -- stop, counted from the end of its last work, before or after the request.
@@ -352,6 +404,29 @@ prepareStore store = do
 foreign import ccall unsafe "goonix_make_store_writable"
   c_make_store_writable :: CString -> IO CInt
 
+-- | Before a client is served: a database which a client left in
+-- write-ahead-log mode, where this SQLite cannot read one so, is set back.
+-- Every client would be refused.  It is done under the C++ daemon's big lock.
+repairDatabase :: FilePath -> IO ()
+repairDatabase database = repair `catches`
+    [ Handler $ \(failure :: IOException) -> refuse (displayException failure)
+    , Handler $ \(DatabaseBusy message) -> refuse message ]
+  where
+    repair = do
+      lockedOut <- walLocksOut Nothing database
+      when lockedOut $ do
+        let bigLock = C.pack (takeDirectory database <> "/big-lock")
+            setBack = setBackFromWal Nothing database
+        free <- tryFileLock bigLock
+        case free of
+          Just release -> setBack `finally` release
+          Nothing -> do
+            logLine "guix-daemon: waiting for the big store lock..."
+            withGCLock bigLock setBack
+    refuse reason = throwIO (storeError ("the store database `" ++ database
+      ++ "' is in write-ahead-log mode, which cannot be read here, and setting it back failed: "
+      ++ reason ++ "; stop whatever else uses the database and start the daemon again"))
+
 -- | C++ checkStoreNotSymlink (local-store.cc:44-58), which that constructor
 -- runs too: neither the store directory nor one above it may be a symbolic
 -- link, unless NIX_IGNORE_SYMLINK_STORE is 1.  A client names such a store by
@@ -419,6 +494,58 @@ initialiseState config = do
   Files.setFileMode (state <> "/profiles/per-user") 0o755
   Files.setFileMode (state <> "/profiles/per-user/" <> C.pack (userName user)) 0o755
 
+-- | The profile directory of a user, STATE/profiles/per-user/NAME, as C++
+-- LocalStore::createUser: it is given its mode and owner only where it is made
+-- here, and one whose owner cannot be set is removed again, with a message.
+createUserProfile :: ByteString -> ByteString -> UserID -> IO (Maybe ByteString)
+createUserProfile state name owner = do
+  let directory = state <> "/profiles/per-user/" <> name
+  absent <- (Files.getSymbolicLinkStatus directory >> pure False) `catch` \failure ->
+    if isDoesNotExistError failure then pure True else throwIO failure
+  made <- if not absent then pure False else do
+    mkdirParents (state <> "/profiles/per-user")
+    (Directory.createDirectory directory 0o777 >> pure True) `catch` \failure ->
+      if isAlreadyExistsError failure then pure False else throwIO failure
+  status <- Files.getFileStatus directory
+  unless (Files.isDirectory status) $
+    throwIO (storeError ("`" ++ C.unpack directory ++ "' is not a directory"))
+  if not made then pure Nothing else do
+    Files.setFileMode directory 0o755
+    (Files.setOwnerAndGroup directory owner (-1) >> pure Nothing) `catch` \failure -> do
+      Directory.removeDirectory directory
+      pure (Just ("failed to change owner of directory '" <> directory <> "' to "
+        <> C.pack (show owner) <> ": " <> C.pack (ioe_description failure)))
+
+-- | What is said of a user without an entry.  As in C++, whatever the lookup
+-- reports is taken for that: a name service which fails must not keep its
+-- users from the daemon.
+userNotFound :: ByteString -> IOException -> ByteString
+userNotFound who failure = who <> " not found"
+  <> if isDoesNotExistError failure then "" else ": " <> C.pack (ioe_description failure)
+
+-- | The profile directory of a client with the user id UID, made before the
+-- greeting ends (C++ processConnection), and what the client is told of it.
+-- An error of the system is passed on only where the daemon is not root and
+-- the user is not its own.
+createClientProfile :: ByteString -> UserID -> IO (Maybe ByteString)
+createClientProfile state uid = do
+  found <- try (getUserEntryForID uid)
+  case found of
+    Left failure -> pure (Just (userNotFound ("user with UID " <> C.pack (show uid)) failure))
+    Right entry -> do
+      daemonUid <- getRealUserID
+      createUserProfile state (C.pack (userName entry)) uid `catch` \(failure :: IOException) ->
+        if daemonUid == 0 || uid == daemonUid then pure Nothing else throwIO failure
+
+-- | As 'createClientProfile', for a client without credentials, which names
+-- its user in its options (nix-daemon.cc, "user-name").
+createNamedProfile :: ByteString -> ByteString -> IO ()
+createNamedProfile state name = do
+  found <- try (getUserEntryForName (C.unpack name))
+  case found of
+    Left failure -> logLine (userNotFound ("user name " <> name) failure)
+    Right entry -> createUserProfile state (C.pack (userName entry)) (userID entry) >>= mapM_ logLine
+
 activationSockets :: IO [Socket]
 activationSockets = do
   listenPid <- getEnv "LISTEN_PID"
@@ -461,15 +588,39 @@ handleClient config session client = do
   pid <- getProcessID
   credentialId <- pure (maybe 0 id credential)
   let rootName = C.pack (show pid <> "-" <> show (sessionNumber session))
-  catch
+  refused <- newIORef False
+  -- Whether the client has had the answer to its greeting, or is about to get
+  -- it from the code which serves it.
+  answered <- newIORef False
+  handle (unserved answered)
     (withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
-      bracket (openStore (configStore config) (configDatabase config) (configStateDirectory config)) closeStore $ \store -> do
-        -- goonix: the records tables are created if absent (HS-11).
-        initCaRecords store
-        catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)) report)
-    report
+      bracket (try (openStore (configStore config) (configDatabase config) (configStateDirectory config)))
+        (either (\(_ :: StoreError) -> pure ()) closeStore) $ \case
+          -- As C++ processConnection: a client whose store cannot be opened
+          -- is told why.
+          Left failure -> do
+            report (toException failure)
+            writeIORef answered True
+            refuseClient client failure
+          Right store -> do
+            -- goonix: the records tables are created if absent (HS-11).
+            initCaRecords store
+            writeIORef answered True
+            catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
+                    >>= writeIORef refused) report)
+  -- Here the roots of the session are gone, as with the C++ process.
+  dropRest <- readIORef refused
+  when dropRest (discardInput client `catch` report)
   where
     report exception = logLine ("guix-daemon: " <> failureText exception)
+    -- What the session needs before it can serve, its temporary roots or the
+    -- tables of records: the client is told what could not be had, as one is
+    -- whose store cannot be opened, and as C++ tells it.
+    unserved answered exception = do
+      report exception
+      had <- readIORef answered
+      unless (had || isJust (fromException exception :: Maybe SomeAsyncException)) $
+        refuseClient client (StoreError (failureText exception) 1) `catch` report
 
 reportOperation :: String -> SomeException -> IO ()
 reportOperation where' exception = logLine
@@ -496,8 +647,33 @@ instance Show InvalidOperation where
 
 instance Exception InvalidOperation
 
-handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO ()
-handleConnection config session store client settingsRef rootFd rootPath = do
+-- | A refusal of a request before its work began.  Where C++ refuses one
+-- before startWork, the request may not have been read to its end: the client
+-- is told and the connection ends (nix-daemon.cc, processConnection, "if
+-- (!errorAllowed) throw").  An error of the work itself leaves it open.
+newtype RefusedRequest = RefusedRequest StoreError
+  deriving (Show)
+
+instance Exception RefusedRequest where
+  displayException (RefusedRequest failure) = displayException failure
+
+-- | Run a step which C++ takes before startWork.
+beforeWork :: IO a -> IO a
+beforeWork step = step `catch` (throwIO . RefusedRequest)
+
+-- | Read and drop what the client still sends of a refused request, until it
+-- has been quiet for a second: closing on input not read would make its write
+-- fail, and it would not come to read the refusal.
+discardInput :: Socket -> IO ()
+discardInput client = do
+  next <- timeout 1000000 (readSocket client 65536)
+  case next of
+    Just bytes | not (B.null bytes) -> discardInput client
+    _ -> pure ()
+
+-- | Exchange the greeting, and return the client's version.
+greet :: Socket -> IO Word32
+greet client = do
   magic <- readIntSocket client
   unless (magic == workerMagic1) (throwIO (userError "protocol mismatch"))
   -- goonix: upstream's version below the signal (Wire.hs).
@@ -508,21 +684,57 @@ handleConnection config session store client settingsRef rootFd rootPath = do
     affinity <- readIntSocket client
     when (affinity /= 0) (void (readIntSocket client))
   when (minor >= 11) (void (readIntSocket client))
-  startup <- try (writeFrame client stderrLast)
-  case startup of
-    Left exception -> throwIO (exception :: IOException)
-    Right () -> loop clientVersion
+  pure clientVersion
+
+-- | Greet a client who is not to be served, and send FAILURE where the client
+-- waits for the end of the greeting.
+refuseClient :: Socket -> StoreError -> IO ()
+refuseClient client (StoreError message _) = do
+  clientVersion <- greet client
+  tellRefusal client clientVersion message
+
+-- | Send MESSAGE as the refusal of a greeted client.
+tellRefusal :: Socket -> Word32 -> ByteString -> IO ()
+tellRefusal client clientVersion message =
+  writeSocket client (encodeInt stderrError <> encodeString message
+    <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
+
+-- | Serve the operations of one client.  True when the connection is to end
+-- because a request was refused and not read to its end.
+handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO Bool
+handleConnection config session store client settingsRef rootFd rootPath = do
+  clientVersion <- greet client
+  -- The client's profile directory, made before the greeting ends.
+  user <- clientUser <$> readIORef settingsRef
+  made <- (Right <$> maybe (pure Nothing) (createClientProfile (configStateDirectory config) . fromIntegral . fst) user)
+    `catches`
+      [ Handler (\(StoreError message _) -> pure (Left message))
+      , Handler (\(failure :: IOException) -> pure (Left (failureText (toException failure))))
+      ]
+  case made of
+    Left message -> do
+      logLine ("guix-daemon: " <> message)
+      tellRefusal client clientVersion message
+      pure False
+    Right note -> do
+      mapM_ (\message -> writeSocket client (encodeInt stderrNext <> encodeString (message <> "\n"))) note
+      startup <- try (writeFrame client stderrLast)
+      case startup of
+        Left exception -> throwIO (exception :: IOException)
+        Right () -> loop clientVersion
   where
     loop clientVersion = do
       next <- try (readIntSocket client)
       case next of
-        Left (_ :: IOError) -> pure ()
+        Left (_ :: IOError) -> pure False
         Right operation -> do
           -- The whole turn -- dispatch and its result -- is bracketed as
           -- busy, so a stop knows this session is not the idle one it may
           -- close: it is either blocked above in the read (idle), or in
           -- here finishing an operation whose result is still owed.
-          again <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
+          -- Nothing to go on, or whether the rest of a refused request is
+          -- still to be dropped.
+          ended <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
             result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
             case result of
               Left exception -> do
@@ -534,18 +746,24 @@ handleConnection config session store client settingsRef rootFd rootPath = do
                     -- response (there is nobody left to write an error to).
                     Just Collector.ClientGone -> throwIO exception
                     Nothing -> pure ()
+                let fail' message status = writeSocket client (encodeInt stderrError <> encodeString message
+                      <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
                 case fromException exception of
                   Just refusal@(InvalidOperation _) -> do
                     -- Tell the client and end the connection.
-                    writeSocket client (encodeInt stderrError <> encodeString (C.pack (show refusal)) <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
-                    pure False
-                  Nothing -> do
-                    case fromException exception of
-                      Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
-                      Nothing -> writeSocket client (encodeInt stderrError <> encodeString (failureText exception) <> encodeInt 1)
-                    pure True
-              Right () -> pure True
-          when again (loop clientVersion)
+                    fail' (C.pack (show refusal)) 1
+                    pure (Just False)
+                  Nothing -> case fromException exception of
+                    Just (RefusedRequest (StoreError message status)) -> do
+                      fail' message status
+                      pure (Just True)
+                    Nothing -> do
+                      case fromException exception of
+                        Just (StoreError message status) -> fail' message status
+                        Nothing -> writeSocket client (encodeInt stderrError <> encodeString (failureText exception) <> encodeInt 1)
+                      pure Nothing
+              Right () -> pure Nothing
+          maybe (loop clientVersion) pure ended
 
 dispatch :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> Word32 -> Word32 -> IO ()
 dispatch config session store client settingsRef rootFd rootPath clientVersion operation = case operation of
@@ -557,8 +775,10 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     fields <- readSetOptions client clientVersion
     case applySetOptions clientVersion fields settings of
-      Left message -> throwIO (StoreError (C.pack message) 1)
-      Right updated -> writeIORef settingsRef updated
+      Left message -> beforeWork (throwIO (StoreError (C.pack message) 1))
+      Right updated -> do
+        mapM_ (beforeWork . createNamedProfile (configStateDirectory config)) (namedUser updated)
+        writeIORef settingsRef updated { namedUser = Nothing }
     writeFrame client stderrLast
   7 -> do
     name <- readStringSocket client
@@ -584,12 +804,13 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     things <- readStringsSocket client
     mode <- if clientVersion .&. 0xff >= 15 then readIntSocket client else pure 0
     settings <- readIORef settingsRef
-    when (mode == 1 && not (trusted settings)) (throwIO (storeError "repairing is a privileged operation"))
+    when (mode == 1 && not (trusted settings)) (beforeWork (throwIO (storeError "repairing is a privileged operation")))
     -- goonix: buildThings separates an output name from its optional
     -- derivation/output suffix.  Validate the path before either becomes a
     -- job: an output job would otherwise hand an arbitrary string to the
     -- substituter, whose EOF is then reported as the client's error.  This is
     -- a StoreError, so handleConnection sends it and serves the next request.
+    beforeWork (mapM_ (assertStorePath store) things)
     mapM_ (checkBuildThing store) things
     buildThingsWithCancel config rootFd store settings (buildTrace settings session client) things (if mode == 1 then Repair else if mode == 2 then Check else Normal) (waitForDisconnect client)
     writeFrame client stderrLast
@@ -654,9 +875,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- would be taken for the next requests.  C++ refuses a remote client
     -- before reading, and then ends the connection.
     settings <- readIORef settingsRef
-    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
+    when (remote settings) (beforeWork (throwIO (storeError "Garbage collection is disabled for remote hosts.")))
     -- C++ readStorePathsStrict, whatever the action.
-    mapM_ (assertStorePathStrict store) paths
+    beforeWork (mapM_ (assertStorePathStrict store) paths)
     when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
     -- A client that goes away mid-collection ends it, as in C++ (the
     -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
@@ -694,7 +915,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
                 pure (live, 0)
               1 -> do
                 live <- Collector.livePathsWithSettings settings rootPaths store
-                pure (filter (`notElem` live) allPaths, 0)
+                let alive = Set.fromList live
+                pure (filter (`Set.notMember` alive) allPaths, 0)
               2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
               _ -> throwIO (storeError "unsupported garbage-collection action"))
       `finally` killThread watcher
@@ -764,8 +986,14 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeSocket client (encodeStrings result)
   33 -> queryPathOrNothing $ queryValidDerivers store
   34 -> do
+    -- C++ optimiseStore: each path is made a temporary root and then tested,
+    -- so that a collection which runs meanwhile does not remove it under the
+    -- linking.
     paths <- queryAllValidPaths store
-    mapM_ (deduplicateTree (storeDirectory store)) paths
+    forM_ paths $ \path -> do
+      appendTempRoot rootFd path
+      present <- isValidPath store path
+      when present $ deduplicateTree (storeDirectory store) path
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   35 -> do
@@ -788,17 +1016,20 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     writeFrame client stderrLast
     writeSocket client (encodeStrings (substituteURLs settings))
-  -- goonix: resolved-output and signed-record queries (HS-11).  No choice
-  -- mutation in a query and no client registration (C++
-  -- nix-daemon/goonix-operations.inc).
+  -- goonix: resolved-output and signed-record queries (HS-11).  No client
+  -- registration (C++ nix-daemon/goonix-operations.inc).
   82 -> do
     drvPath <- readStringSocket client
     output <- readStringSocket client
     checkStorePathStrict store drvPath
-    valid <- isValidPath store drvPath
-    unless valid $ throwIO (storeError ("path `" ++ C.unpack drvPath ++ "' is not valid"))
+    -- C++ derivationFromPath: ensured before it is read.
+    settings <- readIORef settingsRef
+    ensureStorePath config rootFd store settings (buildTrace settings session client) drvPath
     drv <- readDerivationFile drvPath
-    path <- realisedOutputPath store drvPath drv output
+    -- A question is not a build: it answers with any valid result, but does
+    -- not make the choice of one which only a check has made, or a later
+    -- check would compare with it.
+    path <- realisedOutputPath ForQuestion store drvPath drv output
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   83 -> do
@@ -943,97 +1174,140 @@ readSetOptions client clientVersion = do
       pure [key, value]
 
 readIntSocket :: Socket -> IO Word32
-readIntSocket client = do
+readIntSocket client = beforeWork $ do
   bytes <- readExactly client 8
   case decodeInt bytes of
     Left message -> throwIO (StoreError message 1)
     Right value -> pure value
 
 readWord64Socket :: Socket -> IO Word64
-readWord64Socket client = do
+readWord64Socket client = beforeWork $ do
   bytes <- readExactly client 8
   case decodeWord64 bytes of
     Left message -> throwIO (StoreError message 1)
     Right value -> pure value
 
 readStringSocket :: Socket -> IO ByteString
-readStringSocket client = do
+readStringSocket client = beforeWork $ do
   size <- fromIntegral <$> readIntSocket client
   when (size > 64 * 1024 * 1024) (throwIO (StoreError "wire string is too large" 1))
-  let padded = size + paddingLength size
-  contents <- readExactly client padded
+  readPadded client size
+
+-- | Read SIZE bytes and their padding, which C++ readPadding takes only as
+-- zeros.
+readPadded :: Socket -> Int -> IO ByteString
+readPadded client size = do
+  contents <- readExactly client (size + paddingLength size)
+  when (B.any (/= 0) (B.drop size contents)) (throwIO (StoreError "non-zero padding" 1))
   pure (B.take size contents)
 
-readNarSocket :: Socket -> IO ByteString
-readNarSocket client = do
-  version <- readWireStringRaw
-  when (B.length version < 16 || B.take 8 version /= encodeInt 13 || B.take 13 (B.drop 8 version) /= "nix-archive-1")
-    (throwIO (storeError "invalid NAR header"))
-  node <- readNarNode
-  pure (version <> node)
+-- | As B.concat, letting other threads in now and then: joining the pieces of
+-- a large upload need not allocate, and so would keep the capability until the
+-- last one is copied.
+joinPieces :: [ByteString] -> IO ByteString
+joinPieces pieces = BI.create (sum (map B.length pieces)) (copy 0 pieces)
   where
-    readNarNode = do
-      open <- readWireStringRaw
-      typeTag <- readWireStringRaw
-      kind <- readWireStringRaw
-      when (B.take 8 open /= encodeInt 1 || B.take 8 typeTag /= encodeInt 4 || B.take 8 kind /= encodeInt (fromIntegral (B.length (wireValue kind)) :: Word32))
-        (throwIO (storeError "invalid NAR node"))
-      case wireValue kind of
-        "regular" -> do
-          first <- readWireStringRaw
-          (executable, tag) <- if wireValue first == "executable"
-            then do
-              empty <- readWireStringRaw
-              when (not (B.null (wireValue empty))) (throwIO (storeError "non-empty executable marker"))
-              next <- readWireStringRaw
-              pure (first <> empty, next)
-            else pure (B.empty, first)
-          when (wireValue tag /= "contents") (throwIO (storeError "invalid NAR contents"))
-          lenBytes <- readExactly client 8
-          let len = either (const 0) fromIntegral (decodeWord64 lenBytes) :: Int
-          contents <- readExactly client (len + paddingLength len)
-          close <- readWireStringRaw
-          when (wireValue close /= ")") (throwIO (storeError "missing regular close"))
-          pure (open <> typeTag <> kind <> executable <> tag <> lenBytes <> contents <> close)
-        "symlink" -> do
-          tag <- readWireStringRaw
-          target <- readWireStringRaw
-          close <- readWireStringRaw
-          when (wireValue tag /= "target" || wireValue close /= ")") (throwIO (storeError "invalid symlink"))
-          pure (open <> typeTag <> kind <> tag <> target <> close)
-        "directory" -> do
-          entries <- readDirectoryEntries
-          pure (open <> typeTag <> kind <> entries)
-        _ -> throwIO (storeError "unknown NAR node type")
-    readDirectoryEntries = do
-      tag <- readWireStringRaw
-      if wireValue tag == ")" then pure tag else do
+    copy :: Int -> [ByteString] -> Ptr Word8 -> IO ()
+    copy _ [] _ = pure ()
+    copy since (piece : rest) out = do
+      BU.unsafeUseAsCStringLen piece $ \(from, len) -> copyBytes out (castPtr from) len
+      let done = since + B.length piece
+      when (done >= 131072) yield
+      copy (if done >= 131072 then 0 else done) rest (out `plusPtr` B.length piece)
+
+-- | The archive which a client uploads, checked as it is read.  What has been
+-- read is kept in pieces and joined once at the end: joining each node to
+-- those around it copied the archive over and over, a directory's entries each
+-- time with all which follow.
+readNarSocket :: Socket -> IO ByteString
+readNarSocket client = beforeWork $ do
+  pieces <- newIORef []
+  let emit piece = modifyIORef' pieces (piece :)
+      -- The contents of a file, as they come.
+      emitExactly size
+        | size < 0 = throwIO (StoreError "negative read size" 1)
+        | size == 0 = pure ()
+        | otherwise = do
+            chunk <- readSocket client (min size 65536)
+            if B.null chunk then throwIO (userError "unexpected end-of-file")
+              else emit chunk >> emitExactly (size - B.length chunk)
+      readNarNode = do
         open <- readWireStringRaw
-        nameTag <- readWireStringRaw
-        name <- readWireStringRaw
-        nodeTag <- readWireStringRaw
-        when (wireValue tag /= "entry" || wireValue open /= "(" || wireValue nameTag /= "name" || wireValue nodeTag /= "node")
-          (throwIO (storeError "invalid directory entry"))
-        child <- readNarNode
-        close <- readWireStringRaw
-        rest <- readDirectoryEntries
-        pure (tag <> open <> nameTag <> name <> nodeTag <> child <> close <> rest)
+        typeTag <- readWireStringRaw
+        kind <- readWireStringRaw
+        when (B.take 8 open /= encodeInt 1 || B.take 8 typeTag /= encodeInt 4 || B.take 8 kind /= encodeInt (fromIntegral (B.length (wireValue kind)) :: Word32))
+          (throwIO (storeError "invalid NAR node"))
+        mapM_ emit [open, typeTag, kind]
+        case wireValue kind of
+          "regular" -> do
+            first <- readWireStringRaw
+            tag <- if wireValue first == "executable"
+              then do
+                empty <- readWireStringRaw
+                when (not (B.null (wireValue empty))) (throwIO (storeError "non-empty executable marker"))
+                next <- readWireStringRaw
+                mapM_ emit [first, empty]
+                pure next
+              else pure first
+            when (wireValue tag /= "contents") (throwIO (storeError "invalid NAR contents"))
+            emit tag
+            lenBytes <- readExactly client 8
+            let len = either (const 0) fromIntegral (decodeWord64 lenBytes) :: Int
+            emit lenBytes
+            emitExactly (len + paddingLength len)
+            close <- readWireStringRaw
+            when (wireValue close /= ")") (throwIO (storeError "missing regular close"))
+            emit close
+          "symlink" -> do
+            tag <- readWireStringRaw
+            target <- readWireStringRaw
+            close <- readWireStringRaw
+            when (wireValue tag /= "target" || wireValue close /= ")") (throwIO (storeError "invalid symlink"))
+            mapM_ emit [tag, target, close]
+          "directory" -> readDirectoryEntries
+          _ -> throwIO (storeError "unknown NAR node type")
+      readDirectoryEntries = do
+        tag <- readWireStringRaw
+        emit tag
+        unless (wireValue tag == ")") $ do
+          open <- readWireStringRaw
+          nameTag <- readWireStringRaw
+          name <- readWireStringRaw
+          nodeTag <- readWireStringRaw
+          when (wireValue tag /= "entry" || wireValue open /= "(" || wireValue nameTag /= "name" || wireValue nodeTag /= "node")
+            (throwIO (storeError "invalid directory entry"))
+          mapM_ emit [open, nameTag, name, nodeTag]
+          readNarNode
+          close <- readWireStringRaw
+          emit close
+          readDirectoryEntries
+  -- C++ parseDump: whatever is wrong with the first string, its length
+  -- included, this is what it says.
+  version <- readWireStringRaw `catch` \(_ :: StoreError) -> notAnArchive
+  when (B.length version < 16 || B.take 8 version /= encodeInt 13 || B.take 13 (B.drop 8 version) /= "nix-archive-1")
+    notAnArchive
+  emit version
+  readNarNode
+  joinPieces . reverse =<< readIORef pieces
+  where
+    notAnArchive :: IO a
+    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
+    -- The padding is looked at where the archive is decoded.
     readWireStringRaw = do
       lenBytes <- readExactly client 8
-      let len = either (const 0) fromIntegral (decodeInt lenBytes) :: Int
+      len <- either (\message -> throwIO (StoreError message 1)) (pure . fromIntegral) (decodeInt lenBytes)
       bytes <- readExactly client (len + paddingLength len)
       pure (lenBytes <> bytes)
     wireValue bytes = B.take (either (const 0) fromIntegral (decodeInt (B.take 8 bytes))) (B.drop 8 bytes)
 
 readArchiveChunk :: Socket -> IO ByteString
-readArchiveChunk client = do
+readArchiveChunk client = beforeWork $ do
   writeSocket client (encodeInt stderrRead <> encodeInt 32768)
   lenBytes <- readExactly client 8
   len <- case decodeInt lenBytes of
     Left message -> throwIO (StoreError message 1)
     Right value -> pure (fromIntegral value)
-  bytes <- readExactly client (len + paddingLength len)
-  pure (B.take len bytes)
+  readPadded client len
 
 -- | C++ readStorePaths and parseDrvPathWithOutputs (derivations.cc): an item of
 -- a build request is a store path, or a derivation, '!' and the outputs wanted
@@ -1051,14 +1325,14 @@ checkBuildThing store thing = do
 -- | C++ readStorePaths: every path of the list is in the store.  A goonix
 -- reserved name passes, as there.
 readStorePathsSocket :: Store -> Socket -> IO [ByteString]
-readStorePathsSocket store client = do
+readStorePathsSocket store client = beforeWork $ do
   paths <- readStringsSocket client
   mapM_ (assertStorePath store) paths
   pure paths
 
 -- | C++ readStorePathsStrict: every path of the list names a store item.
 readStorePathsStrict :: Store -> Socket -> IO [ByteString]
-readStorePathsStrict store client = do
+readStorePathsStrict store client = beforeWork $ do
   paths <- readStringsSocket client
   mapM_ (assertStorePathStrict store) paths
   pure paths
@@ -1069,7 +1343,7 @@ readStorePathsStrict store client = do
 -- has such a name until it is built.  Nothing substitutes it, so no
 -- substituter is asked.
 readSubstitutablePaths :: Store -> Socket -> IO [ByteString]
-readSubstitutablePaths store client = do
+readSubstitutablePaths store client = beforeWork $ do
   paths <- filter (not . reservedItem) <$> readStringsSocket client
   mapM_ (assertStorePathStrict store) paths
   pure paths
@@ -1082,11 +1356,9 @@ readSubstitutablePaths store client = do
 -- | C++ readStorePath (store-api.cc:337): read one store path, asserting the
 -- store prefix AND that it is not a goonix reserved name (placeholder/self
 -- token).  The path-set reads (readStorePathsSocket) deliberately do NOT refuse
--- reserved names, matching C++ readStorePaths.  The Haskell daemon answers a
--- reserved path with a store error and keeps the connection (C++ rethrows while
--- parsing and drops it); the refusal itself is the parity requirement.
+-- reserved names, matching C++ readStorePaths.
 readStorePath :: Store -> Socket -> IO ByteString
-readStorePath store client = do
+readStorePath store client = beforeWork $ do
   path <- readStringSocket client
   _ <- assertStorePath store path
   either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
@@ -1103,7 +1375,7 @@ readStorePathStrict store client = do
 -- they are read first, so that a refusal does not leave them to be taken for
 -- the next request.
 checkStorePathStrict :: Store -> ByteString -> IO ()
-checkStorePathStrict store path = do
+checkStorePathStrict store path = beforeWork $ do
   _ <- assertStorePathStrict store path
   either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
 
@@ -1111,7 +1383,8 @@ readStringsSocket :: Socket -> IO [ByteString]
 readStringsSocket client = do
   count :: Int <- fromIntegral <$> readIntSocket client
   paths <- mapM (const (readStringSocket client)) [1 .. count]
-  pure (foldr (\path rest -> if path `elem` rest then rest else path:rest) [] paths)
+  -- One of each, at the place of the last.
+  pure (reverse (nubOrd (reverse paths)))
 
 readExactly :: Socket -> Int -> IO ByteString
 readExactly client size

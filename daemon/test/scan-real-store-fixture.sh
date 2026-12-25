@@ -7,15 +7,15 @@
 # 12 regular files (0 < size <= 2 MiB) per item, and compares the sweep scanner
 # against the single-pass scanner on each file's bytes, keyed by the first 32
 # characters of the item directory name.  On a real host store the item set and
-# file contents vary by machine, so the group's TEST COUNT varies (494 on z2's
-# small store vs 12016 on the laptop).  This fixture is a SMALL FIXED store tree
-# with the same items and the same bytes everywhere, so the group has the same
-# count on every machine and every daemon.  It is read-only input to the scanner;
-# no daemon is involved.
+# file contents vary by machine, so the group's TEST COUNT varies (hundreds on a
+# small store, many thousands on a large one).  This fixture is a SMALL FIXED
+# store tree with the same items and the same bytes everywhere, so the group has
+# the same count on every machine and every daemon.  It is read-only input to the
+# scanner; no daemon is involved.
 #
 # Usage: scan-real-store-fixture.sh DEST
 #   Creates DEST (wiping it first) as the fixture store directory.  Pass DEST as
-#   GOONIX_SCAN_REAL_STORE to tests/ca-scan.scm on BOTH daemons and BOTH machines.
+#   GOONIX_SCAN_REAL_STORE to tests/ca-scan.scm on BOTH daemons and every machine.
 #
 # The content is generated deterministically from the item's own 32-char hash
 # (no randomness, no host input), and embeds every reference kind the scanner

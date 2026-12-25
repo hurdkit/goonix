@@ -15,7 +15,7 @@
 (call-with-output-file (string-append (getenv "HS6_KILL_FIXTURE") "/builder-path")
   (lambda (port) (display builder port)))
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define drv
   (derivation store "hs6-helper-kill" shell (list "-e" builder)
               #:sources (list builder shell sleeper)

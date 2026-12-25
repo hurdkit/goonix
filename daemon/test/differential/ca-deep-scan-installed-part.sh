@@ -36,7 +36,7 @@ client_env() {
     GUILE_AUTO_COMPILE=0 "$@"
 }
 client_env "$guile_bin" --no-auto-compile \
-  "$root/daemon/test/seed-restore.scm" "/home/wrath/.cache/goonix-test-seed" \
+  "$root/daemon/test/seed-restore.scm" "${GOONIX_TEST_SEED:?}" \
   > "$ns/seed.log" 2>&1
 echo "SEED_RC=$? $(tail -1 "$ns/seed.log")"
 mkdir -p "$ns/results"

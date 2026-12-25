@@ -6,7 +6,8 @@
 ;;   Run CASE against the daemon of GUIX_DAEMON_SOCKET, or the default one;
 ;;   TAG names the store items.  CASE is mode or owner.  SHARED is a
 ;;   directory that the builders of the owner case can all write to.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 match) (ice-9 threads)
              (srfi srfi-1) (srfi srfi-26) (srfi srfi-34))
@@ -30,10 +31,10 @@
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define mkdir
     (add-to-store store "mkdir" #t "sha256"
-                  (search-bootstrap-binary "mkdir" "x86_64-linux")))
+                  (search-bootstrap-binary "mkdir" (%current-system))))
   (define (script name text)
     (add-text-to-store store (string-append "output-permissions-" name ".sh")
                        text))

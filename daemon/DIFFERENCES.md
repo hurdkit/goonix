@@ -131,6 +131,13 @@ refused. A second client then gives no signal in its greeting: for both
 daemons it is refused the operation as one that does not exist, the
 connection it asked on is ended, and it is served what upstream has.
 
+Because one process serves every client (inventory 1.1), with the
+descriptors of all of them, it raises its own soft limit on open files to the
+hard one at start-up, but to no more than 65536, and serves only as many
+clients at once as that leaves room for; the others wait. Builders, builtins
+and the sandbox get the limit the daemon was started with, as they see it
+under C++; the helpers which the daemon starts for itself keep the raised one.
+
 Because it is one process, the daemon also creates the store and state
 directories once at start-up (`initialiseState`) rather than per client as the
 C++ `LocalStore` constructor does on each connection (inventory 1.1). The
@@ -141,9 +148,13 @@ none of which changes the store's behaviour:
   Both are process-wide exclusive locks for collection; the path is internal.
 - `gcroots/auto` is created at start-up here; C++ creates it lazily when the
   first indirect root is added. Both daemons read it when finding roots.
-- C++ writes a `DB/schema` version file and creates `STORE/.links` at store
-  open; here the schema is applied from the compiled SQL on each open and
-  `.links` is created on the first deduplication. Neither is read by a client.
+- A database in write-ahead-log mode on a system whose SQLite has no shared
+  memory, the Hurd's, is set back to a rollback journal: at start-up, under
+  `DB/big-lock`, and when a connection is opened. A client whose SQLite has
+  shared memory can leave it so. C++ then refuses every connection.
+- `STORE/.links` is made when the daemon starts, C++ makes it at each store
+  open. Here it has to be a directory of the daemon's own user, else the daemon
+  does not start; C++ also takes a link to a directory.
 - C++ creates the `gcroots/profiles -> profiles` symlink at store open. It is
   redundant: both root walkers scan `profiles` directly and follow a
   symlink-to-directory no further, so the symlink adds no root. It is not
@@ -316,6 +327,19 @@ take its place.  The C++ daemon renames a finished output out of the chroot,
 and makes a directory writable for that; this daemon copies outputs out of the
 sandbox.
 
+## Every output is copied into the store
+
+The C++ daemon canonicalises a finished output where it is and moves it into
+the store; a fixed output it first replaces by a copy of itself
+(CVE-2024-27297).  This daemon copies every output, by descriptor, into new
+files of its own, with the sandbox and without it.  What the store holds is
+then the daemon's own, whatever still has the builder's files open or
+mapped, and no mode, owner or time is set by a name in a tree which the
+builder made.  That rests neither on build users nor on a sandbox or
+namespaces, which the Hurd does not have.  The cost is one write of the
+output.  A file with two names in an output becomes two files, as a copy or
+a substitute of the item has them.
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,
@@ -367,6 +391,17 @@ sees under both daemons and leaves that field out.
 
 This daemon reads a derivation only from a plain file, as far as its size when
 opened.  C++ `readFile` takes the same size, and follows a link at the name.
+
+## The length of a string in a request
+
+A request string longer than 64 MiB is refused, and the connection ends; C++
+takes what its 32-bit length can say. It bounds texts which a client adds
+(`add-text-to-store`, `plain-file`). Files are not affected: they are sent as
+archives.
+
+A chunk of an imported archive with a malformed length or padding ends the
+connection too. C++ reads the chunks after the request has begun and keeps the
+connection, on a stream it can no longer follow.
 
 ## The command line
 

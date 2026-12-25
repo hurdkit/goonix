@@ -41,10 +41,12 @@ data Settings = Settings
   , printBuildTrace :: !Bool
   , clientUser :: !(Maybe (Word32, Word32))
   -- ^ The user and group of a client on this machine, when the system tells.
+  , namedUser :: !(Maybe ByteString)
+  -- ^ The user which a client without that names in its options.
   } deriving (Eq, Show)
 
 defaultSettings :: Bool -> Bool -> Settings
-defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False Nothing
+defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False Nothing Nothing
 
 setSetting :: ByteString -> ByteString -> Settings -> Settings
 setSetting key value settings = settings { values = Map.insert key value (values settings) }
@@ -118,7 +120,7 @@ applySetOptions clientVersion fields initial = do
       -- (C++ nix-daemon.cc), if it gave the signal.  Without the signal the
       -- name is handled as upstream handles a name it does not list.
       | key == "goonix-deep-scan" && goonixPeerLevel clientVersion >= goonixSettingsLevel = setSetting key value settings
-      | key == "user-name" = settings
+      | key == "user-name" = if clientUser settings == Nothing then settings { namedUser = Just value } else settings
       | trusted settings = setSetting key value settings
       | otherwise = setSetting ("untrusted-" <> key) value settings
 

@@ -1,7 +1,8 @@
 ;; The walk to the roots through paths that keep one another: see
 ;; collector-cycle.sh.  Each failed case is printed, and the script fails at the
 ;; end if there is any.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (ice-9 match) (srfi srfi-1) (srfi srfi-34))
 
 (setvbuf (current-output-port) 'line)
@@ -77,7 +78,7 @@
     (on-store
      (lambda (store)
        (add-to-store store "bash" #t "sha256"
-                     (search-bootstrap-binary "bash" "x86_64-linux")))))
+                     (search-bootstrap-binary "bash" (%current-system))))))
   (define (build name)
     (match (on-store
             (lambda (store)

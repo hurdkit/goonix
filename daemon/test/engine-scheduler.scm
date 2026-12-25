@@ -1,5 +1,6 @@
 ;; HS-4 engine scheduler: event-order tests, not elapsed-time assertions.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports)
              (ice-9 match) (srfi srfi-34))
 (define store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
@@ -9,7 +10,7 @@
 (%graft? #f)
 (define fixture (getenv "HS4_SCHEDULER_FIXTURE"))
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define (make-builder name)
   (add-text-to-store store (string-append name ".sh")
     (string-append

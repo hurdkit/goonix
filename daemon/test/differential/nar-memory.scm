@@ -3,12 +3,13 @@
 ;; can be spaces: `printf '%*s' 1048576 ''` makes a 1 MiB blank chunk and the
 ;; loop writes MB of them.  The runner compares the daemon's peak memory across
 ;; two output sizes.
-(use-modules (guix store) (guix derivations) (guix tests))
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests))
 
 (let* ((mb (string->number (getenv "NAR_MEM_MB")))
        (store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
        (bash (add-to-store store "bash" #t "sha256"
-                           (search-bootstrap-binary "bash" "x86_64-linux")))
+                           (search-bootstrap-binary "bash" (%current-system))))
        (script (add-text-to-store store "nar-mem-builder.sh"
                  "s=$(printf '%*s' 1048576 '')\nfor ((i=0; i<MB; i++)); do printf '%s' \"$s\"; done > \"$out\"\n"
                  (list)))

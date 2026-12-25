@@ -39,3 +39,43 @@ goonix_stop_capped() {
   kill "$launcher" 2>/dev/null || true
   wait "$launcher" 2>/dev/null || true
 }
+
+# goonix_require_compiled TREE
+#
+# Fail when a module which the tree's Makefile compiles has no .go file, or one
+# older than its source.  A test which starts Guile with --no-auto-compile
+# would silently interpret such a module, which is not what a built tree does:
+# interpreted, the 'oniguruma' macro of (gnu packages textutils) ends up as an
+# input of jq.  The list comes from make itself, because MODULES is assembled in
+# more than one file and MODULES_NOT_COMPILED is excluded.
+goonix_require_compiled() {
+  local tree=$1 listing go scm total=0
+  local missing=() stale=()
+  listing=$(cd "$tree" && make --eval='goonix-print-gobjects:;@printf "%s\n" $(GOBJECTS)' \
+              -o Makefile goonix-print-gobjects 2>/dev/null) || listing=
+  if test -z "$listing"; then
+    echo 'PRECONDITION FAILED: cannot read GOBJECTS from make; is the tree configured?' >&2
+    return 1
+  fi
+  while IFS= read -r go; do
+    case "$go" in *.go) ;; *) continue ;; esac
+    scm=${go%.go}.scm
+    total=$((total + 1))
+    if test ! -f "$tree/$go"; then
+      # A generated module without its source is not one of this tree.
+      if test -f "$tree/$scm"; then missing+=("$go"); fi
+    elif test -f "$tree/$scm" && test "$tree/$scm" -nt "$tree/$go"; then
+      stale+=("$go")
+    fi
+  done <<< "$listing"
+  if test ${#missing[@]} -gt 0 || test ${#stale[@]} -gt 0; then
+    {
+      echo 'PRECONDITION FAILED: the tree is not fully compiled; run make.'
+      echo "  modules make compiles: $total"
+      echo "  missing .go: ${#missing[@]}   older than its source: ${#stale[@]}"
+      printf '    %s\n' "${missing[@]:0:5}" "${stale[@]:0:5}"
+    } >&2
+    return 1
+  fi
+  echo "PRECONDITION OK: $total compiled modules, none missing or stale"
+}

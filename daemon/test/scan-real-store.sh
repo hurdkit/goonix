@@ -3,8 +3,8 @@
 # Daemon-free regression (the scanner reads bytes, no store connection).  Builds
 # the fixture twice, asserts its shape (5 items, 60 files), determinism, and the
 # sweep/single-pass agreement on every file — the property tests/ca-scan.scm's
-# real-store group asserts, here on a fixed tree so the count is the same on z2
-# and on the laptop.  Does NOT touch tests/ca-scan.scm.
+# real-store group asserts, here on a fixed tree so the count is the same on
+# every host.  Does NOT touch tests/ca-scan.scm.
 #
 # Usage: scan-real-store.sh   (run inside the dev shell / pre-inst-env so that
 #         (guix ca scan) resolves; the wrapper sets the load path itself.)

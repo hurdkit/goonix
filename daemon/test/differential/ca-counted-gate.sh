@@ -3,7 +3,7 @@
 # daemon, as namespace root, with real build users and the chroot ON, bare
 # environment (the root-ci.sh "installed" pattern).  NOT the build-tree gate
 # (gate-file.sh / test-env), which runs the worktree daemon with --disable-chroot
-# on z2 and does not count.
+# and does not count.
 #
 # Usage: ca-counted-gate.sh HS_PKG CXX_PKG WORK
 #   HS_PKG   installed Haskell-daemon package (nix build ...#default out-link)
@@ -31,6 +31,8 @@ hs_daemon=$(readlink -f "$hs_pkg/bin/guix-daemon")
 cxx_daemon=$(readlink -f "$cxx_pkg/bin/guix-daemon")
 uid=$(id -u); gid=$(id -g)
 mkdir -p "$work"
+# Saved downloads to seed the fresh store with; the part script reads this.
+export GOONIX_TEST_SEED=${GOONIX_TEST_SEED:-${XDG_CACHE_HOME:-$HOME/.cache}/goonix-test-seed}
 suites=${CA_COUNTED_SUITES:-"ca ca-adopt ca-build ca-compiler ca-existing-item ca-files ca-fixed-output ca-full ca-graft-identity ca-grafts ca-opaque ca-policy ca-references ca-rewrite ca-scan ca-sharing"}
 
 # --- dev-shell guile + load paths (the client loads the INSTALLED package's

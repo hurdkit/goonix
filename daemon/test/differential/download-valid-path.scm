@@ -1,14 +1,15 @@
 ;; Regression: a download job for a valid path asks no substituter.  The
 ;; client builds one derivation whose sources are all in the store, with
 ;; substitutes off; download-valid-path.sh then reads what the daemon started.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap))
 
 (define store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store store "valid-source-builder.sh"
                      "printf 'built\\n' > \"$out\"\n"))

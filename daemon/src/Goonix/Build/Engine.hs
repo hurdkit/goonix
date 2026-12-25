@@ -48,11 +48,11 @@ import Goonix.Store.Base32 (decodeBase16, decodeBase32, encodeBase16, encodeBase
 import Goonix.Store.Derivation
 import Goonix.Store.Files
 import Goonix.Store.Hash
-import Goonix.Store.Nar (dumpNar, hashNar, narSize)
+import Goonix.Store.Nar (hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
-import Goonix.Failure (failureText, logLine)
+import Goonix.Failure (Rejection (..), failureText, logLine, ownFailure, reject)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
@@ -76,7 +76,7 @@ import System.Posix.User (getEffectiveGroupID, getEffectiveUserID)
 import qualified System.Posix.Unistd as Unistd
 import System.FilePath (takeDirectory)
 import System.Directory (findExecutable)
-import System.IO.Error (ioeGetErrorString, isDoesNotExistError, isEOFError, isUserError)
+import System.IO.Error (isDoesNotExistError, isEOFError)
 import GHC.IO.Exception (IOErrorType (IllegalOperation), ioe_type, ioe_errno, ioe_description)
 import Foreign.C.Error (Errno (..), ePIPE, getErrno, throwErrnoIfMinus1_)
 import Data.List (intercalate, isInfixOf)
@@ -107,8 +107,8 @@ import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
-import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
-import Goonix.Store.Records (chosenOutput, chooseOutput, allChoices)
+import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, Selection (..), selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
+import Goonix.Store.Records (BuildRecord (..), chosenOutput, chooseOutput, allChoices, queryRecordsByResolved)
 
 data BuildMode = Normal | Repair | Check deriving (Eq, Show)
 data BuildTrace = BuildTrace
@@ -295,6 +295,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                     drv <- either (throwIO . storeError) pure (parseDerivation bytes)
                     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
                       then do
+                        -- What a check fetched has to be there now.
+                        when (jobMode == Check) $ do
+                          (unchosen, missing) <- caCheckLacks store path drv requested
+                          unless (null unchosen && null missing) $ throwIO (missingForCheck path)
                         decision <- prepareCaGoalDecision substitutionSettled path drv requested graphRequested inputsRealised
                         -- C++ goonixHaveDerivation, once the graph has settled:
                         -- an input goal of this request that is still running
@@ -330,10 +334,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- goonixPrepareLocalBuild: a failed selected-output
                             -- fetch falls back to the logical token, never to
                             -- another substitution of the collected path.
-                            resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
+                            resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath ForBuild store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
-                            selected <- selectGoonixOutputs store path resolved
+                            selected <- selectGoonixOutputs (selectionFor jobMode) store path resolved
                             prepared <- prepareLocalCaBuild (traceOutput trace) rootFd store jobMode path selected
                             buildPhaseWith requested path prepared resolvedPath
                           CaBuild -> do
@@ -344,14 +348,14 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- text path is the deriver in the permanent record.
                             resolved <- if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
                               then pure drv
-                              else resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
+                              else resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath ForBuild store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             -- C++ resolveGoonixBuild calls selectGoonixOutputs
                             -- before prepareResolvedBuild.  Without this, R has
                             -- valid facts but no adopted choice and the resumed
                             -- unresolved goal rebuilds an already realised input.
-                            selected <- selectGoonixOutputs store path resolved
+                            selected <- selectGoonixOutputs (selectionFor jobMode) store path resolved
                             prepared <- prepareResolvedBuild (traceOutput trace) rootFd store jobMode path selected
                             -- C++ prepareResolvedBuild: a resolved derivation
                             -- whose outputs are all realised is done in normal
@@ -386,6 +390,12 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                           -- incomplete closure, the outputs' substitution is
                           -- tried once more after them (retrySubstitution).
                           OutputsWaited
+                            -- C++ outputsSubstituted: what a check could not
+                            -- fetch it does not build.
+                            | jobMode == Check -> do
+                                unless (null invalid) $ throwIO (missingForCheck path)
+                                writeIORef outputGoals (InputsWaited False)
+                                Need <$> inputGoals store drv
                             | null invalid -> pure Done
                             | otherwise -> do
                                 seen <- readIORef substitutions
@@ -516,18 +526,25 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
          <> " dependencies couldn't be built")
   runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
--- | C++ LocalStore::ensurePath: a SubstitutionGoal realises the substitute's
--- references before the path itself.  Use the engine's DownloadJob rather than
+-- | C++ LocalStore::ensurePath: a valid path is left as it is, any other is
+-- substituted, a derivation file like any other; nothing is built.  A
+-- SubstitutionGoal realises the substitute's references before the path
+-- itself.  Use the engine's DownloadJob rather than
 -- trySubstitute, which deliberately reports an incomplete closure to callers
 -- that can fall back to building.
 ensureStorePath :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteString -> IO ()
 ensureStorePath config rootFd store settings trace path = do
-  buildThingsWithConfig config rootFd store settings trace [path] Normal
-  -- A DownloadJob without a substituter is not a scheduler failure: an
-  -- ordinary build may realise its inputs and retry.  ensure-path has no such
-  -- fallback, so preserve its protocol error when the goal left PATH invalid.
-  valid <- isValidPath store path
-  unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
+  present <- isValidPath store path
+  unless present $ do
+    -- By the name of its download, not of the path, which would ask for a
+    -- derivation to be built.
+    buildThingsWithConfig config rootFd store settings trace [downloadJobId path] Normal
+    -- A DownloadJob without a substituter is not a scheduler failure: an
+    -- ordinary build may realise its inputs and retry.  ensure-path has no
+    -- such fallback, so preserve its protocol error when the goal left PATH
+    -- invalid.
+    valid <- isValidPath store path
+    unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
 
 buildThings :: Fd -> Store -> Settings -> [ByteString] -> BuildMode -> IO ()
 buildThings rootFd store settings things mode =
@@ -580,6 +597,18 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
     -- inputs first (C++ goonixRealiseInputsFirst clears wantedOutputs), then
     -- resolves to a resolved derivation and re-enters the goal machinery on it.
     buildCaDerivation drvPath drv = do
+      -- C++ goonixHaveDerivation, for --check: a declared output which is
+      -- missing is fetched first where substitutes are allowed.
+      fetch <- if mode /= Check then pure [] else do
+        (unchosen, missing) <- caCheckLacks store drvPath drv wanted
+        let substituting = isJust config && settingBool "build-use-substitutes" False settings
+              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
+        unless (null unchosen && (null missing || substituting)) $ throwIO (missingForCheck drvPath)
+        pure missing
+      if not (null fetch)
+        then pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- fetch])
+        else buildCaPrepared drvPath drv
+    buildCaPrepared drvPath drv = do
       decision <- prepareCaGoalDecision drvPath drv wanted graphRequested
       case decisionAction decision of
         CaGraph -> do
@@ -594,7 +623,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
             | path <- Map.elems (decisionOutputs decision), not (null path)])
         CaSubstituteInputs
           | Map.null (inputDrvs drv) -> do
-              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
               prepared <- prepareResolvedBuild (traceOutput trace) rootFd store mode drvPath resolved
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
@@ -618,7 +647,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
             then buildDerivationNow (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath
             else do
-              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               prepared <- prepareResolvedCaBuild drvPath resolved
@@ -679,6 +708,13 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         traceError trace message
         traceFailed trace drvPath "cached"
         throwIO (GoalFailure message True False)
+      invalid <- filterM (fmap not . isValidPath store) requestedPaths
+      -- A check of outputs that are all there has nothing to fetch.
+      let substituting = settingBool "build-use-substitutes" False settings && case mode of
+            Normal -> True
+            Check -> not (null invalid)
+              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
+            Repair -> False
       case config of
         -- C++ haveDerivation: with substitutes on, a substitution goal for
         -- every invalid output, which realises the output's missing
@@ -686,14 +722,15 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         -- job comes back in outputsSubstituted once they have ended.  With
         -- build-separate-download-slots, those goals have a job limit of
         -- their own; the sequence is the same.
-        Just _ | mode == Normal && settingBool "build-use-substitutes" False settings -> do
-          invalid <- filterM (fmap not . isValidPath store) requestedPaths
+        Just _ | substituting -> do
           writeIORef outputGoals OutputsWaited
           pure (Need [(downloadJobId path, Set.empty, DownloadJob) | path <- invalid])
         _ -> do
+          -- C++ outputsSubstituted: a check compares with what is there.
+          when (mode == Check && not (null invalid)) $ throwIO (missingForCheck drvPath)
           -- Otherwise the derivation is built after its inputs; a repair
           -- first substitutes what it can of the outputs that are missing or
-          -- damaged, a check substitutes nothing.
+          -- damaged.
           case config of
             Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
               forM_ requestedPaths $ \path -> do
@@ -719,6 +756,39 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         closure <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) paths
         allM (pathContentsGood store) closure
 
+-- | C++ goonixEarlierResults: what a --check compares OUTPUT of the derivation
+-- at DRVPATH with.  That is its choice (True), or, where it has none, as for a
+-- resolved derivation checked by itself, what its records hold but for those
+-- of checks.
+earlierResults :: Store -> ByteString -> ByteString -> IO (Bool, [ByteString])
+earlierResults store drvPath output = do
+  chosen <- chosenOutput (database store) drvPath output
+  if not (B.null chosen)
+    then pure (True, [chosen])
+    else do
+      records <- queryRecordsByResolved (database store) drvPath
+      pure (False, [ recordPath record | record <- records
+                   , recordOutput record == output, recordOrigin record /= "local-check" ])
+
+-- | What a --check of a content-addressed derivation lacks.  It compares
+-- content addresses, so each content output asked for needs an earlier result,
+-- whose path may have been collected, and each one with a declared hash has to
+-- be valid.  The content outputs without a result, and the declared paths
+-- which are not there.
+caCheckLacks :: Store -> ByteString -> Derivation -> Set.Set ByteString -> IO ([ByteString], [RawFilePath])
+caCheckLacks store drvPath drv wanted = do
+  let asked = if Set.null wanted then outputs drv else Map.restrictKeys (outputs drv) wanted
+      (content, declared) = Map.partition (B.null . outputHash) asked
+  unchosen <- filterM (fmap (null . snd) . earlierResults store drvPath) (Map.keys content)
+  missing <- filterM (fmap not . isValidPath store) (map outputPath (Map.elems declared))
+  pure (unchosen, missing)
+
+-- | C++ outputsSubstituted, for --check of a derivation whose outputs are not
+-- all there.
+missingForCheck :: ByteString -> StoreError
+missingForCheck drvPath = storeError ("`" ++ C.unpack drvPath
+  ++ "' is missing outputs; build it normally before using `--check'")
+
 -- | C++ prepareResolvedBuild, allRealised: in normal mode a prepared resolved
 -- derivation whose every output is valid needs no build.  A check or a repair
 -- always runs.
@@ -739,7 +809,7 @@ recordedRealisation rootFd store originalPath drv
   where
     every [] = pure True
     every (output : rest) = do
-      selected <- selectGoonixOutput store originalPath output (resolvedHashOf drv) B.empty False
+      selected <- selectGoonixOutput ForBuild store originalPath output (resolvedHashOf drv) B.empty False
       if B.null selected then pure False else appendTempRoot rootFd selected >> every rest
 
 prepareLocalCaBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
@@ -762,10 +832,20 @@ prepareLocalCaBuild report rootFd store mode originalPath resolved = do
         { environment = foldl (\env (output, out) -> Map.insert output (outputPath out) env)
             (environment tokenised) (Map.toList (outputs tokenised)) }
 
+-- | A --check takes nothing which only a check has made for its choice.
+selectionFor :: BuildMode -> Selection
+selectionFor mode = if mode == Check then ForCheck else ForBuild
+
 prepareResolvedBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
 prepareResolvedBuild report rootFd store mode originalPath resolved = do
   choices <- allChoices (database store) originalPath
   mapM_ (appendTempRoot rootFd . snd) choices
+  -- C++ prepareResolvedBuild: each output's choice is selected before it is
+  -- read.
+  let resolvedHash = resolvedHashOf resolved
+  forM_ (Map.keys (outputs resolved)) $ \name -> do
+    path <- selectGoonixOutput (selectionFor mode) store originalPath name resolvedHash B.empty False
+    unless (B.null path) $ appendTempRoot rootFd path
   selected <- forM (Map.toList (outputs resolved)) $ \(name, out) -> do
     chosen <- chosenOutputForCurrentGraph report store originalPath name
     pure (name, if B.null chosen then out else out { outputPath = chosen })
@@ -821,7 +901,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
        && not (resolvedDerivation (Map.lookup "goonixResolved" (environment drv)))
       then do
-        resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+        resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
         resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
         appendTempRoot rootFd resolvedPath
         -- goonix: a --check of a content-addressed derivation rebuilds at the
@@ -840,7 +920,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
                   Map.insert output (outputPath out) env) (environment tokenised) (Map.toList (outputs tokenised)) }
             pure (resolvedPath, synced, drvPath)
           else do
-            selected <- selectGoonixOutputs store drvPath resolved
+            selected <- selectGoonixOutputs (selectionFor mode) store drvPath resolved
             pure (resolvedPath, selected, drvPath)
       else if mode /= Normal
               && goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
@@ -1362,6 +1442,13 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
 #else
       sandboxed = settingBool "build-use-sandbox" True settings && not isBuiltin
 #endif
+  -- C++ startBuilder, without a chroot: HOME has to be a directory which is
+  -- not there, or builds would read what another left in it.  A plain error:
+  -- it ends the request.
+  unless sandboxed $ do
+    present <- pathExists homeDirectory
+    when present $ throwIO (storeError
+      ("directory `" ++ C.unpack homeDirectory ++ "' exists; please remove it"))
   -- C++ DerivationGoal::tryToBuild and startBuilder: a normal build leaves
   -- the outputs that are valid already alone and builds the others.  In the
   -- sandbox the builder writes every output inside it, and only the others
@@ -1658,7 +1745,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             Just _ -> do
               deleteTree path
               found <- copyOutput buildUser path made path
-              unless found $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+              unless found $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
             -- The builder made it in its place: the copy is made beside that
             -- and then takes it.
             Nothing -> do
@@ -1694,7 +1781,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
             if isRejection exception
               -- C++ BuildError from registerOutputs: OutputRejected, neither
               -- permanent nor a timeout, and remembered like any failure.
-              then buildFailed (rejection exception) False False True
+              then buildFailed (C.unpack (failureText exception)) False False True
               else do
                 -- No failure of the build (C++ SysError, or a cancelled
                 -- request): the error passes through and nothing is remembered.
@@ -1715,13 +1802,9 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         buildFailed ("builder for `" ++ C.unpack drvPath ++ "' " ++ ended)
           (not (isFixedOutput drv) && not full) False (not full)
   where
-    -- What the daemon's own checks of a build's outputs raise: StoreError, or
-    -- userError from the modules that have no store error.
-    isRejection exception = isJust (fromException exception :: Maybe StoreError)
-      || maybe False isUserError (fromException exception)
-    rejection exception = case fromException exception of
-      Just (StoreError message _) -> C.unpack message
-      Nothing -> maybe (C.unpack (failureText exception)) ioeGetErrorString (fromException exception)
+    -- Only what a check raised when it refused an output; a system call, the
+    -- database or a helper which failed on the way judges nothing.
+    isRejection exception = isJust (fromException exception :: Maybe Rejection)
     -- C++ Worker::waitForInput; the goal's name is "building of `DRV'".
     timeoutMessage "log limit" = logLimitMessage settings drvPath
     timeoutMessage reason = "building of `" ++ C.unpack drvPath ++ "' timed out after "
@@ -1772,19 +1855,17 @@ copyOutput buildUser path source destination =
         c_copy_output from to (maybe (-1) (fromIntegral . buildUserUid) buildUser) which 4096
     Errno failure <- getErrno
     let output = "build output `" ++ C.unpack path ++ "'"
-        rejected what = do
-          file <- C.unpack <$> B.packCString which
-          pure (storeError (what file))
-        refused what = rejected what >>= throwIO
+        named what = what . C.unpack <$> B.packCString which
+        refused what = named what >>= reject
     case result of
       0 -> pure True
       1 -> pure False
-      2 -> rejected (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
-        >>= throwIO . PlainError
+      2 -> named (\file -> "file `" ++ file ++ "' of " ++ output ++ " has an unsupported type")
+        >>= throwIO . PlainError . storeError
       3 -> refused (\file -> "invalid ownership on file `" ++ file ++ "' of " ++ output)
       4 -> refused (\file -> "there is a translator on `" ++ file ++ "' of " ++ output ++ "; rejecting this build output")
-      5 -> throwIO (storeError ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output"))
-      _ -> ioError (userError ("cannot copy " ++ output ++ ": errno=" ++ show failure))
+      5 -> reject ("suspicious ownership or permission on `" ++ C.unpack path ++ "'; rejecting this build output")
+      _ -> ioError (ownFailure failure ("cannot copy " ++ output ++ ": errno=" ++ show failure))
 
 foreign import ccall safe "goonix_copy_output"
   c_copy_output :: CString -> CString -> CInt -> CString -> CSize -> IO CInt
@@ -2177,7 +2258,7 @@ instance Exception PlainError where
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
   exists <- pathExists temporary
-  unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'"))
+  unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'")
   -- The check build ran with every output redirected, so a builder that
   -- embeds $out (e.g. the bootstrap Guile wrapper) or the path of a sibling
   -- output wrote their temporary paths into this one.  Rewrite all of them
@@ -2387,9 +2468,13 @@ isClosedHandle exception =
 isBrokenPipe :: IOException -> Bool
 isBrokenPipe exception = ioe_errno exception == Just (let Errno code = ePIPE in code)
 
+-- | The builder's HOME, a directory which is not to exist.
+homeDirectory :: ByteString
+homeDirectory = "/homeless-shelter"
+
 builderEnvironment :: Store -> Settings -> RawFilePath -> Derivation -> IO [(String, String)]
 builderEnvironment store settings work drv = do
-  let base = [("PATH", "/path-not-set"), ("HOME", "/homeless-shelter"),
+  let base = [("PATH", "/path-not-set"), ("HOME", C.unpack homeDirectory),
               ("NIX_STORE", C.unpack (storeDirectory store)),
               ("NIX_BUILD_CORES", show (settingInt "build-cores" 0 settings))]
       -- goonix: goonix* and __files/__file:* are daemon metadata, never builder
@@ -2415,7 +2500,7 @@ registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
     let path = outputPath output
         built = fromMaybe path (lookup path beside)
     exists <- pathExists built
-    unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+    unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
     -- As C++ registerOutputs, a fixed output is checked as the builder left
     -- it, before anything else reads it.
     when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path built
@@ -2454,7 +2539,7 @@ siblingOrder entries = reverse . snd <$> foldM (visit Set.empty) (Set.empty, [])
     visit visiting (done, acc) path
       | Set.member path done = pure (done, acc)
       | Set.member path visiting =
-          throwIO (storeError ("cycle detected in the references of `" ++ C.unpack path ++ "'"))
+          reject ("cycle detected in the references of `" ++ C.unpack path ++ "'")
       | otherwise = do
           let siblings = [reference | reference <- Map.findWithDefault [] path table
                          , reference /= path, Map.member reference table]
@@ -2500,7 +2585,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
     if alreadyFinalised then pure [] else do
       let built = fromMaybe path (lookup path beside)
       exists <- pathExists built
-      unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+      unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
       -- As C++ registerOutputs, a fixed output is checked as the builder left
       -- it, before anything else reads it.
       when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path built
@@ -2510,7 +2595,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
         when repairing $ dropDamagedLinks storeDir built
         deduplicateTree storeDir built
       enforceReferencePolicy store drv path (Set.toList refs)
-      size <- fromIntegral . B.length <$> dumpNar built
+      size <- narSize built
       pure [(path, (output, Item path built hash size (Set.toList refs) drvPath))]
   let table = Map.fromList ordinary
   order <- siblingOrder [(path, itemReferences item) | (path, (_, item)) <- ordinary]
@@ -2526,8 +2611,8 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
       chosen <- chosenOutput (database store) originalPath output
       if B.null chosen || chosen == finalPath finalised then pure True else do
         good <- pathContentsGood store chosen
-        unless good $ throwIO (storeError ("cannot repair `" ++ C.unpack chosen
-          ++ "': its derivation now gives `" ++ C.unpack (finalPath finalised) ++ "'"))
+        unless good $ reject ("cannot repair `" ++ C.unpack chosen
+          ++ "': its derivation now gives `" ++ C.unpack (finalPath finalised) ++ "'")
         pure False
     finaliseOne allPaths (finals, finaliseds) (output, token) = do
       finalised <- finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths finals output token
@@ -2543,7 +2628,7 @@ finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths 
   let storeDir = storeDirectory store
       name = storePathToName storeDir token
   exists <- pathExists token
-  unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack token ++ "'"))
+  unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack token ++ "'")
   _ <- canonicaliseAndHash store token
   -- goonix: deep CA scan (C++ checkDeepOutput) before finalisation, when
   -- goonix-deep-scan is set.  Every output's self token is checked in the
@@ -2577,7 +2662,7 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
     when (not (B.null (outputHash out))) $ do
       let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
       exists <- pathExists path
-      unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
+      unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'")
       verifyFixedOutput trace out path path
   where
     checkOne allPaths (finals, seen) (output, token) = do
@@ -2587,21 +2672,26 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
       unless valid $
         registerPath store checkFinal (finalNarHash finalised) (finalNarSize finalised)
           (finalReferences finalised) drvPath
-      recordGoonixOutput store originalPath drvPath output checkFinal "local-check"
-      chosen <- chosenOutput (database store) originalPath output
-      when (not (B.null chosen) && checkFinal /= chosen) $
-        traceFailed trace drvPath ("goonix: `" ++ C.unpack originalPath
-          ++ "' is not reproducible: output `" ++ C.unpack output ++ "' rebuilt to `"
-          ++ C.unpack checkFinal ++ "', choice is `" ++ C.unpack chosen ++ "' (second record stored)")
+      -- The record alone: a check makes no choice.  A resolved derivation
+      -- checked by itself has none, and would be compared with this result.
+      recordBuild store drvPath output checkFinal "local-check" False
+      (chosen, earlier) <- earlierResults store originalPath output
+      -- C++ prints this as a line of its own: the build did not fail.
+      case earlier of
+        first : _ | checkFinal `notElem` earlier ->
+          traceError trace ("goonix: `" <> originalPath
+            <> "' is not reproducible: output `" <> output <> "' rebuilt to `"
+            <> checkFinal <> "', " <> (if chosen then "choice" else "record")
+            <> " is `" <> first <> "' (second record stored)")
+        _ -> pure ()
       pure (Map.insert token checkFinal finals, Map.insert token finalised seen)
 
 -- | contentOutputOrder for the content outputs alone: C++
 -- finaliseGoonixOutputs passes over an output with a declared hash, whose
 -- path is that hash's.
 contentAddressedOrder :: Derivation -> [RawFilePath] -> IO [(ByteString, ByteString)]
-contentAddressedOrder drv allPaths = filter content <$> contentOutputOrder drv allPaths ""
-  where
-    content (output, _) = maybe False (B.null . outputHash) (Map.lookup output (outputs drv))
+contentAddressedOrder drv allPaths = contentOutputOrder drv
+  { outputs = Map.filter (B.null . outputHash) (outputs drv) } allPaths ""
 
 -- | C++ checkGoonixReferences: an output-name reference specifier names that
 -- output's FINAL path (or the path being checked for the current token).
@@ -2617,7 +2707,7 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
         else pure (Set.fromList references)
       forM_ (Set.toList used) $ \reference ->
         when (Set.member reference specified /= allowed) $
-          throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
+          reject ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'")
   where
     final output
       | output == token = path
@@ -2640,7 +2730,7 @@ verifyFixedOutput trace output path built = do
       -- C++ looks at what is there before it reads it.
       status <- Files.getSymbolicLinkStatus built
       unless (Files.isRegularFile status && Files.fileMode status .&. 0o100 == 0) $
-        throwIO (storeError ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file"))
+        reject ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file")
       hashFile algorithm built
   when (hashDigest hash /= expected) $ do
     let printHash = case algorithm of
@@ -2648,7 +2738,7 @@ verifyFixedOutput trace output path built = do
           _ -> encodeBase32
     traceHashMismatch trace path (outputHashAlgo output)
       (printHash expected) (printHash (hashDigest hash))
-    throwIO (storeError ("hash mismatch for store item '" ++ C.unpack path ++ "'"))
+    reject ("hash mismatch for store item '" ++ C.unpack path ++ "'")
   where
     toUpperAscii character
       | character >= 'a' && character <= 'z' = toEnum (fromEnum character - 32)
@@ -2658,13 +2748,24 @@ prepareReferenceGraphs :: Store -> RawFilePath -> Derivation -> IO ()
 prepareReferenceGraphs store work drv =
   case Map.lookup "exportReferencesGraph" (environment drv) of
     Nothing -> pure ()
-    Just fields -> go (C.words fields)
+    Just fields -> do
+      -- C++ startBuilder: the number of words before any of them is looked at.
+      when (odd (length (C.words fields))) $ rejected
+        ("odd number of tokens in `exportReferencesGraph': `" ++ C.unpack fields ++ "'")
+      go (C.words fields)
       where
-        go [] = pure ()
+        rejected = throwIO . storeError
+        inStore path = (storeDirectory store <> "/") `B.isPrefixOf` path
+          && B.length path > B.length (storeDirectory store) + 1
         go (name:path:rest) = do
           -- C++ startBuilder: checkStoreName on the file name.
-          either (throwIO . storeError) pure (validateStoreName name)
+          either rejected pure (validateStoreName name)
+          unless (inStore path) $ rejected
+            ("`exportReferencesGraph' contains a non-store path `" ++ C.unpack path ++ "'")
           let root = topLevelStorePath store path
+          valid <- isValidPath store root
+          unless valid $ rejected
+            ("`exportReferencesGraph' contains an invalid path `" ++ C.unpack root ++ "'")
           initial <- referenceClosure store root
           withOutputs <- foldM includeDerivationOutputs initial initial
           entries <- forM withOutputs $ \item -> do
@@ -2674,7 +2775,7 @@ prepareReferenceGraphs store work drv =
                   <> if null (infoReferences info) then "" else "\n")
           B.writeFile (C.unpack (work <> "/" <> name)) (B.concat entries)
           go rest
-        go _ = throwIO (storeError "odd number of tokens in exportReferencesGraph")
+        go _ = pure ()
         includeDerivationOutputs result item
           | not (".drv" `B.isSuffixOf` item) = pure result
           | otherwise = do
@@ -2726,7 +2827,7 @@ enforceReferencePolicy store drv path references = do
         else pure (Set.fromList references)
       forM_ (Set.toList used) $ \reference ->
         when (Set.member reference specified /= allowed) $
-          throwIO (storeError ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'"))
+          reject ("output (`" ++ C.unpack path ++ "') is not allowed to refer to path `" ++ C.unpack reference ++ "'")
 
 -- | C++ parseReferenceSpecifiers (nix/libstore/build.cc), and its copy in
 -- checkGoonixReferences (nix/libstore/build-ca.cc): each token of the
@@ -2742,7 +2843,7 @@ parseReferenceSpecifiers store drv final specification =
     expand specified token
       | either (const False) (const True) (storePath store token) = pure (Set.insert token specified)
       | Just out <- Map.lookup token (outputs drv) = pure (Set.insert (final (outputPath out)) specified)
-      | otherwise = throwIO (storeError ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'"))
+      | otherwise = reject ("derivation contains an invalid reference specifier `" ++ C.unpack token ++ "'")
 
 
 -- | Make OUTER, which other users cannot enter, and in it the directory "top"

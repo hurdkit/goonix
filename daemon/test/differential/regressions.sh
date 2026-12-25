@@ -48,6 +48,9 @@
 #   - dedup-settings.sh: registration-time deduplication honours
 #     build-deduplicate (compiles Writing/Files against a temp store; FAILS
 #     when identical files are linked despite the setting being off).
+#   - store-read-only-mount.sh: a daemon whose store is a read-only mount
+#     starts and writes to it (compiles nothing; needs user namespaces with
+#     subordinate IDs, and is skipped without).
 #   - gate-file-slot.sh: after a rebuild, a CXX run of daemon/test/gate-file.sh
 #     followed by an HS run must test the Haskell daemon just built.  The CXX
 #     run put the Haskell daemon back from a slot only HS runs filled: FAILS
@@ -62,7 +65,8 @@
 #
 # Usage: regressions.sh [TREE]
 set -uo pipefail
-root=${1:-$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)}
+# Absolute, for every test below: make gives a relative one.
+root=$(CDPATH= cd -- "${1:-$(dirname "$0")/../../..}" && pwd)
 here="$root/daemon/test/differential"
 # A run of one test file (daemon/test/gate-file.sh) reaches this through
 # check-local.
@@ -71,15 +75,16 @@ if test -n "${GOONIX_ONE_TEST_FILE-}"; then
   exit 0
 fi
 rc=0
-run() { # name script...
-  local name=$1; shift
+run() { # name script...; a script ends with 77 where it cannot run
+  local name=$1 status=0; shift
   echo "=== regression: $name ==="
-  if "$@"; then
-    echo "PASS: $name"
-  else
-    echo "FAIL: $name"
-    rc=1
-  fi
+  "$@" || status=$?
+  case $status in
+    0) echo "PASS: $name" ;;
+    77) echo "SKIP: $name" ;;
+    *) echo "FAIL: $name"
+       rc=1 ;;
+  esac
 }
 run cabal-modules bash "$here/cabal-modules.sh" "$root"
 run builder-fd-hygiene bash "$root/daemon/test/builder-fd-hygiene.sh" "$root"
@@ -96,6 +101,8 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run hook-reader bash "$here/hook-reader.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
+  run temporary-roots-read bash "$root/daemon/test/temporary-roots-read.sh" "$root"
+  run path-contents bash "$root/daemon/test/path-contents.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
   run wanted-outputs bash "$root/daemon/test/wanted-outputs.sh"
   run log-lines bash "$root/daemon/test/log-lines.sh"
@@ -109,6 +116,26 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run derivation-inputs bash "$root/daemon/test/derivation-inputs.sh"
   run links-directory bash "$root/daemon/test/links-directory.sh"
   run dangling-output bash "$root/daemon/test/dangling-output.sh"
+  run check-outputs bash "$root/daemon/test/check-outputs.sh"
+  run request-errors bash "$root/daemon/test/request-errors.sh"
+  run accept-backlog bash "$root/daemon/test/accept-backlog.sh"
+  run accept-errors bash "$root/daemon/test/accept-errors.sh"
+  run file-limit bash "$root/daemon/test/file-limit.sh"
+  run ca-names bash "$root/daemon/test/ca-names.sh"
+  run memory-bound bash "$root/daemon/test/memory-bound.sh"
+  run long-lists bash "$root/daemon/test/long-lists.sh"
+  run upload-work bash "$root/daemon/test/upload-work.sh"
+  run upload-answers bash "$root/daemon/test/upload-answers.sh"
+  run own-failures bash "$root/daemon/test/own-failures.sh"
+  run processes-unseen bash "$root/daemon/test/processes-unseen.sh"
+  run client-profile bash "$root/daemon/test/client-profile.sh"
+  run schema-version bash "$root/daemon/test/schema-version.sh"
+  run homeless-shelter bash "$root/daemon/test/homeless-shelter.sh"
+  run optimise-roots bash "$root/daemon/test/optimise-roots.sh"
+  run ensure-path bash "$root/daemon/test/ensure-path.sh"
+  run request-malformed bash "$root/daemon/test/request-malformed.sh"
+  run reference-graphs bash "$root/daemon/test/reference-graphs.sh"
+  run helper-words bash "$root/daemon/test/helper-words.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
@@ -123,6 +150,18 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
   run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
   run build-log-close bash "$root/daemon/test/build-log-close.sh"
+  for scenario in valid-first waiter-free owner-gone lock-held zero-limit; do
+    run "build-slots-$scenario" env HS_BUILD_SLOTS_SCENARIO=$scenario \
+      bash "$root/daemon/test/build-slots.sh" "$root/.scratch/build-slots-$scenario"
+  done
+  run archive bash "$here/archive.sh"
+  run build-failure bash "$here/build-failure.sh"
+  run daemon-options bash "$here/daemon-options.sh" "$root/.scratch/daemon-options" "$root/guix-daemon"
+  run collector-inuse bash "$here/collector-inuse.sh" "$root/guix-daemon"
+  run read-only bash "$here/read-only.sh"
+  run store-read-only-mount bash "$here/store-read-only-mount.sh" "$root/guix-daemon"
+  run transports bash "$here/transports.sh"
+  run optimise-probe bash "$here/fresh-store.sh" "$here/optimise-probe.scm"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi

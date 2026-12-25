@@ -140,7 +140,9 @@ rm -rf test-tmp
 # Remove the previous run's artefacts BEFORE running, so a run that produces
 # nothing cannot leave an old file to be read as its result.
 rm -f "$trs_file" "$log_file" "$scratch/result.trs" "$scratch/result.log"
-if ! ./test-env guile --no-auto-compile /home/wrath/hurdkit/tmp-plans/goonix/tools/seed-restore.scm >"$scratch/seed.log" 2>&1; then
+seed=${GOONIX_TEST_SEED:-${XDG_CACHE_HOME:-$HOME/.cache}/goonix-test-seed}
+if ! ./test-env guile --no-auto-compile "$root/daemon/test/seed-restore.scm" \
+    "$seed" >"$scratch/seed.log" 2>&1; then
   # `set -e` used to abort here with a bare exit 1 and no explanation, which is
   # how a failed seed came to look like a run that had produced results.
   echo "SEED_FAILED $mode $name: the store was not seeded; no test ran" >&2

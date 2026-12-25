@@ -11,7 +11,8 @@ module Goonix.Store.Substitute
   , packSettings
   ) where
 
-import Control.Exception (SomeException, bracket, catch, throwIO, finally)
+import Control.Exception (SomeException, bracket, catch, finally, onException, throwIO)
+import System.IO.Error (isEOFError)
 import Control.Concurrent.STM (atomically, orElse)
 import Control.Monad (unless)
 import GHC.Conc (threadWaitReadSTM)
@@ -23,7 +24,7 @@ import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.ReadOnly (StoreError (..), storeError, storePathStrictIn)
 import Goonix.Store.Config (ServerConfig (..))
-import Goonix.Store.Files (createPipeCloseOnExec)
+import Goonix.Store.Files (createThreePipesCloseOnExec)
 import Goonix.Store.Settings
 import System.IO (Handle, hClose, hFlush)
 import System.Posix.IO.ByteString (closeFd, fdToHandle, fdRead)
@@ -49,6 +50,7 @@ data Agent = Agent
   , agentReplyFd :: !Fd
   , agentLogFd :: !Fd
   , agentPid :: !ProcessID
+  , agentProgram :: !ByteString
   , agentEmit :: !(ByteString -> IO ())
   }
 
@@ -59,21 +61,20 @@ withAgent :: ServerConfig -> Settings -> ByteString -> (ByteString -> IO ()) -> 
 withAgent config settings argument emit action = bracket start stop action
   where
     start = do
-      (inputRead, inputWrite) <- createPipeCloseOnExec
-      (logRead, logWrite) <- createPipeCloseOnExec
-      (replyRead, replyWrite) <- createPipeCloseOnExec
-      pid <- withCString (C.unpack (configGuixProgram config)) $ \program ->
-        withCString (C.unpack argument) $ \argument' ->
-          B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do
-            result <- c_spawn_helper program argument' (fdNumber inputRead) (fdNumber logWrite) (fdNumber replyWrite) options pidPointer
-            if result < 0 then throwIO (storeError "cannot spawn substitute helper") else fromIntegral <$> peek pidPointer
+      ((inputRead, inputWrite), (logRead, logWrite), (replyRead, replyWrite)) <- createThreePipesCloseOnExec
+      pid <- flip onException (mapM_ closeFd [inputRead, inputWrite, logRead, logWrite, replyRead, replyWrite]) $
+        withCString (C.unpack (configGuixProgram config)) $ \program ->
+          withCString (C.unpack argument) $ \argument' ->
+            B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do
+              result <- c_spawn_helper program argument' (fdNumber inputRead) (fdNumber logWrite) (fdNumber replyWrite) options pidPointer
+              if result < 0 then throwIO (storeError "cannot spawn substitute helper") else fromIntegral <$> peek pidPointer
       closeFd inputRead
       closeFd logWrite
       closeFd replyWrite
       input <- fdToHandle inputWrite
       output <- fdToHandle replyRead
       logOutput <- fdToHandle logRead
-      pure (Agent input output logOutput replyRead logRead pid emit)
+      pure (Agent input output logOutput replyRead logRead pid (configGuixProgram config) emit)
     stop agent = do
       hClose (agentInput agent) `catchAny` pure ()
       signalProcess sigTERM (agentPid agent) `catchAny` pure ()
@@ -222,17 +223,21 @@ receiveLine agent = go [] False
       replyReady <- waitReplyOrLog logDone
       if not replyReady
         then do
-          bytes <- fdRead logFd 4096
+          bytes <- readSome logFd 4096
           if B.null bytes
             then go acc True
             else agentEmit agent bytes >> go acc False
         else do
-          byte <- fdRead replyFd 1
+          byte <- readSome replyFd 1
           if B.null byte
-            then throwIO (storeError "`guix substitute' died unexpectedly")
+            then throwIO (storeError ("`" ++ C.unpack (agentProgram agent) ++ " substitute' died unexpectedly"))
             else case C.head byte of
               '\n' -> pure (B.concat (reverse acc))
               _ -> go (byte : acc) logDone
+
+    -- fdRead raises at end of file; it does not return an empty read.
+    readSome fd size = fdRead fd size `catch` \exception ->
+      if isEOFError exception then pure B.empty else throwIO exception
 
 readCount :: Agent -> IO Int
 readCount agent = do

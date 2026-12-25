@@ -1,12 +1,13 @@
 ;; HS-4 engine semantics: real requests and observable process/event order.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (srfi srfi-34) (ice-9 rdelim))
 (define fixture (getenv "HS4_SCHEDULER_FIXTURE"))
 (define store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
 (set-build-options store #:use-substitutes? #f #:offload? #f #:max-build-jobs 2)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define (script name text)
   (add-text-to-store store (string-append name ".sh") text))
 (define (drv name text inputs)

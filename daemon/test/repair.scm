@@ -1,6 +1,7 @@
 ;; The client side of repair.sh: repairs of damaged and missing store items,
 ;; and what tells that they are damaged, in a daemon that repair.sh started.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              ((gcrypt hash) #:prefix gcrypt:)
              ((guix serialization) #:select (write-file))
              (gnu packages bootstrap)
@@ -28,7 +29,7 @@
 
 (define (shell store)
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 (define (file name suffix)
   (string-append signal "/" name suffix))

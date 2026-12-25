@@ -92,6 +92,11 @@ main = do
                 guix <- guixProgram
                 exitOnStoreError $ do
                         prepareStore store
+                        -- Behind it, as it can start the daemon again, which
+                        -- would take the raised limit for the one to give to
+                        -- builders.
+                        c_raise_file_limit
+                        repairDatabase database
                         removeStaleSandboxes state
                         let config = defaultConfig
                               { configStore = store
@@ -176,6 +181,10 @@ endBySignal :: Signal -> IO ()
 endBySignal signal = do
     void (installHandler signal Default Nothing)
     raiseSignal signal
+
+-- | One process serves every client: see cbits/helpers.c.
+foreign import ccall unsafe "goonix_raise_file_limit"
+  c_raise_file_limit :: IO ()
 
 foreign import ccall unsafe "goonix_ignored_at_start"
   c_ignored_at_start :: CInt -> IO CInt

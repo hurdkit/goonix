@@ -1,5 +1,6 @@
 ;; Same-client prepared statements used by simultaneous engine jobs.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (ice-9 textual-ports)
              (srfi srfi-1) (srfi srfi-34))
 (define (check condition label value)
@@ -9,7 +10,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f #:max-build-jobs 8)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define sleep shell)
 (define (range start count)
   (if (zero? count) '() (cons start (range (+ start 1) (- count 1)))))

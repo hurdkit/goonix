@@ -1,6 +1,7 @@
 ;; The client side of build-leftovers.sh: run one build of the kind the first
 ;; argument names, in an unprivileged sandboxed daemon.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (srfi srfi-34))
 
@@ -15,7 +16,7 @@
 
 (define shell
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 ;; The builder says that it runs, then waits until the file "release-STEP"
 ;; appears in the signal directory.

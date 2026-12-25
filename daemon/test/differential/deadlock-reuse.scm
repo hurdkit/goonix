@@ -28,7 +28,8 @@
 ;;   - join both clients and assert exactly one marker line.
 ;; On the old daemon B rebuilds (two marker lines, and A's output is deleted
 ;; mid-build); on the fixed daemon B reuses A's output (one line).
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports) (srfi srfi-1) (ice-9 threads))
 
 (define (assert condition message)
@@ -37,7 +38,7 @@
 (define fixture (getenv "HS_DEADLOCK_FIXTURE"))
 (define marker (string-append fixture "/builds"))
 (define release (string-append fixture "/release"))
-(define shell-path (search-bootstrap-binary "bash" "x86_64-linux"))
+(define shell-path (search-bootstrap-binary "bash" (%current-system)))
 
 (define (marker-count)
   (if (file-exists? marker)

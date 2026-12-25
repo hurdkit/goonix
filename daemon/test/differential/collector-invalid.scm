@@ -20,7 +20,8 @@
 ;; Scenario B (bounded): same fixture shape, small min-freed; the
 ;; sweep runs first (invalid paths are preferred), so with a tiny
 ;; target the invalid entries still go and valid dead paths stay.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports) (ice-9 threads)
              (ice-9 ftw) (srfi srfi-1) (srfi srfi-11) (srfi srfi-34))
 
@@ -159,7 +160,7 @@
 
 ;; --- Scenario C: a build in progress survives a collection.
 (let ((shell (add-to-store a "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux"))))
+               (search-bootstrap-binary "bash" (%current-system)))))
   (define script
     (add-text-to-store a "col-invalid-blocked-builder.sh"
       (string-append

@@ -3,7 +3,8 @@
 ;; the same derivation: A fails (its silent-time limit), B succeeds (its own
 ;; attempt with its own settings).  With the pre-fix goal sharing B would take
 ;; A's failure instead of building again.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (ice-9 rdelim)
              (ice-9 textual-ports) (srfi srfi-1) (srfi srfi-34))
 
@@ -22,7 +23,7 @@
 (set-build-options a #:use-substitutes? #f #:offload? #f #:max-build-jobs 2
                    #:max-silent-time 1)
 (define shell (add-to-store a "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 
 ;; A builder that is silent for 3 s (read -t 3 from the tick fifo), then writes
 ;; $out.  Only bash builtins are used (the builder PATH is /path-not-set).

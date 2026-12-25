@@ -1,5 +1,6 @@
 ;; The first client owns a blocked build; the harness closes this process.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (srfi srfi-34))
 (define (report-failure condition)
   (format (current-error-port) "disconnect owner failed: ~s~%" condition)
@@ -11,7 +12,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store store "shared-disconnect-builder.sh"
     (string-append

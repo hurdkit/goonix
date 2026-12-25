@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# goonix: one-process-many-clients concurrency stress gate (reviewer, pre-host-switch).
+# goonix: one-process-many-clients concurrency stress gate.
 # Runs root-ci's setup (namespace root, build users, chroot, the installed package
 # daemon) and then stress-client.scm: several build clients + a noisy-log/silent
 # substitute client + a GC client + a roots/temp-roots client + a watchdog, all at
@@ -24,8 +24,7 @@ uid=$(id -u)
 gid=$(id -g)
 
 # Subordinate ID ranges: read the invoking user's FIRST range from /etc/subuid and
-# /etc/subgid instead of hard-coding the laptop's 100000, so the gate runs on any
-# host (laptop wrath:100000:65536, zergling2 hurdkit:231072:65536).  Overridable.
+# /etc/subgid: where a range starts differs from host to host.  Overridable.
 uname=$(id -un)
 subuid_line=$(awk -F: -v u="$uname" -v i="$uid" '($1==u||$1==i){print $2":"$3; exit}' /etc/subuid 2>/dev/null)
 subgid_line=$(awk -F: -v u="$uname" -v i="$gid" '($1==u||$1==i){print $2":"$3; exit}' /etc/subgid 2>/dev/null)

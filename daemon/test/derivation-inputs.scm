@@ -71,17 +71,14 @@
             what
             (or failure (format #f "answered ~s" answer)))))
 
-;; The C++ daemon reads this one: GOONIX_INPUTS_OUTSIDE_CASE=0 leaves it out
-;; there.
-(unless (equal? (getenv "GOONIX_INPUTS_OUTSIDE_CASE") "0")
-  (refused "an input which is not in the store" "outside.drv"
+(refused "an input which is not in the store" "outside.drv"
          (with-input
           (derivation store "fixed" "/bin/sh" '()
                       #:inputs inputs
                       #:hash (sha256 (string->utf8 "fixed"))
                       #:hash-algo 'sha256)
           "fixed.drv"
-          (copy-to (string-append fixture "/outside.drv")))))
+          (copy-to (string-append fixture "/outside.drv"))))
 
 (refused "an input which is not valid, for resolution" "made.drv"
          (with-input-addressed

@@ -8,7 +8,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <netdb.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -94,7 +94,9 @@ int goonix_listen_unix(const char *path) {
 
   if (chdir(saved_cwd) < 0) { int saved = errno; close(fd); errno = saved; return -6; }
 
-  if (listen(fd, 5) < 0) { int saved = errno; close(fd); errno = saved; return -7; }
+  /* One process accepts for every client here, where C++ forks one for each:
+     take the longest queue the system gives, not C++'s 5. */
+  if (listen(fd, SOMAXCONN) < 0) { int saved = errno; close(fd); errno = saved; return -7; }
   return fd;
 }
 
@@ -113,7 +115,7 @@ int goonix_listen_tcp(const char *host, const char *service) {
   for (struct addrinfo *address = addresses; address; address = address->ai_next) {
     fd = socket(address->ai_family, address->ai_socktype | SOCK_CLOEXEC, address->ai_protocol);
     if (fd < 0) continue;
-    if (bind(fd, address->ai_addr, address->ai_addrlen) == 0 && listen(fd, 5) == 0) break;
+    if (bind(fd, address->ai_addr, address->ai_addrlen) == 0 && listen(fd, SOMAXCONN) == 0) break;
     close(fd); fd = -1;
   }
   freeaddrinfo(addresses);
@@ -132,20 +134,14 @@ static int goonix_accept_cloexec(int fd) {
 #endif
 }
 
-int goonix_accept(int fd) {
-  for (;;) {
-    int client = goonix_accept_cloexec(fd);
-    if (client >= 0) return client;
-    if (errno == EINTR) continue;
-    if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
-    fd_set readfds;
-    FD_ZERO(&readfds);
-    FD_SET(fd, &readfds);
-    int ready;
-    do { ready = select(fd + 1, &readfds, NULL, NULL, NULL); }
-    while (ready < 0 && errno == EINTR);
-    if (ready < 0) return -1;
-  }
+/* Whether ERROR says that descriptors or memory are short, and no client
+   waits on FD: Linux takes the descriptor before it looks for one, so such an
+   error then concerns nobody. */
+static int short_with_nobody_waiting(int fd, int error) {
+  if (error != EMFILE && error != ENFILE && error != ENOMEM && error != ENOBUFS)
+    return 0;
+  struct pollfd waiting = { fd, POLLIN, 0 };
+  return poll(&waiting, 1, 0) == 0;
 }
 
 /* Accept one client from a non-blocking listening socket.  Returns the
@@ -158,6 +154,9 @@ int goonix_accept_ready(int fd) {
     if (client >= 0) return client;
     if (errno == EINTR || errno == ECONNABORTED) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
+    int error = errno;
+    if (short_with_nobody_waiting(fd, error)) return -2;
+    errno = error;
     return -1;
   }
 }

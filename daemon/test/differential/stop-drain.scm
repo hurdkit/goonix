@@ -2,7 +2,8 @@
 ;; build is started whose builder waits to be let go.  The script signals the
 ;; daemon while that builder runs.  build-derivations has to return, and the
 ;; output has to be valid on the same connection.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap))
 
 (define fixture (getenv "STOP_DRAIN_FIXTURE"))
@@ -19,7 +20,7 @@
 (define idle (connect))
 (define store (connect))
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store store "stop-drain-builder.sh"
     (string-append

@@ -4,12 +4,13 @@
 ;; daemon's peak memory across two output sizes: a daemon that materialises the
 ;; whole NAR to export it pins ~output-size bytes; a streaming daemon (C++
 ;; HashAndWriteSink/TunnelSink, HS exportPathTo) stays bounded.
-(use-modules (guix store) (guix derivations) (guix tests) (rnrs io ports) (rnrs bytevectors))
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests) (rnrs io ports) (rnrs bytevectors))
 
 (let* ((mb (string->number (getenv "EXPORT_MEM_MB")))
        (store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
        (bash (add-to-store store "bash" #t "sha256"
-                           (search-bootstrap-binary "bash" "x86_64-linux")))
+                           (search-bootstrap-binary "bash" (%current-system))))
        (script (add-text-to-store store "export-mem-builder.sh"
                  "s=$(printf '%*s' 1048576 '')\nfor ((i=0; i<MB; i++)); do printf '%s' \"$s\"; done > \"$out\"\n"
                  (list)))

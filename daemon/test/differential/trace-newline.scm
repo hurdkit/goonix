@@ -12,7 +12,8 @@
 ;; Build a derivation with print-build-trace on and capture the raw build
 ;; output; assert the "@ build-started" line is present, ends with a newline,
 ;; and its last token is a numeric pid.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports) (srfi srfi-1) (srfi srfi-13))
 
 (define (assert condition message)
@@ -22,7 +23,7 @@
 (set-build-options store #:use-substitutes? #f #:print-build-trace #t #:verbosity 1)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store store "trace-builder.sh" "printf 'ok\\n' > \"$out\"\n"))
 (define drv
