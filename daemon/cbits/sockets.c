@@ -94,7 +94,9 @@ int goonix_listen_unix(const char *path) {
 
   if (chdir(saved_cwd) < 0) { int saved = errno; close(fd); errno = saved; return -6; }
 
-  if (listen(fd, 5) < 0) { int saved = errno; close(fd); errno = saved; return -7; }
+  /* One process accepts for every client here, where C++ forks one for each:
+     take the longest queue the system gives, not C++'s 5. */
+  if (listen(fd, SOMAXCONN) < 0) { int saved = errno; close(fd); errno = saved; return -7; }
   return fd;
 }
 
@@ -113,7 +115,7 @@ int goonix_listen_tcp(const char *host, const char *service) {
   for (struct addrinfo *address = addresses; address; address = address->ai_next) {
     fd = socket(address->ai_family, address->ai_socktype | SOCK_CLOEXEC, address->ai_protocol);
     if (fd < 0) continue;
-    if (bind(fd, address->ai_addr, address->ai_addrlen) == 0 && listen(fd, 5) == 0) break;
+    if (bind(fd, address->ai_addr, address->ai_addrlen) == 0 && listen(fd, SOMAXCONN) == 0) break;
     close(fd); fd = -1;
   }
   freeaddrinfo(addresses);
