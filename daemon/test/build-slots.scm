@@ -34,6 +34,16 @@
             (count (lambda (line) (not (string=? line "")))
                    (string-split (get-string-all port) #\newline))))
         0)))
+;; Release the builders and fail unless OUTPUT becomes valid in thirty seconds.
+(define (wait-for-output output what)
+  (let loop ((n 0))
+    (unless (valid-path? warm output)
+      (when (> n 300)
+        (release "x")
+        (release "y")
+        (error what))
+      (usleep 100000)
+      (loop (+ n 1)))))
 ;; Fail if NAME-started appears within the window; the attempt has
 ;; already been issued, so absence here is the observable bound.
 (define (assert-not-started name seconds)
@@ -48,15 +58,19 @@
     (set-build-options s #:use-substitutes? #f #:offload? #f
                        #:max-build-jobs n)
     s))
-;; A client which fetches, under the download limit of its own.
-(define (open-downloader n)
-  (let ((s (open-connection (getenv "GUIX_DAEMON_SOCKET")))
-        (set-options
-         (hashq-ref (module-ref (resolve-module '(guix store)) '%client-stubs)
-                    'set-options)))
+;; A client which takes substitutes.
+(define (open-substituting n)
+  (let ((s (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
     (set-build-options s #:use-substitutes? #t #:offload? #f
                        #:substitute-urls (%test-substitute-urls)
                        #:max-build-jobs n)
+    s))
+;; One whose fetches do not count among its jobs either.
+(define (open-downloader n)
+  (let ((s (open-substituting n))
+        (set-options
+         (hashq-ref (module-ref (resolve-module '(guix store)) '%client-stubs)
+                    'set-options)))
     (set-options s #:keep-failed? #f #:keep-going? #f #:fallback? #f
                  #:verbosity 0 #:offload? #f #:build-verbosity 0 #:log-type 0
                  #:print-build-trace #t #:use-substitutes? #t
@@ -223,14 +237,7 @@
        (let ((t-b (begin-thread (build b y))))
          (usleep 2000000)
          (let ((t-c (begin-thread (build-things c (list output)))))
-           (let loop ((n 0))
-             (unless (valid-path? warm output)
-               (when (> n 300)
-                 (release "x")
-                 (release "y")
-                 (error "a build waiting for a slot held back a substitute"))
-               (usleep 100000)
-               (loop (+ n 1))))
+           (wait-for-output output "a build waiting for a slot held back a substitute")
            (join-thread t-c))
          (release "x")
          (join-thread t-b))
@@ -238,6 +245,23 @@
    (unless (= (runs-count "y") 0)
      (error "a substituted output was built as well" (runs-count "y")))
    (format #t "build slots: a waiting build holds no lock: PASS~%"))
+  ;; Limit 1: A builds X, blocked.  B asks for Y, which has a substitute: it
+  ;; arrives while X runs, a fetch taking no build slot.
+  ((download-free)
+   (define x (blocked-builder "x"))
+   (define y (blocked-builder "y"))
+   (define a (open-slots 1))
+   (define b (open-substituting 1))
+   (define output (derivation->output-path y))
+   (with-derivation-substitute y "substituted\n"
+     (let ((t-a (begin-thread (build a x))))
+       (wait-for "x-started" 30)
+       (let ((t-b (begin-thread (build b y))))
+         (wait-for-output output "a download waited for another client's build")
+         (join-thread t-b))
+       (release "x")
+       (join-thread t-a)))
+   (format #t "build slots: a download takes no build slot: PASS~%"))
   ;; Limit 1: A builds X, blocked; B asks for Y and then C for Z.  Y gets the
   ;; slot first.
   ((queue-order)

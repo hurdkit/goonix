@@ -1365,13 +1365,12 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
   case configSharedScheduler config of
     Nothing -> substitute id
     Just scheduler -> do
-      -- With build-separate-download-slots the slot is one of the downloads'
-      -- own, and no build slot.
-      let separate = settingBool "build-separate-download-slots" False settings
-      when separate $
-        raiseDownloadLimit scheduler (settingInt "build-max-download-jobs" 1 settings)
+      -- The daemon's limit on substituters is their own, so that a fetch never
+      -- waits for another client's build.  Whether this request's fetches count
+      -- among its jobs is the request's scheduler's affair.
+      raiseDownloadLimit scheduler (settingInt "build-max-download-jobs" 1 settings)
       inLine scheduler $ \ticket ->
-        substitute (withSlot scheduler ticket (if separate then DownloadPool else BuildPool) True)
+        substitute (withSlot scheduler ticket DownloadPool False)
   where
     -- The slot is taken only past the validity recheck, where the substituter
     -- actually starts, and released on every exit.  One who finds none leaves

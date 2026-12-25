@@ -72,11 +72,12 @@ data Shared = Shared
   -- its builder to stop and its build directory to remove; this count is how
   -- a daemon that is stopping knows that work is over.
   , sharedDownloads :: !(TVar Int)
-  -- ^ Substituters running under the download limit of their own
-  -- (build-separate-download-slots); they count nothing against the job limit.
+  -- ^ Substituters running.  They count nothing against the job limit, which
+  -- is the builders': a fetch never waits behind another client's build.  Each
+  -- request still counts its own as its jobs.
   , sharedDownloadLimit :: !(TVar Int)
-  -- ^ The daemon-wide build-max-download-jobs, raised by a client as the job
-  -- limit is.
+  -- ^ The daemon-wide limit on substituters, 'ownDownloadLimit' or what a
+  -- client asks for with build-max-download-jobs, if that is more.
   , sharedLine :: !(TVar (Map.Map Int Place))
   -- ^ Who waits for a slot, by the order of arrival.
   , sharedArrivals :: !(TVar Int)
@@ -86,6 +87,10 @@ data Shared = Shared
 -- of their own.
 data Pool = BuildPool | DownloadPool
   deriving (Eq, Show)
+
+-- | How many substituters the daemon runs at once when no client asks for more.
+ownDownloadLimit :: Int
+ownDownloadLimit = 8
 
 -- | A place in the line.
 data Place = Place
@@ -124,7 +129,7 @@ data GoalResult = GoalSucceeded | GoalFailed SomeException
 
 newShared :: Int -> IO Shared
 newShared limit = Shared <$> newTVarIO 0 <*> newTVarIO (max 0 limit) <*> newTVarIO Map.empty <*> newTVarIO 0
-  <*> newTVarIO 0 <*> newTVarIO 0 <*> newTVarIO Map.empty <*> newTVarIO 0
+  <*> newTVarIO 0 <*> newTVarIO ownDownloadLimit <*> newTVarIO Map.empty <*> newTVarIO 0
 
 -- | The number of daemon-owned workers still running, cleanup included.
 goalWorkers :: Shared -> STM Int
@@ -143,11 +148,10 @@ raiseLimit shared requested = atomically $ do
   serveLine shared
 
 -- | Raise the download limit for a request whose build-max-download-jobs is
--- REQUESTED.  Like the job limit it is never lowered, and one substituter may
--- always run.
+-- REQUESTED.  Like the job limit it is never lowered.
 raiseDownloadLimit :: Shared -> Int -> IO ()
 raiseDownloadLimit shared requested = atomically $ do
-  modifyTVar' (sharedDownloadLimit shared) (max (max 1 requested))
+  modifyTVar' (sharedDownloadLimit shared) (max requested)
   serveLine shared
 
 runningJobs :: Shared -> IO Int
@@ -162,12 +166,12 @@ lineLength shared = Map.size <$> readTVar (sharedLine shared)
 -- line in the same transaction.
 --
 -- ATZERO is for what the C++ daemon starts when the job limit is 0 and nothing
--- runs: a substituter (SubstitutionGoal::tryToRun), and a builder which must
--- run here (DerivationGoal::tryToBuild, @buildLocally && curBuilds == 0@),
--- its derivation asking for a local build on a platform this machine can
--- build, or the mode not being Normal.  Any other builder at a zero limit can
--- never start, unless a later client raises the limit: it fails at once with
--- the C++ daemon's error instead of waiting behind nothing.
+-- runs: a builder which must run here (DerivationGoal::tryToBuild,
+-- @buildLocally && curBuilds == 0@), its derivation asking for a local build on
+-- a platform this machine can build, or the mode not being Normal.  Any other
+-- builder at a zero limit can never start, unless a later client raises the
+-- limit: it fails at once with the C++ daemon's error instead of waiting behind
+-- nothing.  Substituters have a limit of their own, which is never zero.
 takeSlot :: Shared -> Pool -> Bool -> STM Bool
 takeSlot shared pool atZero = do
   room <- hasRoom shared pool atZero

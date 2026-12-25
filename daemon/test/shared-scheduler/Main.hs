@@ -238,13 +238,21 @@ lineProperties = do
   dropTicket shared4 held
   runningJobs shared4 >>= \n -> check "and given back" (n == 0)
 
-  -- Downloads have a limit of their own, which takes nothing of the builders'.
+  -- Downloads have a limit of their own, which takes nothing of the builders':
+  -- eight of them run beside the only builder, and a ninth waits until a
+  -- client asks for more.
   shared5 <- newShared 1
-  raiseDownloadLimit shared5 1
   builder <- newTicket
-  download <- newTicket
-  withSlot shared5 builder BuildPool False $
-    withSlot shared5 download DownloadPool True (pure ())
+  downloads <- newTicket
+  let download = withSlot shared5 downloads DownloadPool False
+      several n inner = if n == (0 :: Int) then inner else download (several (n - 1) inner)
+  withSlot shared5 builder BuildPool False $ several 8 $ do
+    ninth <- try (download (pure ()))
+    case ninth of
+      Left (NoSlotFree DownloadPool _) -> pure ()
+      _ -> die "FAIL: eight substituters at once, and no more"
+    raiseDownloadLimit shared5 9
+    download (pure ())
   where
     waitLine shared n = atomically $ do
       waiting <- lineLength shared

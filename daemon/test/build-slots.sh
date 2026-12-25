@@ -36,7 +36,7 @@ test "${HS_BUILD_SLOTS_SCENARIO:-}" = zero-limit && zero_limit=--max-jobs=0
 # The scenarios which fetch a substitute have one in a directory.
 substitutes=--no-substitutes
 case ${HS_BUILD_SLOTS_SCENARIO:-} in
-  queued-substitute)
+  queued-substitute|download-free)
     export GUIX_BINARY_SUBSTITUTE_URL="file://$fixture/substituter-data"
     export GUIX_ALLOW_UNAUTHENTICATED_SUBSTITUTES=yes XDG_CACHE_HOME="$fixture/cache"
     mkdir -p "$fixture/substituter-data" "$fixture/cache"

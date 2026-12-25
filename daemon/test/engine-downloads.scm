@@ -1,4 +1,5 @@
-;; Opt-in download slots. The default control keeps C++ slot accounting.
+;; Downloads and builds of different clients, by default and with the opt-in
+;; download slots of each request.
 (use-modules ((guix utils) #:select (%current-system))
              (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 rdelim) (ice-9 threads) (srfi srfi-34))
@@ -42,7 +43,8 @@
               #:sources (list shell substituted-script)))
 ;; The download is asked for by a second client, once the builder of the first
 ;; holds the only build slot: asked for in one request, the two start in either
-;; order.  The daemon has one limit for all clients (DIFFERENCES.md).
+;; order.  A download takes no build slot of the daemon (DIFFERENCES.md), so it
+;; arrives with and without build-separate-download-slots.
 (define (build-in-thread drv)
   (begin-thread
     (let ((client (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
@@ -65,18 +67,11 @@
         (usleep 10000)
         (loop (+ n 1))))
     (let ((download (build-in-thread substituted)))
-      (if separate?
-          (let loop ((n 0))
-            (unless (downloaded?)
-              (when (> n 1000) (error "download did not use its own slot"))
-              (usleep 10000)
-              (loop (+ n 1))))
-          (begin
-            ;; Long enough for a download that does not wait, as the separate
-            ;; mode shows.
-            (sleep 5)
-            (when (downloaded?)
-              (error "default download escaped the occupied build slot"))))
+      (let loop ((n 0))
+        (unless (downloaded?)
+          (when (> n 1000) (error "a download waited for another client's build"))
+          (usleep 10000)
+          (loop (+ n 1))))
       (call-with-output-file (string-append fixture "/release-builder-" mode-name)
         (lambda (port) (display "release\n" port)))
       (join-thread download))
@@ -84,7 +79,7 @@
 (unless (valid-path? store (derivation->output-path substituted))
   (error "substituted output was not registered"))
 (format #t "HS-4 download slots ~a: PASS~%"
-        (if separate? "separate" "default shared"))
+        (if separate? "separate" "default"))
 ;; No substitute exists for this output. The attempted DownloadJob must let
 ;; discovery fall back to a local build rather than repeat itself.
 (let* ((fallback-client (open-connection (getenv "GUIX_DAEMON_SOCKET")))
