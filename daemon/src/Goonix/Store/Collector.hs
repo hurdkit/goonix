@@ -26,7 +26,7 @@ import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTr
 import Goonix.Store.GuixProgram (guixProgram)
 import Goonix.Store.Hash (HashAlgorithm (SHA256))
 import Goonix.Store.Base32 (encodeBase16)
-import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries, mkdirParents)
+import Goonix.Store.Files (createPipeCloseOnExec, deleteTreeCounted, makeWritable, removeUnusedLinks, withCollectorGCLock, announcedRoots, storeGcLockPathOf, directoryEntries)
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Failure (failureText)
@@ -38,7 +38,9 @@ import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.IO.ByteString (fdToHandle)
 import System.Process (CreateProcess (..), StdStream (..), proc, waitForProcess, withCreateProcess)
+import qualified System.Posix.Directory.ByteString as Directory
 import qualified System.Posix.Files.ByteString as Files
+import System.Posix.User (getEffectiveUserID)
 
 -- | The valid store items that running processes use, as 'guix gc --list-busy'
 -- reports them (C++ addAdditionalRoots).  A collection takes them as roots, so
@@ -281,44 +283,52 @@ newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef True
   <*> newIORef Set.empty <*> newIORef (Reachability Set.empty Set.empty)
 
 -- | Prepare the trash directory at the start of a deleting collection, as
--- C++ does (gc.cc:703-711): delete a leftover trash directory (counted at
--- threshold 1 -- a collection a disconnect stopped leaves invalidated
--- directories there, and only this start-of-collection sweep is guaranteed
--- to run before the next collection moves more), then create it; on ENOSPC
--- turn moving off for this collection.
+-- C++ does (gc.cc:703-711): remove what has its name (a collection a
+-- disconnect stopped leaves invalidated directories there, and only this
+-- start-of-collection sweep is guaranteed to run before the next collection
+-- moves more), then make it.  On ENOSPC turn moving off for this collection.
+-- The directory is made with mkdir, so that it is one of the daemon's own.
 prepareTrash :: GCTotals -> Store -> IO ()
 prepareTrash totals store = do
-  let trashDir = storeDirectory store <> "/trash"
-  exists <- Files.fileExist trashDir
-  when exists $ do
-    entries <- directoryEntries trashDir
-    forM_ entries $ \entry -> do
-      counted <- deleteTreeCounted 1 (trashDir <> "/" <> entry)
-      modifyIORef' (totalsFreed totals) (+ counted)
-    deleteTree trashDir
-  created <- try (mkdirParents trashDir)
+  let trashDir = trashDirectory store
+  removeTrash totals trashDir
+  created <- try (Directory.createDirectory trashDir 0o755)
   case created of
     Right () -> pure ()
     Left error'
       | errnoOf error' == eNOSPC -> writeIORef (totalsMoveToTrash totals) False
       | otherwise -> throwIO error'
 
--- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory
--- (at threshold 1: the trash directory is not a store path), run the
--- unused-links pass, then report.  Runs on normal completion and after
+trashDirectory :: Store -> ByteString
+trashDirectory store = storeDirectory store <> "/trash"
+
+-- | Remove what is under the trash directory's name, C++ deleteGarbage
+-- (gc.cc:704,793): a directory with what it holds, anything else as what it
+-- is itself; no symbolic link is followed, and nothing there is no error.
+-- Files count at threshold 1: the trash directory is not a store path.
+removeTrash :: GCTotals -> ByteString -> IO ()
+removeTrash totals trashDir = do
+  counted <- deleteTreeCounted 1 trashDir
+  modifyIORef' (totalsFreed totals) (+ counted)
+
+-- | Whether PATH itself is a directory of the daemon's own.
+ownDirectory :: ByteString -> IO Bool
+ownDirectory path = do
+  result <- try (Files.getSymbolicLinkStatus path)
+  case result of
+    Left error' | isDoesNotExistError error' -> pure False
+                | otherwise -> throwIO (error' :: IOException)
+    Right status -> do
+      self <- getEffectiveUserID
+      pure (Files.isDirectory status && Files.fileOwner status == self)
+
+-- | C++ collectGarbage tail (gc.cc:792-798): delete the trash directory, run
+-- the unused-links pass, then report.  Runs on normal completion and after
 -- GCLimitReached alike, under the caller's GC lock.
 finishCollection :: GCTotals -> Store -> IO ([ByteString], Word64)
 finishCollection totals store = do
-  let storeDir = storeDirectory store
-      trashDir = storeDir <> "/trash"
-  trashExists <- Files.fileExist trashDir
-  when trashExists $ do
-    entries <- directoryEntries trashDir
-    forM_ entries $ \entry -> do
-      counted <- deleteTreeCounted 1 (trashDir <> "/" <> entry)
-      modifyIORef' (totalsFreed totals) (+ counted)
-    deleteTree trashDir
-  linked <- removeUnusedLinks storeDir
+  removeTrash totals (trashDirectory store)
+  linked <- removeUnusedLinks (storeDirectory store)
   modifyIORef' (totalsFreed totals) (+ linked)
   collectResult totals
 
@@ -431,10 +441,10 @@ deleteGarbageEntry totals store narSize threshold path = do
                 | otherwise -> throwIO (error' :: IOException)
     Right st
       | Files.isDirectory st -> do
-          move <- readIORef (totalsMoveToTrash totals)
+          let trashDir = trashDirectory store
+          -- Move only into a trash directory of the daemon's own.
+          move <- (&&) <$> readIORef (totalsMoveToTrash totals) <*> ownDirectory trashDir
           if not move then deleteInPlace totals path else do
-            let storeDir = storeDirectory store
-                trashDir = storeDir <> "/trash"
             -- Renaming a directory into another parent updates its ".."
             -- entry, which needs write permission on the directory
             -- itself; store directories are 0555 (C++ chmods before the

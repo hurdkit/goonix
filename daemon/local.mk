@@ -295,6 +295,7 @@ EXTRA_DIST += \
   daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
   daemon/test/fixed-output-plain.sh daemon/test/fixed-output-plain.scm \
   daemon/test/ca-temporary.sh daemon/test/ca-temporary.scm \
+  daemon/test/gc-trash.sh daemon/test/gc-trash.scm \
   daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
   daemon/test/platform-mismatch-hook.sh \
   daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \
