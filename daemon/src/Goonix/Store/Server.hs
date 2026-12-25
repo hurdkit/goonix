@@ -10,6 +10,7 @@ module Goonix.Store.Server
   , openListener
   , activationSockets
   , prepareStore
+  , repairDatabase
   , Lifecycle
   , newLifecycle
   , requestStop
@@ -41,7 +42,7 @@ import Foreign.C.Types (CInt (..))
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
 import Goonix.Store.GuixProgram (absPath, canonPath)
-import Goonix.Store.Database (Value (Bytes))
+import Goonix.Store.Database (DatabaseBusy (..), Value (Bytes), setBackFromWal, walLocksOut)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
 import Goonix.Failure (failureText, logLine)
@@ -64,7 +65,8 @@ import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, Selection (..), 
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock, withGCLock, tryFileLock)
+import System.FilePath (takeDirectory)
 import System.Posix.IO (closeFd, dup, stdError)
 import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit), getResourceLimit, softLimit)
 import qualified System.Posix.Directory.ByteString as Directory
@@ -396,6 +398,29 @@ prepareStore store = do
 
 foreign import ccall unsafe "goonix_make_store_writable"
   c_make_store_writable :: CString -> IO CInt
+
+-- | Before a client is served: a database which a client left in
+-- write-ahead-log mode, where this SQLite cannot read one so, is set back.
+-- Every client would be refused.  It is done under the C++ daemon's big lock.
+repairDatabase :: FilePath -> IO ()
+repairDatabase database = repair `catches`
+    [ Handler $ \(failure :: IOException) -> refuse (displayException failure)
+    , Handler $ \(DatabaseBusy message) -> refuse message ]
+  where
+    repair = do
+      lockedOut <- walLocksOut Nothing database
+      when lockedOut $ do
+        let bigLock = C.pack (takeDirectory database <> "/big-lock")
+            setBack = setBackFromWal Nothing database
+        free <- tryFileLock bigLock
+        case free of
+          Just release -> setBack `finally` release
+          Nothing -> do
+            logLine "guix-daemon: waiting for the big store lock..."
+            withGCLock bigLock setBack
+    refuse reason = throwIO (storeError ("the store database `" ++ database
+      ++ "' is in write-ahead-log mode, which cannot be read here, and setting it back failed: "
+      ++ reason ++ "; stop whatever else uses the database and start the daemon again"))
 
 -- | C++ checkStoreNotSymlink (local-store.cc:44-58), which that constructor
 -- runs too: neither the store directory nor one above it may be a symbolic

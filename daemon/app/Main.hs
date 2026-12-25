@@ -96,6 +96,7 @@ main = do
                         -- would take the raised limit for the one to give to
                         -- builders.
                         c_raise_file_limit
+                        repairDatabase database
                         removeStaleSandboxes state
                         let config = defaultConfig
                               { configStore = store

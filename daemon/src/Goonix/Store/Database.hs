@@ -1,4 +1,5 @@
 {-# LANGUAGE GHC2024 #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
 
@@ -10,6 +11,10 @@ module Goonix.Store.Database
   , Value (..)
   , openReadOnly
   , openReadWrite
+  , openReadWriteIn
+  , inWalMode
+  , walLocksOut
+  , setBackFromWal
   , initializeSchema
   , initializeSchemaSql
   , closeDatabase
@@ -31,7 +36,7 @@ module Goonix.Store.Database
   , databaseError
   ) where
 
-import Control.Exception (Exception (displayException), bracket, bracketOnError, onException, throwIO, try)
+import Control.Exception (Exception (displayException), Handler (..), IOException, bracket, bracketOnError, catch, catches, onException, throwIO, try)
 import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
@@ -48,6 +53,8 @@ import Foreign.Marshal.Alloc (free, mallocBytes)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, castPtrToFunPtr, intPtrToPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
+import Goonix.Failure (logLine)
+import System.IO (IOMode (ReadMode), withBinaryFile)
 
 data Database = Database (Ptr ()) !(TVar (Maybe (ThreadId, Int)))
 data Statement = Statement ByteString (Ptr ()) (TVar (Maybe (ThreadId, Int)))
@@ -110,6 +117,8 @@ foreign import ccall safe "sqlite3_close_v2"
   c_close :: Ptr () -> IO CInt
 foreign import ccall unsafe "sqlite3_errmsg"
   c_errmsg :: Ptr () -> IO CString
+foreign import ccall unsafe "sqlite3_errcode"
+  c_errcode :: Ptr () -> IO CInt
 foreign import ccall safe "sqlite3_prepare_v2"
   c_prepare :: Ptr () -> CString -> CInt -> Ptr (Ptr ()) -> Ptr CString -> IO CInt
 foreign import ccall safe "sqlite3_finalize"
@@ -146,7 +155,7 @@ transient :: FunPtr (Ptr () -> IO ())
 transient = castPtrToFunPtr (intPtrToPtr (-1))
 
 openReadOnly :: FilePath -> IO Database
-openReadOnly = openDatabase 0x1
+openReadOnly = openDatabase Nothing 0x1
 
 initializeSchema :: Database -> FilePath -> IO ()
 initializeSchema db schemaPath = initializeSchemaSql db =<< B.readFile schemaPath
@@ -176,30 +185,104 @@ completeStatements input = go input B.empty []
     completeSql bytes = unsafePerformIO (B.useAsCString bytes c_complete) /= 0
 
 openReadWrite :: FilePath -> IO Database
-openReadWrite = openDatabase 0x6
+openReadWrite = openReadWriteIn Nothing
 
-openDatabase :: CInt -> FilePath -> IO Database
-openDatabase flags path = do
+-- | As 'openReadWrite', through the named SQLite VFS.  A client can turn
+-- write-ahead logging on while the daemon runs: a database which cannot be
+-- read for that is set back, and opened again.  When that fails too, the
+-- failure of the open is the one to tell.
+openReadWriteIn :: Maybe String -> FilePath -> IO Database
+openReadWriteIn vfs path =
+  openDatabase vfs 0x6 path `catch` \(failure :: IOException) -> do
+    repaired <- repair `catches`
+      [ Handler $ \(again :: IOException) -> kept (displayException again)
+      , Handler $ \(DatabaseBusy again) -> kept again ]
+    unless repaired (throwIO failure)
+    openDatabase vfs 0x6 path
+  where
+    repair = do
+      lockedOut <- walLocksOut vfs path
+      when lockedOut (setBackFromWal vfs path)
+      pure lockedOut
+    kept reason = False <$ logLine (C.pack
+      ("guix-daemon: cannot set the store database back from write-ahead-log mode: " ++ reason))
+
+openDatabase :: Maybe String -> CInt -> FilePath -> IO Database
+openDatabase vfs flags path = do
+  db@(Database handle _) <- openHandle vfs flags path
+  -- A connection which cannot be set up is closed again: the database's
+  -- log is opened only here, which can fail for want of a descriptor.
+  (do check db =<< c_busy_timeout handle 60000
+      execute db "pragma foreign_keys = on;" []
+      execute db "pragma main.journal_mode = wal;" []) `onException` c_close handle
+  pure db
+
+-- | A handle, on which nothing has been run yet.
+openHandle :: Maybe String -> CInt -> FilePath -> IO Database
+openHandle vfs flags path = do
   database <- mallocBytes 8
-  result <- withCString path $ \name -> c_open name database flags nullPtr
+  result <- withCString path $ \name ->
+    maybe ($ nullPtr) withCString vfs $ \chosen -> c_open name database flags chosen
   handle <- peek database
   free database
+  lock <- newTVarIO Nothing
   if result /= 0 || handle == nullPtr
     then do
-      message <- if handle == nullPtr then pure "cannot open SQLite database" else do
-        lock <- newTVarIO Nothing
-        databaseError (Database handle lock)
+      message <- if handle == nullPtr then pure "cannot open SQLite database"
+        else databaseError (Database handle lock)
       _ <- if handle == nullPtr then pure 0 else c_close handle
       throwIO (userError message)
-    else do
-      lock <- newTVarIO Nothing
-      let db = Database handle lock
-      -- A connection which cannot be set up is closed again: the database's
-      -- log is opened only here, which can fail for want of a descriptor.
-      (do check db =<< c_busy_timeout handle 60000
-          execute db "pragma foreign_keys = on;" []
-          execute db "pragma main.journal_mode = wal;" []) `onException` c_close handle
-      pure db
+    else pure (Database handle lock)
+
+-- | Whether the database at PATH is in write-ahead-log mode: the versions
+-- needed to write and to read it, at offsets 18 and 19 of its header, are 2.
+inWalMode :: FilePath -> IO Bool
+inWalMode path = do
+  header <- try (withBinaryFile path ReadMode (`B.hGet` 20))
+  pure $ case header of
+    Right bytes -> B.length bytes == 20 && (B.index bytes 18 == 2 || B.index bytes 19 == 2)
+    Left (_ :: IOException) -> False
+
+-- | Whether the SQLite of a VFS can lack memory which processes share, and so
+-- be unable to read a database in write-ahead-log mode.  The default one does
+-- on the Hurd alone: elsewhere it reads such a database, and when it says that
+-- it cannot open one, the reason is another, a lack of descriptors for one.  A
+-- VFS named is taken to lack it.
+lacksSharedMemory :: Maybe String -> Bool
+lacksSharedMemory (Just _) = True
+#if defined(gnu_HOST_OS)
+lacksSharedMemory Nothing = True
+#else
+lacksSharedMemory Nothing = False
+#endif
+
+-- | Whether the database at PATH cannot be read because it is in
+-- write-ahead-log mode: that needs memory which processes share, and the
+-- Hurd's SQLite has none.  A client with another SQLite can leave it so.
+walLocksOut :: Maybe String -> FilePath -> IO Bool
+walLocksOut vfs path = do
+  wal <- if lacksSharedMemory vfs then inWalMode path else pure False
+  if not wal then pure False else
+    bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _) -> do
+      check db =<< c_busy_timeout handle 60000
+      answer <- try (execute db "pragma main.schema_version;" [])
+      case answer of
+        Right () -> pure False
+        -- SQLITE_CANTOPEN
+        Left (_ :: IOException) -> (== 14) <$> c_errcode handle
+
+-- | Set a database in write-ahead-log mode back to a rollback journal.  In
+-- exclusive locking mode SQLite needs no shared memory: it reads the log,
+-- writes into the database what the log holds, and removes it.
+setBackFromWal :: Maybe String -> FilePath -> IO ()
+setBackFromWal vfs path =
+  bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _) -> do
+    check db =<< c_busy_timeout handle 60000
+    execute db "pragma main.locking_mode = exclusive;" []
+    mode <- queryValues db "pragma main.journal_mode = delete;" []
+    unless (mode == [[Bytes "delete"]]) $
+      throwIO (userError ("the journal mode was not changed: " ++ show mode))
+    logLine "guix-daemon: the store database was in write-ahead-log mode, which cannot be read here; it has a rollback journal again"
 
 withDatabaseLock :: Database -> IO a -> IO a
 withDatabaseLock (Database _ owner) action = bracket acquire release (const action)

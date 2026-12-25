@@ -148,6 +148,10 @@ none of which changes the store's behaviour:
   Both are process-wide exclusive locks for collection; the path is internal.
 - `gcroots/auto` is created at start-up here; C++ creates it lazily when the
   first indirect root is added. Both daemons read it when finding roots.
+- A database in write-ahead-log mode on a system whose SQLite has no shared
+  memory, the Hurd's, is set back to a rollback journal: at start-up, under
+  `DB/big-lock`, and when a connection is opened. A client whose SQLite has
+  shared memory can leave it so. C++ then refuses every connection.
 - `STORE/.links` is made when the daemon starts, C++ makes it at each store
   open. Here it has to be a directory of the daemon's own user, else the daemon
   does not start; C++ also takes a link to a directory.

@@ -307,6 +307,8 @@ EXTRA_DIST += \
   daemon/test/processes-unseen.sh daemon/test/processes-unseen-test.c \
   daemon/test/client-profile.sh daemon/test/client-profile.scm \
   daemon/test/schema-version.sh daemon/test/schema-version.scm \
+  daemon/test/database-wal.sh daemon/test/database-wal.hs \
+  daemon/test/database-wal-client.sh daemon/test/database-wal-client.scm \
   daemon/test/homeless-shelter.sh daemon/test/homeless-shelter.scm \
   daemon/test/optimise-roots.sh daemon/test/optimise-roots.scm \
   daemon/test/ensure-path.sh daemon/test/ensure-path.scm \
