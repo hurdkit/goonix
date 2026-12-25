@@ -52,6 +52,7 @@ main = do
   turnProperties
   manyPlacesProperties
   goalSlotProperties
+  arrivalProperties
 
   -- One goal per derivation: two clients ask for the same derivation while the
   -- first is building; the builder runs ONCE and both clients succeed.
@@ -401,6 +402,40 @@ waitLine :: Shared -> Int -> IO ()
 waitLine shared n = atomically $ do
   waiting <- lineLength shared
   unless (waiting == n) retry
+
+-- | Clients which arrive together: one starts the goal, and the other waits for
+-- it.  It is told so, which is when a job gives its slot back, and when the
+-- build fails it builds by itself rather than being given that failure.
+arrivalProperties :: IO ()
+arrivalProperties = do
+  shared <- newShared 2
+  forM_ [1 :: Int .. 2000] $ \n -> do
+    let name = C.pack ("pair-" ++ show n ++ ".drv")
+    go <- newEmptyMVar
+    attempts <- newIORef (0 :: Int)
+    building <- newEmptyMVar
+    told <- newEmptyMVar
+    release <- newEmptyMVar
+    done <- newEmptyMVar
+    -- The first build fails, once the other client waits for it.
+    let build = do
+          earlier <- atomicModifyIORef' attempts (\k -> (k + 1, k))
+          when (earlier == 0) $ do
+            putMVar building ()
+            takeMVar release
+            throwIO (storeError "the first build fails")
+        succeeded :: Either SomeException () -> Bool
+        succeeded = either (const False) (const True)
+    replicateM_ 2 . forkIO $ do
+      readMVar go
+      try (withGoal shared name True (putMVar told ()) build) >>= putMVar done . succeeded
+    putMVar go ()
+    takeMVar building
+    waits <- timeout 1000000 (takeMVar told)
+    check ("who does not start a goal is told that it waits, pair " ++ show n) (waits == Just ())
+    putMVar release ()
+    results <- replicateM 2 (takeMVar done)
+    check ("only who started the goal gets its failure, pair " ++ show n) (length (filter id results) == 1)
 
 -- | Wait in the line until the ticket holds a slot of POOL, as the job of a
 -- client with no limit of its own.

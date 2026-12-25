@@ -422,11 +422,14 @@ withGoal shared derivation mayWait waiting build = do
   case waiter of
     Nothing -> build
     Just w -> do
-      if start then startGoal shared derivation goal build else waiting
+      -- Two clients may both find the goal not yet started.  One of them starts
+      -- it, and the other waits for it as any later client does.
+      started <- if start then startGoal shared derivation goal build else pure False
+      unless started waiting
       -- Wait for the goal; if this client is cancelled (disconnect), detach.
       -- When the last interested client detaches, kill the daemon-owned worker.
       r <- atomically (readTMVar w) `onException` detach goal w
-      finish start r
+      finish started r
   where
     attach goal = do
       waiter <- newEmptyTMVar
@@ -468,11 +471,11 @@ withGoal shared derivation mayWait waiting build = do
       , pool == DownloadPool || mayWait = throwIO exception
       | otherwise = build
 
--- | Fork the daemon-owned worker for a goal, once.  The worker runs the build,
--- records the result, notifies every waiter and removes the goal.  It is not
--- tied to any client's thread, so a client disconnect does not kill it while
--- other clients are still interested.
-startGoal :: Shared -> ByteString -> Goal -> IO () -> IO ()
+-- | Fork the daemon-owned worker for a goal, once, and say whether this call
+-- did.  The worker runs the build, records the result, notifies every waiter
+-- and removes the goal.  It is not tied to any client's thread, so a client
+-- disconnect does not kill it while other clients are still interested.
+startGoal :: Shared -> ByteString -> Goal -> IO () -> IO Bool
 startGoal shared derivation goal build = do
   fork <- atomically $ do
     goals <- readTVar (sharedGoals shared)
@@ -515,3 +518,4 @@ startGoal shared derivation goal build = do
               writeTVar (goalWorker goal) (Just worker)
           | otherwise -> pure ()
         Nothing -> pure ()
+  pure fork
