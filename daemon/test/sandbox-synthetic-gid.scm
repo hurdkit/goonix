@@ -18,7 +18,7 @@
 (%graft? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-                            (search-bootstrap-binary "bash" "x86_64-linux")))
+                            (search-bootstrap-binary "bash" (%current-system))))
 (define tools-drv (package-derivation store %bootstrap-coreutils&co))
 (define tools (derivation->output-path tools-drv))
 (define script

@@ -24,7 +24,8 @@
 ;; connection answers and, when it is gone, prints the exception and
 ;; reads the store database's ValidPaths row -- the registry row that
 ;; valid-path? and query-path-info answer from in both daemons.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (guix base16) (guix base32) (guix base64) (guix config) (guix pki)
              ((guix serialization) #:select (write-file))
              (gcrypt hash) (gcrypt pk-crypto)
@@ -230,7 +231,7 @@ bytevector) for PATH."
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define builder
     (add-text-to-store store "verify-repair-lock-builder.sh"
                        "printf 'repaired %s\\n' \"$case\" > \"$out\"\n"))

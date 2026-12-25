@@ -1,5 +1,6 @@
 ;; A completed build must not be cancelled while its reply is being consumed.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 rdelim) (srfi srfi-34))
 (define (report-failure condition)
   (format (current-error-port) "engine-disconnect completed client failed: ~s~%" condition)
@@ -11,7 +12,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define body (add-text-to-store store "completed-before-close.sh"
   (string-append "printf '%s\\n' $$ > '" fixture "/completed-builder.pid'\n"
                  "printf finished > $out\n")))

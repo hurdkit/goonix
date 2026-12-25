@@ -9,7 +9,8 @@
 ;; call succeeds.  The runner asserts the daemon's /proc/PID/fd count after the
 ;; loop is close to its count before; this file asserts every call succeeds and
 ;; a trivial derivation still builds afterwards.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports) (srfi srfi-1))
 
 (define (assert condition message)
@@ -42,7 +43,7 @@
 ;; A trivial derivation must still build after the loop: on a leaked daemon the
 ;; descriptor table is exhausted and the build fails with EMFILE.
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store store "fd-leak-builder.sh"
     "printf 'ok\\n' > \"$out\"\n"))

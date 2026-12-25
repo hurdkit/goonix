@@ -4,7 +4,8 @@
 ;; of allowedReferences, allowedRequisites, disallowedReferences and
 ;; disallowedRequisites; its output refers to itself and to a text that refers
 ;; to the shell.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (srfi srfi-1) (srfi srfi-34))
 
@@ -26,7 +27,7 @@
 (%graft? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 
 ;; A store path by its syntax that is not valid: the output of a derivation
 ;; that is never built, as %bootstrap-binutils is absent from a store that

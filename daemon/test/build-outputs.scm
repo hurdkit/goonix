@@ -4,7 +4,8 @@
 ;;   Run CASE against the daemon of GUIX_DAEMON_SOCKET; INPUTS is the
 ;;   directory of the archives the builders unpack, USERS "pool" when the
 ;;   daemon has build users, MODE "sandbox" or "direct".  Prints "CASE: pass".
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              ((guix hash) #:select (file-hash*))
              ((gcrypt hash) #:select (sha256))
              (sqlite3)
@@ -25,7 +26,7 @@
 
 (define (bootstrap name)
   (add-to-store store name #t "sha256"
-                (search-bootstrap-binary name "x86_64-linux")))
+                (search-bootstrap-binary name (%current-system))))
 (define shell (bootstrap "bash"))
 (define mkdir (bootstrap "mkdir"))
 (define tar (bootstrap "tar"))

@@ -2,7 +2,8 @@
 ;; outputs, whatever other valid store paths its contents name (see
 ;; unrelated-reference.sh).  The output of each builder below contains the
 ;; file name of a derivation that is in the store but is no input of it.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 textual-ports) (srfi srfi-1))
 
@@ -24,7 +25,7 @@
 (%graft? #f)
 
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 
 ;; A derivation that is never built: its file is valid, its output is not.
 (define unbuilt-script

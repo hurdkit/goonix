@@ -10,7 +10,8 @@
 ;; daemon that gave the signal of goonix in the greeting, and both daemons
 ;; give it.  The connections of this file are opened by that client, so they
 ;; carry its signal; sessions-no-signal.scm is the client without one.
-(use-modules (guix store) (guix serialization) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix serialization) (guix derivations) (guix tests)
              (guix daemon-sessions)
              (gnu packages bootstrap)
              (ice-9 binary-ports) (ice-9 match) (ice-9 textual-ports)
@@ -109,7 +110,7 @@ denotes: a list of (NUMBER CLIENT LOCKS CHILDREN)."
 (define building (connect))
 (define idle (connect))
 (define shell (add-to-store building "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store building "sessions-builder.sh"
     (string-append

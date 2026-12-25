@@ -1,6 +1,7 @@
 ;; Regression: each file name of exportReferencesGraph is checked as a store
 ;; name, as C++ startBuilder does with checkStoreName.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (ice-9 textual-ports)
              (srfi srfi-13)
@@ -14,7 +15,7 @@
 
 (define shell
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 (define item (add-text-to-store store "item" "referred to"))
 

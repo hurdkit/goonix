@@ -1,5 +1,6 @@
 ;; Open two real builders, each with a child, then disconnect without a release.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (srfi srfi-34))
 (define (report-failure condition)
   (format (current-error-port) "engine-disconnect client failed: ~s~%" condition)
@@ -11,7 +12,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f #:max-build-jobs 2)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define (make-drv name)
   (let ((script (add-text-to-store store (string-append name ".sh")
                   (string-append

@@ -10,7 +10,8 @@
 ;; file name to out; it waits for a file of the test from its second run on
 ;; when WAIT is set, and fails from its second run on when FAIL is set.  With
 ;; DETERMINISTIC the count is 0 and out does not name lib.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (rnrs io ports) (ice-9 match) (ice-9 threads)
              (srfi srfi-34))
@@ -53,7 +54,7 @@
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define builder
     (add-text-to-store store "keep-valid-outputs-builder.sh" "\
 # The gate's files are shared by the build users of successive builds.

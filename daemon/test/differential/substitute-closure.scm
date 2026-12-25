@@ -12,7 +12,8 @@
 ;;     signs with the key pair in the directory KEYS; TAG names this run's
 ;;     store items.  CASE is one of a, b, c, d, f, or one of them after "e/"
 ;;     for the same with build-separate-download-slots.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (guix base32) (guix base64) (guix pki)
              ((guix serialization) #:select (write-file))
              (gcrypt hash) (gcrypt pk-crypto)
@@ -148,7 +149,7 @@
 
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define builder
     (add-text-to-store store "substitute-closure-builder.sh"
                        "printf '%s %s\\n' \"$label\" \"$refs\" > \"$out\"\n"))

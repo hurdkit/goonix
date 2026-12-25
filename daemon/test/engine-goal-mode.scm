@@ -3,7 +3,8 @@
 ;; B's check really runs (the builder runs twice), and a non-deterministic builder
 ;; makes B's check fail.  With the pre-fix goal sharing B would attach to A's
 ;; normal goal and "succeed" without checking anything.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (ice-9 rdelim)
              (ice-9 textual-ports) (srfi srfi-1) (srfi srfi-34))
 
@@ -29,7 +30,7 @@
 (define a (open-connection (getenv "GUIX_DAEMON_SOCKET")))
 (set-build-options a #:use-substitutes? #f #:offload? #f #:max-build-jobs 2)
 (define shell (add-to-store a "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 
 ;; A non-deterministic builder: it writes its own PID ($$) to $out, so the second
 ;; build produces a different output.  Only bash builtins are used (the builder

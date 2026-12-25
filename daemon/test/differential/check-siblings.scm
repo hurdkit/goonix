@@ -5,7 +5,8 @@
 ;; Usage: check-siblings.scm TAG CASE
 ;;   Run CASE against the daemon of GUIX_DAEMON_SOCKET, or the default one;
 ;;   TAG names the store items.  CASE is siblings or control.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (rnrs io ports)
              (ice-9 match)
@@ -26,7 +27,7 @@
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define (make label text)
     (let ((builder (add-text-to-store store
                                       (string-append "check-siblings-" label

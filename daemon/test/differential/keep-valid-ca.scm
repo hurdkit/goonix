@@ -7,7 +7,8 @@
 ;; failed (the same, and the second build fails) or direct (out is
 ;; collected, then the resolved derivation that the first build wrote is
 ;; built by its own file name).
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (rnrs io ports) (ice-9 match) (ice-9 regex)
              (srfi srfi-1) (srfi srfi-26) (srfi srfi-34))
@@ -45,7 +46,7 @@
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define builder
     (add-text-to-store store "keep-valid-ca-builder.sh" "\
 # The gate's files are shared by the build users of successive builds.

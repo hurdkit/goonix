@@ -1,6 +1,7 @@
 ;; Two clients of one daemon. Output locks, not a shared scheduler, must
 ;; serialize the builder; the waiter rechecks validity after acquiring it.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 threads) (ice-9 rdelim)
              (ice-9 textual-ports) (srfi srfi-34))
 (define fixture (getenv "HS4_SCHEDULER_FIXTURE"))
@@ -10,7 +11,7 @@
           (list first second))
 (%graft? #f)
 (define shell (add-to-store first "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 (define script
   (add-text-to-store first "two-client-builder.sh"
     (string-append

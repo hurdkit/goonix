@@ -1,11 +1,12 @@
 ;; --max-jobs=0: nothing is built here, but substitutes still arrive.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (gcrypt hash)
              (srfi srfi-1) (srfi srfi-34))
 (define store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 ;; The daemon's own limit stays above zero, so only the client's zero holds its
 ;; builders back.
 (define (client-without-jobs offload?)

@@ -6,7 +6,8 @@
 ;; the marker must show exactly one input build.  On an engine that passes the
 ;; caller's check mode to every job, the input is rebuilt (marker appears twice)
 ;; and this fails.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (ice-9 textual-ports) (srfi srfi-13) (srfi srfi-34))
 
 (define (assert condition message)
@@ -18,7 +19,7 @@
 (set-build-options store #:use-substitutes? #f #:offload? #f)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 ;; The input builder records each run by appending a line to the marker, then
 ;; writes a deterministic output.
 (define input-script

@@ -12,7 +12,8 @@
 ;; Build an output whose content is its own store path (so its NAR contains
 ;; its own hash), then assert its references include its own path.  On the
 ;; pre-fix daemon the self-reference is filtered out and this fails.
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap) (srfi srfi-1))
 
 (define (assert condition message)
@@ -22,7 +23,7 @@
 (set-build-options store #:use-substitutes? #f)
 (%graft? #f)
 (define shell (add-to-store store "bash" #t "sha256"
-               (search-bootstrap-binary "bash" "x86_64-linux")))
+               (search-bootstrap-binary "bash" (%current-system))))
 ;; The builder writes the output path into the output file, so the output's
 ;; NAR contains its own hash (a self-reference).  Bash builtins only: the
 ;; build PATH has no mkdir/ln.

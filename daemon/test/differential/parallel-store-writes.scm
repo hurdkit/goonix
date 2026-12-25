@@ -10,7 +10,8 @@
 ;;     Run CASE against the daemon of GUIX_DAEMON_SOCKET, or the default one,
 ;;     with payloads that it writes to DIRECTORY, served at URL; TAG names the
 ;;     store items.  CASE is parallel or cancel.
-(use-modules (guix store) (guix derivations) (guix monads) (guix download)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix monads) (guix download)
              (guix tests) (gnu packages bootstrap)
              (gcrypt hash)
              (web server) (web request) (web response) (web uri)
@@ -62,7 +63,7 @@
   (%graft? #f)
   (define shell
     (add-to-store store "bash" #t "sha256"
-                  (search-bootstrap-binary "bash" "x86_64-linux")))
+                  (search-bootstrap-binary "bash" (%current-system))))
   (define (store-mode)
     (stat:perms (stat (%store-prefix))))
   ;; Big enough for the deduplication of the store (8 KiB and more).

@@ -2,7 +2,8 @@
 ;; started with the command line of the Guix service.
 ;;
 ;; Usage: root-ci-daemon-options.scm
-(use-modules (guix store) (guix derivations) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             (guix store) (guix derivations) (guix tests)
              (gnu packages bootstrap)
              (rnrs io ports))
 
@@ -12,7 +13,7 @@
 
 (define shell
   (add-to-store store "bash" #t "sha256"
-                (search-bootstrap-binary "bash" "x86_64-linux")))
+                (search-bootstrap-binary "bash" (%current-system))))
 
 (define builder
   (add-text-to-store store "daemon-options-builder.sh"
