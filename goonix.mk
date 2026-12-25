@@ -46,6 +46,7 @@ MODULES +=					\
   gnu/home/services/goonix-secrets.scm
 
 SCM_TESTS +=					\
+  tests/goonix-connect.scm			\
   tests/ca.scm					\
   tests/ca-scan.scm				\
   tests/ca-build.scm				\

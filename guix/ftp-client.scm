@@ -119,7 +119,9 @@ seconds to wait for the connection to succeed."
                (if (>= now end)
                    (raise-error ETIMEDOUT)        ;time is up!
                    (loop (- end now)))))
-            ((() (write) ())
+            ;; goonix: a socket whose connection failed may be in both sets:
+            ;; POSIX counts a pending error as an exceptional condition.
+            ((() (write) _)
              ;; Check for ECONNREFUSED and the likes.
              (fcntl s F_SETFL flags)
              (let ((errno (getsockopt s SOL_SOCKET SO_ERROR)))
