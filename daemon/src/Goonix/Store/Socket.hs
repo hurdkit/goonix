@@ -30,14 +30,15 @@ module Goonix.Store.Socket
 
 import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay, threadWaitReadSTM, threadWaitWriteSTM)
 import Control.Concurrent.MVar (MVar, newMVar, putMVar, takeMVar, withMVar)
-import Control.Concurrent.STM (STM, atomically, orElse)
-import Control.Exception (IOException, catch, finally, throwIO, uninterruptibleMask_)
-import Control.Monad (forever, void, when)
+import Control.Concurrent.STM (STM, atomically, check, orElse, readTVar, registerDelay)
+import Control.Exception (IOException, catch, finally, throwIO, try, uninterruptibleMask_)
+import Control.Monad (forever, unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Foreign.C.String (CString, withCString)
-import Foreign.C.Error (Errno (..), errnoToIOError, getErrno, eAGAIN, ePIPE, eWOULDBLOCK, eINTR)
+import Data.IORef (IORef, readIORef, writeIORef)
+import Foreign.C.Error (Errno (..), errnoToIOError, getErrno, eAGAIN, eBADF, eINTR, eINVAL, eNOTSOCK, eOPNOTSUPP, ePIPE, eWOULDBLOCK)
 import Foreign.C.Types (CInt (..), CUInt (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
@@ -139,23 +140,41 @@ acceptSocket (Socket (Fd fd) _) = do
 -- daemon that has been asked to stop could not leave it before one more
 -- client arrived.  Here the listening socket is non-blocking and the wait is
 -- the runtime's, taken together with @stop@.
-acceptSocketUnless :: STM () -> Socket -> IO (Maybe Socket)
-acceptSocketUnless stop (Socket fd@(Fd raw) _) = do
+--
+-- Only an error which says that the listening socket itself is of no use is
+-- thrown.  Any other one concerns one client, or what this process or the
+-- system is short of for now: it goes to SAY, once until nobody waits any more
+-- (FAILING remembers that), and the next try waits a moment, as the socket
+-- stays readable while there is a client who cannot be taken.
+acceptSocketUnless :: IORef Bool -> (String -> IO ()) -> STM () -> Socket -> IO (Maybe Socket)
+acceptSocketUnless failing say stop (Socket fd@(Fd raw) _) = do
   setFdOption fd NonBlockingRead True
   next
   where
     next = do
       client <- c_accept_ready raw
       if client >= 0
-        then Just <$> clientFromFd (Fd client)
+        then try (clientFromFd (Fd client)) >>= \case
+          Right connection -> pure (Just connection)
+          Left (failure :: IOException) -> closeFd (Fd client) >> again (show failure)
         else if client == noClientWaiting
           then do
+            writeIORef failing False
             (ready, forget) <- threadWaitReadSTM fd
             stopped <- atomically ((True <$ stop) `orElse` (False <$ ready)) `finally` forget
             if stopped then pure Nothing else next
           else do
             errno <- getErrno
-            socketError ("cannot accept client: errno=" ++ show (case errno of Errno number -> number))
+            let failure = show (errnoToIOError "cannot accept a client" errno Nothing Nothing)
+            if errno `elem` [eBADF, eINVAL, eNOTSOCK, eOPNOTSUPP]
+              then socketError failure
+              else again failure
+    again failure = do
+      said <- readIORef failing
+      unless said $ say failure >> writeIORef failing True
+      waited <- registerDelay 100000
+      stopped <- atomically ((True <$ stop) `orElse` (False <$ (readTVar waited >>= check)))
+      if stopped then pure Nothing else next
     noClientWaiting = -2
 
 fromFd :: Fd -> Socket

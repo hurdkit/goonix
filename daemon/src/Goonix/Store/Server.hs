@@ -23,7 +23,7 @@ module Goonix.Store.Server
 
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
 import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
-import Control.Exception (Exception (displayException), Handler (..), IOException, SomeException, bracket, bracket_, catch, catches, finally, fromException, throwIO, toException, try)
+import Control.Exception (Exception (displayException), Handler (..), IOException, SomeAsyncException, SomeException, bracket, bracket_, catch, catches, finally, fromException, handle, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.Either (isRight)
@@ -31,6 +31,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -243,9 +244,12 @@ serveListener config lifecycle listener = do
   -- request, but the shared limit bounds the whole process.
   shared <- newShared (settingInt "build-max-jobs" 1 (configDefaultSettings config))
   let sharedConfig = config { configBuildUsers = users, configSharedScheduler = Just shared }
+  -- Whether the failure to take a client has been said and still holds.
+  failing <- newIORef False
   let stopping = readTVar (lifecycleStopping lifecycle) >>= check
+      sayFailure failure = logLine (C.pack ("guix-daemon: " ++ failure))
       accept = do
-        next <- acceptSocketUnless stopping listener
+        next <- acceptSocketUnless failing sayFailure stopping listener
         case next of
           Nothing -> pure ()
           Just client -> do
@@ -516,7 +520,10 @@ handleClient config session client = do
   credentialId <- pure (maybe 0 id credential)
   let rootName = C.pack (show pid <> "-" <> show (sessionNumber session))
   refused <- newIORef False
-  catch
+  -- Whether the client has had the answer to its greeting, or is about to get
+  -- it from the code which serves it.
+  answered <- newIORef False
+  handle (unserved answered)
     (withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
       bracket (try (openStore (configStore config) (configDatabase config) (configStateDirectory config)))
         (either (\(_ :: StoreError) -> pure ()) closeStore) $ \case
@@ -524,18 +531,27 @@ handleClient config session client = do
           -- is told why.
           Left failure -> do
             report (toException failure)
+            writeIORef answered True
             refuseClient client failure
           Right store -> do
             -- goonix: the records tables are created if absent (HS-11).
             initCaRecords store
+            writeIORef answered True
             catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
                     >>= writeIORef refused) report)
-    report
   -- Here the roots of the session are gone, as with the C++ process.
   dropRest <- readIORef refused
   when dropRest (discardInput client `catch` report)
   where
     report exception = logLine ("guix-daemon: " <> failureText exception)
+    -- What the session needs before it can serve, its temporary roots or the
+    -- tables of records: the client is told what could not be had, as one is
+    -- whose store cannot be opened, and as C++ tells it.
+    unserved answered exception = do
+      report exception
+      had <- readIORef answered
+      unless (had || isJust (fromException exception :: Maybe SomeAsyncException)) $
+        refuseClient client (StoreError (failureText exception) 1) `catch` report
 
 reportOperation :: String -> SomeException -> IO ()
 reportOperation where' exception = logLine
