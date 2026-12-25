@@ -27,6 +27,7 @@ import Data.Bits (xor)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
+import qualified Data.ByteString.Unsafe as BU
 import System.Posix.ByteString (RawFilePath)
 import Data.Word (Word8)
 import Foreign.C.String (CString, withCString)
@@ -85,7 +86,7 @@ hashBytesIO :: HashAlgorithm -> ByteString -> IO ByteString
 hashBytesIO algorithm input = do
   initialize
   len <- checkedDigestLength algorithm
-  BI.create len $ \out -> B.useAsCStringLen input $ \(ptr, size) ->
+  BI.create len $ \out -> withBytes input $ \(ptr, size) ->
     c_hash_buffer (algorithmId algorithm) out (castPtr ptr) (fromIntegral size)
 
 hashFile :: HashAlgorithm -> RawFilePath -> IO Hash
@@ -134,7 +135,15 @@ newHashSink algorithm = do
 
 updateHashSink :: HashSink -> ByteString -> IO ()
 updateHashSink (HashSink _ handle) bytes = withForeignPtr handle $ \ptr ->
-  B.useAsCStringLen bytes $ \(input, len) -> c_md_write ptr (castPtr input) (fromIntegral len)
+  withBytes bytes $ \(input, len) -> c_md_write ptr (castPtr input) (fromIntegral len)
+
+-- | BYTES where they are, for a C function which reads as many as it is told
+-- and keeps no pointer to them.  An empty string may have no address, so it
+-- gets one.
+withBytes :: ByteString -> ((CString, Int) -> IO a) -> IO a
+withBytes bytes
+  | B.null bytes = B.useAsCStringLen bytes
+  | otherwise = BU.unsafeUseAsCStringLen bytes
 
 finishHashSink :: HashSink -> IO Hash
 finishHashSink (HashSink algorithm handle) = withForeignPtr handle $ \ptr -> do
