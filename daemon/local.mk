@@ -292,6 +292,7 @@ EXTRA_DIST += \
   daemon/test/deny-renameat2.c \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
   daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
+  daemon/test/fixed-output-plain.sh daemon/test/fixed-output-plain.scm \
   daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
   daemon/test/platform-mismatch-hook.sh \
   daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \

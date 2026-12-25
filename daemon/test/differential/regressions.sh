@@ -102,6 +102,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
   run sandbox-synthetic-gid bash "$root/daemon/test/sandbox-synthetic-gid.sh"
   run fixed-output-mismatch bash "$root/daemon/test/fixed-output-mismatch.sh"
+  run fixed-output-plain bash "$root/daemon/test/fixed-output-plain.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"

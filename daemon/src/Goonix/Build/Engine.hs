@@ -36,7 +36,7 @@ import Data.Time.Clock.POSIX (POSIXTime)
 import Control.Exception (Exception (displayException), IOException, SomeAsyncException, SomeException, bracket, catch, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent.MVar (MVar)
 import Control.Monad (filterM, foldM, forM, forM_, forever, replicateM_, unless, when)
-import Data.Bits ((.|.))
+import Data.Bits ((.&.), (.|.))
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -2415,8 +2415,10 @@ registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
         built = fromMaybe path (lookup path beside)
     exists <- Files.fileExist built
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-    _ <- canonicaliseAndHash store built
+    -- As C++ registerOutputs, a fixed output is checked as the builder left
+    -- it, before anything else reads it.
     when (not (B.null (outputHash output))) $ verifyFixedOutput trace output path built
+    _ <- canonicaliseAndHash store built
     -- The hash comes with the references, before the files can be replaced
     -- by those of .links (C++ registerOutputs: scanForReferences, then
     -- optimisePath).
@@ -2498,8 +2500,10 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
       let built = fromMaybe path (lookup path beside)
       exists <- Files.fileExist built
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
-      _ <- canonicaliseAndHash store built
+      -- As C++ registerOutputs, a fixed output is checked as the builder left
+      -- it, before anything else reads it.
       when (not (B.null (outputHash out))) $ verifyFixedOutput trace out path built
+      _ <- canonicaliseAndHash store built
       (refs, hash) <- scanReferences built allPaths
       when (deduplicateOnRegistration settings) $ do
         when repairing $ dropDamagedLinks storeDir built
@@ -2618,7 +2622,8 @@ enforceCaReferencePolicy store drv path token finalOutputs references = do
       | output == token = path
       | otherwise = Map.findWithDefault output output finalOutputs
 
--- | C++ registerOutputs: a fixed output must have the declared hash.  On a
+-- | C++ registerOutputs: a fixed output must have the declared hash, and a
+-- flat one is a regular file without execute permission.  On a hash
 -- mismatch the client gets both hashes in a "@ hash-mismatch" trace before
 -- the build fails, as C++ sends them (build.cc, printHash16or32: base16 for
 -- MD5, nix-base32 otherwise); `guix build' prints them from that trace.
@@ -2630,7 +2635,12 @@ verifyFixedOutput trace output path built = do
     _ -> throwIO (storeError ("invalid " ++ C.unpack (C.map toUpperAscii (algorithmName algorithm)) ++ " hash"))
   hash <- if "r:" `B.isPrefixOf` outputHashAlgo output
     then hashNar built
-    else hashFile algorithm built
+    else do
+      -- C++ looks at what is there before it reads it.
+      status <- Files.getSymbolicLinkStatus built
+      unless (Files.isRegularFile status && Files.fileMode status .&. 0o100 == 0) $
+        throwIO (storeError ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file"))
+      hashFile algorithm built
   when (hashDigest hash /= expected) $ do
     let printHash = case algorithm of
           MD5 -> encodeBase16

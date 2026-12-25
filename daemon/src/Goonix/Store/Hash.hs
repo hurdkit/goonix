@@ -21,13 +21,12 @@ module Goonix.Store.Hash
   , finishHashSink
   ) where
 
-import Control.Exception (throwIO)
+import Control.Exception (bracket, throwIO)
 import Control.Monad (when)
 import Data.Bits (xor)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
-import qualified Data.ByteString.Char8 as C
 import System.Posix.ByteString (RawFilePath)
 import Data.Word (Word8)
 import Foreign.C.String (CString, withCString)
@@ -35,7 +34,8 @@ import Foreign.C.Types (CInt (..), CSize (..), CUInt (..))
 import Foreign.ForeignPtr (ForeignPtr, newForeignPtr, withForeignPtr)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr)
-import System.IO (IOMode (ReadMode), withBinaryFile)
+import System.IO (hClose)
+import System.Posix.IO.ByteString (OpenFileFlags (..), OpenMode (ReadOnly), defaultFileFlags, fdToHandle, openFd)
 import Foreign.Storable (peek)
 import System.IO.Unsafe (unsafePerformIO)
 
@@ -90,12 +90,15 @@ hashBytesIO algorithm input = do
     c_hash_buffer (algorithmId algorithm) out (castPtr ptr) (fromIntegral size)
 
 hashFile :: HashAlgorithm -> RawFilePath -> IO Hash
-hashFile algorithm path = withBinaryFile (C.unpack path) ReadMode $ \handle -> do
+hashFile algorithm path = bracket open hClose $ \handle -> do
   sink <- newHashSink algorithm
   let loop = do
         bytes <- B.hGetSome handle 1048576
         if B.null bytes then finishHashSink sink else updateHashSink sink bytes >> loop
   loop
+  where
+    -- A symbolic link is not followed.
+    open = openFd path ReadOnly defaultFileFlags { nofollow = True, cloexec = True } >>= fdToHandle
 
 compressHash :: Int -> ByteString -> ByteString
 compressHash size input = B.pack [foldl xor 0 [B.index input i | i <- [j, j + size .. B.length input - 1]] | j <- [0 .. size - 1]]
