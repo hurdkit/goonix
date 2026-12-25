@@ -294,6 +294,7 @@ EXTRA_DIST += \
   daemon/test/schema-version.sh daemon/test/schema-version.scm \
   daemon/test/homeless-shelter.sh daemon/test/homeless-shelter.scm \
   daemon/test/optimise-roots.sh daemon/test/optimise-roots.scm \
+  daemon/test/ensure-path.sh daemon/test/ensure-path.scm \
   daemon/test/replace-item.sh daemon/test/replace-item/Main.hs \
   daemon/test/deny-renameat2.c \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \

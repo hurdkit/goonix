@@ -863,8 +863,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     drvPath <- readStringSocket client
     output <- readStringSocket client
     checkStorePathStrict store drvPath
-    valid <- isValidPath store drvPath
-    unless valid $ throwIO (storeError ("path `" ++ C.unpack drvPath ++ "' is not valid"))
+    -- C++ derivationFromPath: ensured before it is read.
+    settings <- readIORef settingsRef
+    ensureStorePath config rootFd store settings (buildTrace settings session client) drvPath
     drv <- readDerivationFile drvPath
     path <- realisedOutputPath store drvPath drv output
     writeFrame client stderrLast

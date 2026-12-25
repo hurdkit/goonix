@@ -522,18 +522,25 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
          <> " dependencies couldn't be built")
   runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
--- | C++ LocalStore::ensurePath: a SubstitutionGoal realises the substitute's
--- references before the path itself.  Use the engine's DownloadJob rather than
+-- | C++ LocalStore::ensurePath: a valid path is left as it is, any other is
+-- substituted, a derivation file like any other; nothing is built.  A
+-- SubstitutionGoal realises the substitute's references before the path
+-- itself.  Use the engine's DownloadJob rather than
 -- trySubstitute, which deliberately reports an incomplete closure to callers
 -- that can fall back to building.
 ensureStorePath :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteString -> IO ()
 ensureStorePath config rootFd store settings trace path = do
-  buildThingsWithConfig config rootFd store settings trace [path] Normal
-  -- A DownloadJob without a substituter is not a scheduler failure: an
-  -- ordinary build may realise its inputs and retry.  ensure-path has no such
-  -- fallback, so preserve its protocol error when the goal left PATH invalid.
-  valid <- isValidPath store path
-  unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
+  present <- isValidPath store path
+  unless present $ do
+    -- By the name of its download, not of the path, which would ask for a
+    -- derivation to be built.
+    buildThingsWithConfig config rootFd store settings trace [downloadJobId path] Normal
+    -- A DownloadJob without a substituter is not a scheduler failure: an
+    -- ordinary build may realise its inputs and retry.  ensure-path has no
+    -- such fallback, so preserve its protocol error when the goal left PATH
+    -- invalid.
+    valid <- isValidPath store path
+    unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' does not exist and cannot be created"))
 
 buildThings :: Fd -> Store -> Settings -> [ByteString] -> BuildMode -> IO ()
 buildThings rootFd store settings things mode =
