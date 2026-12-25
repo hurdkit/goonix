@@ -133,6 +133,7 @@ EXTRA_DIST += \
   daemon/test/ca-names.scm daemon/test/ca-names.sh \
   daemon/test/memory-bound.scm daemon/test/memory-bound.sh \
   daemon/test/upload-work.sh \
+  daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
   daemon/test/wanted-outputs-substituter.scm \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \

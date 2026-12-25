@@ -21,6 +21,7 @@ module Goonix.Store.Hash
   , finishHashSink
   ) where
 
+import Control.Concurrent (yield)
 import Control.Exception (throwIO)
 import Control.Monad (when)
 import Data.Bits (xor)
@@ -83,11 +84,22 @@ hashBytes algorithm input = unsafePerformIO (hashBytesIO algorithm input)
 {-# NOINLINE hashBytes #-}
 
 hashBytesIO :: HashAlgorithm -> ByteString -> IO ByteString
-hashBytesIO algorithm input = do
-  initialize
-  len <- checkedDigestLength algorithm
-  BI.create len $ \out -> withBytes input $ \(ptr, size) ->
-    c_hash_buffer (algorithmId algorithm) out (castPtr ptr) (fromIntegral size)
+hashBytesIO algorithm input
+  | B.length input > hashSlice = do
+      sink <- newHashSink algorithm
+      updateHashSink sink input
+      hashDigest <$> finishHashSink sink
+  | otherwise = do
+      initialize
+      len <- checkedDigestLength algorithm
+      BI.create len $ \out -> withBytes input $ \(ptr, size) ->
+        c_hash_buffer (algorithmId algorithm) out (castPtr ptr) (fromIntegral size)
+
+-- | The most which libgcrypt is handed in one call.  It is called unsafe:
+-- until a call returns, it keeps its capability and holds up every collection,
+-- and with a collection every other thread.
+hashSlice :: Int
+hashSlice = 128 * 1024
 
 hashFile :: HashAlgorithm -> RawFilePath -> IO Hash
 hashFile algorithm path = withFileForReading path $ \handle -> do
@@ -134,8 +146,18 @@ newHashSink algorithm = do
         HashSink algorithm <$> newForeignPtr c_md_close pointer
 
 updateHashSink :: HashSink -> ByteString -> IO ()
-updateHashSink (HashSink _ handle) bytes = withForeignPtr handle $ \ptr ->
-  withBytes bytes $ \(input, len) -> c_md_write ptr (castPtr input) (fromIntegral len)
+updateHashSink sink@(HashSink _ handle) bytes
+  | B.length bytes <= hashSlice = write bytes
+  | otherwise = do
+      let (now, later) = B.splitAt hashSlice bytes
+      write now
+      -- Neither the call nor the split need allocate, so that without this
+      -- nothing else would get the capability before the end.
+      yield
+      updateHashSink sink later
+  where
+    write slice = withForeignPtr handle $ \ptr ->
+      withBytes slice $ \(input, len) -> c_md_write ptr (castPtr input) (fromIntegral len)
 
 -- | BYTES where they are, for a C function which reads as many as it is told
 -- and keeps no pointer to them.  An empty string may have no address, so it
