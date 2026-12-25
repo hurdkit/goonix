@@ -107,7 +107,7 @@ import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
-import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
+import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, Selection (..), selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
 import Goonix.Store.Records (BuildRecord (..), chosenOutput, chooseOutput, allChoices, queryRecordsByResolved)
 
 data BuildMode = Normal | Repair | Check deriving (Eq, Show)
@@ -334,10 +334,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- goonixPrepareLocalBuild: a failed selected-output
                             -- fetch falls back to the logical token, never to
                             -- another substitution of the collected path.
-                            resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
+                            resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath ForBuild store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
-                            selected <- selectGoonixOutputs store path resolved
+                            selected <- selectGoonixOutputs (selectionFor jobMode) store path resolved
                             prepared <- prepareLocalCaBuild (traceOutput trace) rootFd store jobMode path selected
                             buildPhaseWith requested path prepared resolvedPath
                           CaBuild -> do
@@ -348,14 +348,14 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- text path is the deriver in the permanent record.
                             resolved <- if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
                               then pure drv
-                              else resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath store)
+                              else resolveDerivation (storeDirectory store) (derivationFromPath store) path drv (realisedOutputPath ForBuild store)
                             resolvedPath <- writeResolvedDerivation settings rootFd store path resolved
                             appendTempRoot rootFd resolvedPath
                             -- C++ resolveGoonixBuild calls selectGoonixOutputs
                             -- before prepareResolvedBuild.  Without this, R has
                             -- valid facts but no adopted choice and the resumed
                             -- unresolved goal rebuilds an already realised input.
-                            selected <- selectGoonixOutputs store path resolved
+                            selected <- selectGoonixOutputs (selectionFor jobMode) store path resolved
                             prepared <- prepareResolvedBuild (traceOutput trace) rootFd store jobMode path selected
                             -- C++ prepareResolvedBuild: a resolved derivation
                             -- whose outputs are all realised is done in normal
@@ -623,7 +623,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
             | path <- Map.elems (decisionOutputs decision), not (null path)])
         CaSubstituteInputs
           | Map.null (inputDrvs drv) -> do
-              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
               prepared <- prepareResolvedBuild (traceOutput trace) rootFd store mode drvPath resolved
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
@@ -647,7 +647,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           if resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
             then buildDerivationNow (config >>= configBuildUsers) config rootFd store settings trace hook mode wanted drvPath
             else do
-              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
               resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
               appendTempRoot rootFd resolvedPath
               prepared <- prepareResolvedCaBuild drvPath resolved
@@ -809,7 +809,7 @@ recordedRealisation rootFd store originalPath drv
   where
     every [] = pure True
     every (output : rest) = do
-      selected <- selectGoonixOutput store originalPath output (resolvedHashOf drv) B.empty False
+      selected <- selectGoonixOutput ForBuild store originalPath output (resolvedHashOf drv) B.empty False
       if B.null selected then pure False else appendTempRoot rootFd selected >> every rest
 
 prepareLocalCaBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
@@ -832,10 +832,20 @@ prepareLocalCaBuild report rootFd store mode originalPath resolved = do
         { environment = foldl (\env (output, out) -> Map.insert output (outputPath out) env)
             (environment tokenised) (Map.toList (outputs tokenised)) }
 
+-- | A --check takes nothing which only a check has made for its choice.
+selectionFor :: BuildMode -> Selection
+selectionFor mode = if mode == Check then ForCheck else ForBuild
+
 prepareResolvedBuild :: (ByteString -> IO ()) -> Fd -> Store -> BuildMode -> ByteString -> Derivation -> IO Derivation
 prepareResolvedBuild report rootFd store mode originalPath resolved = do
   choices <- allChoices (database store) originalPath
   mapM_ (appendTempRoot rootFd . snd) choices
+  -- C++ prepareResolvedBuild: each output's choice is selected before it is
+  -- read.
+  let resolvedHash = resolvedHashOf resolved
+  forM_ (Map.keys (outputs resolved)) $ \name -> do
+    path <- selectGoonixOutput (selectionFor mode) store originalPath name resolvedHash B.empty False
+    unless (B.null path) $ appendTempRoot rootFd path
   selected <- forM (Map.toList (outputs resolved)) $ \(name, out) -> do
     chosen <- chosenOutputForCurrentGraph report store originalPath name
     pure (name, if B.null chosen then out else out { outputPath = chosen })
@@ -891,7 +901,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
        && not (resolvedDerivation (Map.lookup "goonixResolved" (environment drv)))
       then do
-        resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+        resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath ForBuild store)
         resolvedPath <- writeResolvedDerivation settings rootFd store drvPath resolved
         appendTempRoot rootFd resolvedPath
         -- goonix: a --check of a content-addressed derivation rebuilds at the
@@ -910,7 +920,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
                   Map.insert output (outputPath out) env) (environment tokenised) (Map.toList (outputs tokenised)) }
             pure (resolvedPath, synced, drvPath)
           else do
-            selected <- selectGoonixOutputs store drvPath resolved
+            selected <- selectGoonixOutputs (selectionFor mode) store drvPath resolved
             pure (resolvedPath, selected, drvPath)
       else if mode /= Normal
               && goonixAddressed (Map.lookup "goonixAddressing" (environment drv))

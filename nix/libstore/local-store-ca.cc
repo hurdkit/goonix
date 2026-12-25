@@ -335,7 +335,7 @@ PathSet LocalStore::goonixChosenPaths(const Path & unresolved)
    Returns the path this machine now uses, or "" if none is usable. */
 Path LocalStore::selectGoonixOutput(const Path & unresolved,
     const string & output, const string & resolvedHash,
-    const Path & preferred, bool adopt)
+    const Path & preferred, bool adopt, GoonixSelect who)
 {
     Path current = chosenOutput(unresolved, output);
     bool currentValid = !current.empty() && isValidPath(current);
@@ -368,11 +368,19 @@ Path LocalStore::selectGoonixOutput(const Path & unresolved,
         goonixRecords->rechoose(unresolved, output, preferred);
         return preferred;
     }
-    for (auto & record : records)
-        if (isValidPath(record.path)) {
+    for (auto & record : records) {
+        if (who == GoonixSelect::check && record.origin == "local-check")
+            continue;
+        if (!isValidPath(record.path)) continue;
+        if (who != GoonixSelect::question ||
+            std::any_of(records.begin(), records.end(),
+                [&](const BuildRecord & other) {
+                    return other.path == record.path &&
+                        other.origin != "local-check";
+                }))
             goonixRecords->rechoose(unresolved, output, record.path);
-            return record.path;
-        }
+        return record.path;
+    }
     /* Nothing valid: leave any stale choice in place but report none. */
     return "";
 }
@@ -433,7 +441,7 @@ Path LocalStore::addResolvedDerivation(const string & name,
 }
 
 Path LocalStore::realisedOutputPath(const Path & drvPath,
-    const Derivation & drv, const string & output)
+    const Derivation & drv, const string & output, GoonixSelect who)
 {
     auto found = drv.outputs.find(output);
     if (found == drv.outputs.end())
@@ -447,10 +455,13 @@ Path LocalStore::realisedOutputPath(const Path & drvPath,
         return path;
     // goonix: a collected choice can be re-realised from a permanent fact.
     // Resolve against this machine's choices and consult the records for R.
-    Derivation resolved = resolveDerivation(*this, drvPath, drv);
+    Derivation resolved = resolveDerivation(*this, drvPath, drv,
+        [&](const Path & path, const Derivation & input, const string & name) {
+            return realisedOutputPath(path, input, name, who);
+        });
     const string hash = printHash(hashString(htSHA256,
         unparseDerivation(resolved)));
-    Path selected = selectGoonixOutput(drvPath, output, hash, "", false);
+    Path selected = selectGoonixOutput(drvPath, output, hash, "", false, who);
     if (selected.empty())
         throw Error(std::format("derivation output `{}' of `{}' is not realised",
             output, drvPath));

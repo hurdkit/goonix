@@ -153,7 +153,8 @@ bool DerivationGoal::goonixRealiseInputsFirst()
 bool DerivationGoal::goonixResolveInputs()
 {
     if (!goonixAddressed(drv) || resolvedDerivation(drv)) return false;
-    auto resolved = resolveGoonixBuild(worker.store, originalDrvPath, originalDrv);
+    auto resolved = resolveGoonixBuild(worker.store, originalDrvPath,
+        originalDrv, buildMode);
     drv = resolved.drv;
     drvPath = resolved.resolvedPath;
     haveDerivation();

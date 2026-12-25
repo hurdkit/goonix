@@ -23,12 +23,15 @@ static bool goonixPerformOp(unsigned int clientVersion,
     switch (op) {
 
     case wopQueryRealisedOutput: {
-        /* No choice mutation in a query and no client registration.  */
+        /* No client registration.  A question is not a build: it answers with
+           any valid result, but does not make the choice of one which only a
+           check has made, or a later check would compare with it. */
         Path drv = readStorePathStrict(from);
         string output = readString(from);
         startWork();
         Path path = dynamic_cast<LocalStore *>(store.get())
-            ->realisedOutputPath(drv, derivationFromPath(*store, drv), output);
+            ->realisedOutputPath(drv, derivationFromPath(*store, drv), output,
+                LocalStore::GoonixSelect::question);
         stopWork();
         writeString(path, to);
         break;

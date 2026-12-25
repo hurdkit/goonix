@@ -59,7 +59,7 @@ import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
 import Goonix.Store.Path (validateStoreName)
 import Goonix.Store.Ca (assertNotReserved, isReservedStorePath)
-import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuildGraphWithLog, goonixRecordFields)
+import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, Selection (..), queryGoonixBuildGraphWithLog, goonixRecordFields)
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
@@ -856,9 +856,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     writeFrame client stderrLast
     writeSocket client (encodeStrings (substituteURLs settings))
-  -- goonix: resolved-output and signed-record queries (HS-11).  No choice
-  -- mutation in a query and no client registration (C++
-  -- nix-daemon/goonix-operations.inc).
+  -- goonix: resolved-output and signed-record queries (HS-11).  No client
+  -- registration (C++ nix-daemon/goonix-operations.inc).
   82 -> do
     drvPath <- readStringSocket client
     output <- readStringSocket client
@@ -867,7 +866,10 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     settings <- readIORef settingsRef
     ensureStorePath config rootFd store settings (buildTrace settings session client) drvPath
     drv <- readDerivationFile drvPath
-    path <- realisedOutputPath store drvPath drv output
+    -- A question is not a build: it answers with any valid result, but does
+    -- not make the choice of one which only a check has made, or a later
+    -- check would compare with it.
+    path <- realisedOutputPath ForQuestion store drvPath drv output
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   83 -> do

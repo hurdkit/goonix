@@ -42,11 +42,11 @@ GoonixGoalState prepareGoonixGoal(LocalStore & store, const Path & path,
     const Path & originalPath, const Derivation & input,
     const Derivation & original, BuildMode mode, unsigned int repeat);
 GoonixResolvedState resolveGoonixBuild(LocalStore & store,
-    const Path & originalPath, const Derivation & original);
+    const Path & originalPath, const Derivation & original, BuildMode mode);
 bool goonixBuildAlreadyRealised(LocalStore & store, const Path & originalPath,
     const Derivation & drv);
 void selectGoonixOutputs(LocalStore & store, const Path & originalPath,
-    Derivation & drv);
+    Derivation & drv, LocalStore::GoonixSelect who);
 void goonixInputPaths(StoreAPI & store, const Derivation & drv,
     PathSet & inputPaths, PathSet & allPaths);
 

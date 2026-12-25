@@ -44,7 +44,9 @@ GoonixResolvedState prepareResolvedBuild(LocalStore & store,
     bool allRealised = true;
     for (auto & output : drv.outputs) {
         Path selected = store.selectGoonixOutput(originalPath,
-            output.first, resolvedHash, "", false);
+            output.first, resolvedHash, "", false, mode == bmCheck
+                ? LocalStore::GoonixSelect::check
+                : LocalStore::GoonixSelect::build);
         if (!selected.empty()) {
             output.second.path = selected;
             if (mode == bmNormal && store.isValidPath(selected)) {
@@ -124,12 +126,13 @@ GoonixGoalState prepareGoonixGoal(LocalStore & store, const Path & path,
 }
 
 GoonixResolvedState resolveGoonixBuild(LocalStore & store,
-    const Path & originalPath, const Derivation & original)
+    const Path & originalPath, const Derivation & original, BuildMode mode)
 {
     auto resolved = resolveDerivation(store, originalPath, original);
     auto path = writeResolvedDerivation(store, originalPath, resolved);
     store.addTempRoot(path);
-    selectGoonixOutputs(store, originalPath, resolved);
+    selectGoonixOutputs(store, originalPath, resolved, mode == bmCheck
+        ? LocalStore::GoonixSelect::check : LocalStore::GoonixSelect::build);
     return {resolved, path, false};
 }
 
@@ -149,12 +152,12 @@ bool goonixBuildAlreadyRealised(LocalStore & store, const Path & originalPath,
 }
 
 void selectGoonixOutputs(LocalStore & store, const Path & originalPath,
-    Derivation & drv)
+    Derivation & drv, LocalStore::GoonixSelect who)
 {
     const string resolvedHash = printHash(hashString(htSHA256, unparseDerivation(drv)));
     for (auto & output : drv.outputs) {
         Path selected = store.selectGoonixOutput(originalPath,
-            output.first, resolvedHash, "", false);
+            output.first, resolvedHash, "", false, who);
         if (!selected.empty()) drv.outputs[output.first].path = selected;
     }
 }

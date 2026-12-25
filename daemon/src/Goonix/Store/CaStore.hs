@@ -8,6 +8,7 @@ module Goonix.Store.CaStore
   ( initCaRecords
   , chosenOutputForCurrentGraph
   , realisedOutputPath
+  , Selection (..)
   , selectGoonixOutput
   , selectGoonixOutputs
   , writeResolvedDerivation
@@ -108,10 +109,15 @@ chosenOutputForCurrentGraph report store unresolved output = do
               dropChoice (database store) unresolved output
               pure B.empty
 
+-- | C++ GoonixSelect, who takes a choice from the records: a build any valid
+-- result, a check none which only a check has made.  A question answers as a
+-- build would, but does not make such a result the choice.
+data Selection = ForBuild | ForCheck | ForQuestion deriving (Eq, Show)
+
 -- | C++ selectGoonixOutput: keep a valid local choice; else the preferred path
 -- if valid; else the first valid fact; else nothing (a stale choice stays).
-selectGoonixOutput :: Store -> ByteString -> ByteString -> ByteString -> ByteString -> Bool -> IO ByteString
-selectGoonixOutput store unresolved output resolvedHash preferred adopt = do
+selectGoonixOutput :: Selection -> Store -> ByteString -> ByteString -> ByteString -> ByteString -> Bool -> IO ByteString
+selectGoonixOutput selection store unresolved output resolvedHash preferred adopt = do
   current <- chosenOutput (database store) unresolved output
   currentValid <- if B.null current then pure False else isValidPath store current
   records <- queryRecords (database store) resolvedHash output
@@ -131,29 +137,34 @@ selectGoonixOutput store unresolved output resolvedHash preferred adopt = do
           preferredValid <- isValidPath store preferred
           if preferredValid
             then rechooseOutput (database store) unresolved output preferred >> pure preferred
-            else firstValid records
-      | otherwise = firstValid records
-    firstValid [] = pure B.empty
-    firstValid (record:rest) = do
-      valid <- isValidPath store (recordPath record)
-      if valid
-        then rechooseOutput (database store) unresolved output (recordPath record) >> pure (recordPath record)
-        else firstValid rest
+            else firstValid records records
+      | otherwise = firstValid records records
+    firstValid _ [] = pure B.empty
+    firstValid records (record:rest)
+      | selection == ForCheck && recordOrigin record == "local-check" = firstValid records rest
+      | otherwise = do
+          let path = recordPath record
+          valid <- isValidPath store path
+          if not valid then firstValid records rest else do
+            when (selection /= ForQuestion || any (builtAt path) records) $
+              rechooseOutput (database store) unresolved output path
+            pure path
+    builtAt path record = recordPath record == path && recordOrigin record /= "local-check"
 
 -- | C++ selectGoonixOutputs: select each output's realised path into the drv.
-selectGoonixOutputs :: Store -> ByteString -> Derivation -> IO Derivation
-selectGoonixOutputs store originalPath drv = do
+selectGoonixOutputs :: Selection -> Store -> ByteString -> Derivation -> IO Derivation
+selectGoonixOutputs selection store originalPath drv = do
   let resolvedHash = resolvedHashOf drv
   outputs' <- forM (Map.toList (outputs drv)) $ \(output, out) -> do
-    selected <- selectGoonixOutput store originalPath output resolvedHash B.empty False
+    selected <- selectGoonixOutput selection store originalPath output resolvedHash B.empty False
     pure (output, if B.null selected then out else out { outputPath = selected })
   pure drv { outputs = Map.fromList outputs' }
 
 -- | C++ realisedOutputPath: fixed/input outputs name themselves; a CA output
 -- is its valid choice, else re-resolved against this machine's choices and the
 -- permanent facts.
-realisedOutputPath :: Store -> ByteString -> Derivation -> ByteString -> IO ByteString
-realisedOutputPath store drvPath drv output =
+realisedOutputPath :: Selection -> Store -> ByteString -> Derivation -> ByteString -> IO ByteString
+realisedOutputPath selection store drvPath drv output =
   case Map.lookup output (outputs drv) of
     Nothing -> ioError (userError ("derivation has no output `" ++ C.unpack output ++ "'"))
     Just out ->
@@ -165,9 +176,9 @@ realisedOutputPath store drvPath drv output =
           if chosenValid
             then pure chosen
             else do
-              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath selection store)
               let hash = resolvedHashOf resolved
-              selected <- selectGoonixOutput store drvPath output hash B.empty False
+              selected <- selectGoonixOutput selection store drvPath output hash B.empty False
               when (B.null selected) $
                 ioError (userError ("derivation output `" ++ C.unpack output ++ "' of `"
                   ++ C.unpack drvPath ++ "' is not realised"))
@@ -279,7 +290,7 @@ importGoonixGraph rootFd store unresolved offered hints = do
                 when backed $
                   if not (B.null current)
                     then when (hinted /= current) $
-                      selectGoonixOutput store originalPath output hash hinted False >> pure ()
+                      selectGoonixOutput ForBuild store originalPath output hash hinted False >> pure ()
                     else rechooseOutput (database store) originalPath output hinted
   resolve unresolved
   retryBusy $ withTransaction (database store) $ do
