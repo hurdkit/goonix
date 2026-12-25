@@ -45,6 +45,9 @@
 #     waited for the helper with its input open, so only a garbage collection
 #     ended the wait: FAILS pre-fix (the request does not return), PASSES after.
 #     Compiles the daemon sources.
+#   - reference-scan.sh: the search for references finds what the search at
+#     every offset found, which the test keeps: hash parts at every offset
+#     around chunk borders, and overlapping ones.  Compiles References.hs.
 #   - dedup-settings.sh: registration-time deduplication honours
 #     build-deduplicate (compiles Writing/Files against a temp store; FAILS
 #     when identical files are linked despite the setting being off).
@@ -95,6 +98,7 @@ run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
 # These probes compile daemon modules that import the generated Goonix.Config.
 # A --disable-haskell-daemon tree deliberately has no rule for that module.
 if test -f "$root/daemon/src/Goonix/Config.hs"; then
+  run reference-scan bash "$here/reference-scan.sh" "$root"
   run sqlite-contention bash "$here/sqlite-contention.sh" "$root"
   run socket-idle bash "$here/socket-idle.sh" "$root"
   run closed-connection bash "$here/closed-connection.sh" "$root"
