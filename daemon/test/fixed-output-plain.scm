@@ -42,7 +42,8 @@
 (define failures 0)
 
 ;; Build a fixed output of HASH by the shell script TEXT, and see whether it
-;; became valid (EXPECTED is `valid') or the build failed with EXPECTED said.
+;; became valid (EXPECTED is `valid'), or the build failed with EXPECTED said,
+;; or failed at all (EXPECTED is `refused').
 (define (check what name text recursive? hash expected)
   (let* ((script (add-text-to-store store (string-append name ".sh") text))
          (drv (derivation store name shell (list "-e" script)
@@ -59,12 +60,13 @@
                            (set! failure (store-protocol-error-message c))))
                   (build-derivations store (list drv)))))))
          (valid? (valid-path? store out))
-         (ok? (if (eq? expected 'valid)
-                  (and (not failure) valid?)
-                  (and failure (not valid?)
-                       (or (string-contains output expected)
-                           (string-contains failure expected))
-                       #t))))
+         (ok? (case expected
+                ((valid) (and (not failure) valid?))
+                ((refused) (and failure (not valid?)))
+                (else (and failure (not valid?)
+                           (or (string-contains output expected)
+                               (string-contains failure expected))
+                           #t)))))
     (unless ok?
       (set! failures (+ failures 1))
       (display output))
@@ -87,8 +89,10 @@
 (check "a recursive symbolic link" "recursive-link"
        (program "ln" "-s" stand-in "$out") #t link-hash 'valid)
 ;; Last: a daemon which opens it does not come back.
+;; Both daemons refuse this one before they look at what the output declares,
+;; each in its own words.
 (check "a named pipe" "pipe" (program "mkfifo" "$out")
-       #f flat-hash not-plain)
+       #f flat-hash 'refused)
 
 (close-connection store)
 (unless (zero? failures)
