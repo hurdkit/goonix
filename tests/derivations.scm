@@ -564,6 +564,15 @@
                          get-string-all)
                        text))))))
 
+;; goonix: a file on a host outside this machine, for the test below.  The
+;; variables name another one for when the default host does not answer.
+(define %external-url
+  (or (getenv "GUIX_TEST_EXTERNAL_URL")
+      "http://www.gnu.org/licenses/gpl-3.0.txt"))
+(define %external-hash
+  (or (getenv "GUIX_TEST_EXTERNAL_HASH")
+      "11k9nggwk1mgsrkdwgdjz65avrradxlpdgrdkc7ryjgn8jbxqwir"))
+
 (unless (and (network-reachable?) (not builder-network-isolated?))
   (test-skip 1))
 (test-assert "fixed-output derivation, network access, external host"
@@ -572,14 +581,15 @@
                %store
                (string-append (number->string (random (expt 2 64) (%seed))
                                               16)
-                              "-gplv3.txt")
-               '(begin
+                              "-external.txt")
+               `(begin
                   (use-modules (web client)
                                (srfi srfi-11)
                                (rnrs io ports))
 
                   ;; DNS working?
-                  (pk 'addr (getaddrinfo "www.gnu.org" "https"))
+                  (pk 'addr (getaddrinfo ,(uri-host (string->uri %external-url))
+                                         "https"))
 
                   ;; Neutralize 'set-port-encoding!' because
                   ;; guile-bootstrap cannot open iconv descriptors
@@ -589,14 +599,14 @@
                   (let-values (((response body)
                                 ;; Note: www.gnu.org returns 403 when
                                 ;; 'User-Agent' is missing.
-                                (http-get "http://www.gnu.org/licenses/gpl-3.0.txt"
+                                (http-get ,%external-url
                                           #:decode-body? #f
                                           #:headers '((user-agent . "GNU Guile")))))
                     (call-with-output-file %output
                       (lambda (port)
                         (put-bytevector port body)))))
                #:hash-algo 'sha256
-               #:hash (base32 "11k9nggwk1mgsrkdwgdjz65avrradxlpdgrdkc7ryjgn8jbxqwir"))))
+               #:hash (nix-base32-string->bytevector %external-hash))))
     (build-derivations %store (list drv))))
 
 (test-assert "derivation with a fixed-output input"
