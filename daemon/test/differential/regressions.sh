@@ -116,6 +116,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run request-errors bash "$root/daemon/test/request-errors.sh"
   run accept-backlog bash "$root/daemon/test/accept-backlog.sh"
   run accept-errors bash "$root/daemon/test/accept-errors.sh"
+  run file-limit bash "$root/daemon/test/file-limit.sh"
   run own-failures bash "$root/daemon/test/own-failures.sh"
   run processes-unseen bash "$root/daemon/test/processes-unseen.sh"
   run client-profile bash "$root/daemon/test/client-profile.sh"

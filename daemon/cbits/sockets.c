@@ -8,7 +8,6 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <netdb.h>
-#include <sys/select.h>
 #include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -133,22 +132,6 @@ static int goonix_accept_cloexec(int fd) {
   if (fcntl(client, F_SETFD, FD_CLOEXEC) < 0) { close(client); return -1; }
   return client;
 #endif
-}
-
-int goonix_accept(int fd) {
-  for (;;) {
-    int client = goonix_accept_cloexec(fd);
-    if (client >= 0) return client;
-    if (errno == EINTR) continue;
-    if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
-    fd_set readfds;
-    FD_ZERO(&readfds);
-    FD_SET(fd, &readfds);
-    int ready;
-    do { ready = select(fd + 1, &readfds, NULL, NULL, NULL); }
-    while (ready < 0 && errno == EINTR);
-    if (ready < 0) return -1;
-  }
 }
 
 /* Whether ERROR says that descriptors or memory are short, and no client

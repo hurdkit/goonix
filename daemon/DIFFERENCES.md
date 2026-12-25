@@ -131,6 +131,13 @@ refused. A second client then gives no signal in its greeting: for both
 daemons it is refused the operation as one that does not exist, the
 connection it asked on is ended, and it is served what upstream has.
 
+Because one process serves every client (inventory 1.1), with the
+descriptors of all of them, it raises its own soft limit on open files to the
+hard one at start-up, but to no more than 65536, and serves only as many
+clients at once as that leaves room for; the others wait. Builders, builtins
+and the sandbox get the limit the daemon was started with, as they see it
+under C++; the helpers which the daemon starts for itself keep the raised one.
+
 Because it is one process, the daemon also creates the store and state
 directories once at start-up (`initialiseState`) rather than per client as the
 C++ `LocalStore` constructor does on each connection (inventory 1.1). The

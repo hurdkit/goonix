@@ -1,6 +1,7 @@
 /* goonix: descriptor wiring for exec-only helper processes. */
 #define _GNU_SOURCE
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -26,6 +27,32 @@
 #define SYS_close_range __NR_close_range
 #endif
 #endif
+
+/* One process serves every client here, where C++ forks one for each, so the
+   daemon raises its own limit on open files to the hard one, but to no more
+   than FILES_CAP: where there is no close_range, a child closes one number
+   after the other up to the limit.  What a build runs gets the old limit back
+   between fork and exec: it is to see what it sees under C++. */
+#define FILES_CAP 65536
+static struct rlimit files_at_start;
+static int files_raised;
+
+void goonix_raise_file_limit(void)
+{
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return;
+  rlim_t wanted = limit.rlim_max < FILES_CAP ? limit.rlim_max : FILES_CAP;
+  if (limit.rlim_cur >= wanted) return;
+  files_at_start = limit;
+  limit.rlim_cur = wanted;
+  files_raised = setrlimit(RLIMIT_NOFILE, &limit) == 0;
+}
+
+/* In the child, once what it is not to have is closed. */
+static void builder_file_limit(void)
+{
+  if (files_raised) (void)setrlimit(RLIMIT_NOFILE, &files_at_start);
+}
 
 /* C++ closeMostFDs (nix/libutil/util.cc).  Builders may be spawned by
    different Haskell threads while another build owns its log pipe.  An
@@ -596,6 +623,7 @@ int goonix_spawn_sandbox(const char *program, const char *plan,
     if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
     if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
     close_builder_fds_but(report[1], max_fd);
+    builder_file_limit();
     builder_signals();
     execve(program, argv, envp);
     fail_child(report[1], step_exec);
@@ -775,6 +803,7 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
         dup2(output_fd, STDERR_FILENO) < 0)
       _exit(2);
     close_builder_fds_but(-1, max_fd);
+    builder_file_limit();
     if (geteuid() == 0) {
       if (build_uid == (uid_t)-1 || build_gid == (gid_t)-1 || build_uid == 0)
         _exit(2);
@@ -861,6 +890,7 @@ int goonix_spawn_builtin(const char *program, const char *store,
     if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
     if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
     close_builder_fds_but(report[1], max_fd);
+    builder_file_limit();
     if (work_dir && chdir(work_dir) < 0) fail_child(report[1], step_chdir);
     if (drop_ids) {
       if (setgroups((size_t)ngroups, groups) < 0)

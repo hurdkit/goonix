@@ -11,7 +11,6 @@ module Goonix.Store.Socket
   ( Socket
   , listenUnix
   , listenTcp
-  , acceptSocket
   , acceptSocketUnless
   , awaitClient
   , fromFd
@@ -93,7 +92,6 @@ await socket@(Socket fd _) interest =
 foreign import ccall unsafe "goonix_listen_unix" c_listen_unix :: CString -> IO CInt
 foreign import ccall unsafe "goonix_socket_errno" c_socket_errno :: IO CInt
 foreign import ccall safe "goonix_listen_tcp" c_listen_tcp :: CString -> CString -> IO CInt
-foreign import ccall safe "goonix_accept" c_accept :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_accept_ready" c_accept_ready :: CInt -> IO CInt
 foreign import ccall unsafe "goonix_peer_uid" c_peer_uid :: CInt -> Ptr CUInt -> IO CInt
 foreign import ccall unsafe "goonix_peer_gid" c_peer_gid :: CInt -> Ptr CUInt -> IO CInt
@@ -128,16 +126,8 @@ listenTcp host service = (\fd -> Socket (Fd fd) Nothing) <$> withCString host (\
   fd <- c_listen_tcp host' service'
   if fd < 0 then socketError "cannot bind/listen on TCP socket" else pure fd)
 
-acceptSocket :: Socket -> IO Socket
-acceptSocket (Socket (Fd fd) _) = do
-  client <- c_accept fd
-  if client < 0 then do
-    errno <- getErrno
-    socketError ("cannot accept client: errno=" ++ show (case errno of Errno number -> number))
-    else clientFromFd (Fd client)
-
 -- | Accept the next client, or return 'Nothing' as soon as @stop@ succeeds.
--- 'acceptSocket' sits in a foreign call that nothing can interrupt, so a
+-- A blocking accept sits in a foreign call that nothing can interrupt, so a
 -- daemon that has been asked to stop could not leave it before one more
 -- client arrived.  Here the listening socket is non-blocking and the wait is
 -- the runtime's, taken together with @stop@.

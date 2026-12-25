@@ -39,8 +39,9 @@ export XDG_CACHE_HOME="$fixture/cache"
 export ACCEPT_FIXTURE="$fixture" ACCEPT_LIMIT=64
 # Each capability of the runtime holds descriptors of its own: a fixed number
 # of them, so that the limit leaves the same room on every machine.
+# Both the limit and the hard one, or the daemon would raise it.
 GHCRTS=-N2 goonix_start_capped "$root/pre-inst-env" bash -c \
-  'ulimit -S -n "$0" && echo $$ >"$1" && shift && exec "$@"' \
+  'ulimit -n "$0" && echo $$ >"$1" && shift && exec "$@"' \
   "$ACCEPT_LIMIT" "$fixture/daemon.pid" "$daemon" --disable-chroot \
   --no-offload --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
