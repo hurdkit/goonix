@@ -8,7 +8,7 @@
 -- cause one build (the second attaches to the first's goal).
 module Main (main) where
 
-import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Concurrent (forkIO, forkIOWithUnmask, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, newMVar, modifyMVar_, readMVar, tryPutMVar, withMVar)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
 import Control.Exception (SomeException, throwIO, try, finally, mask, mask_)
@@ -53,6 +53,7 @@ main = do
   manyPlacesProperties
   goalSlotProperties
   arrivalProperties
+  killedProperties
 
   -- One goal per derivation: two clients ask for the same derivation while the
   -- first is building; the builder runs ONCE and both clients succeed.
@@ -436,6 +437,54 @@ arrivalProperties = do
     putMVar release ()
     results <- replicateM 2 (takeMVar done)
     check ("only who started the goal gets its failure, pair " ++ show n) (length (filter id results) == 1)
+
+-- | A client may go at any moment.  Whatever it was doing then, it takes its
+-- interest in the goal with it: when the last has gone no worker is left, and a
+-- later client gets the derivation built.
+killedProperties :: IO ()
+killedProperties = do
+  shared <- newShared 2
+  release <- newTVarIO False
+  seed <- newIORef (1 :: Int)
+  let hold = atomically (readTVar release >>= \yes -> unless yes retry)
+      client name waiting build = do
+        gone <- newEmptyMVar
+        thread <- mask_ $ forkIOWithUnmask $ \unmask ->
+          unmask (withGoal shared name True waiting build) `finally` putMVar gone ()
+        pure (thread, gone)
+      kill (thread, gone) = killThread thread >> takeMVar gone
+      nothingLeft what name = do
+        ended <- timeout 1000000 (atomically (goalWorkers shared >>= \n -> unless (n == 0) retry))
+        check ("no worker is left, " ++ what) (ended == Just ())
+        built <- timeout 1000000 (withGoal shared name True (pure ()) (pure ()))
+        check ("a later client gets it built, " ++ what) (built == Just ())
+      -- Wait for a moment of up to LIMIT nanoseconds, without giving way.
+      pause limit = do
+        ns <- atomicModifyIORef' seed (\x -> (x * 1103515245 + 12345, (x `div` 65536) `mod` limit))
+        begun <- getMonotonicTimeNSec
+        let spin = getMonotonicTimeNSec >>= \now -> when (now - begun < fromIntegral ns) spin
+        spin
+  -- One which goes while it is still being told that it waits.
+  building <- newEmptyMVar
+  telling <- newEmptyMVar
+  starter <- client "killed.drv" (pure ()) (putMVar building () >> hold)
+  takeMVar building
+  second <- client "killed.drv" (putMVar telling () >> hold) hold
+  takeMVar telling
+  kill second
+  kill starter
+  nothingLeft "one killed while told to wait" "killed.drv"
+  -- Two which go at whatever moment.
+  forM_ [1 :: Int .. 5000] $ \n -> do
+    let name = C.pack ("killed-" ++ show n ++ ".drv")
+    one <- client name (pure ()) hold
+    two <- client name (pure ()) hold
+    pause 20000
+    kill one
+    pause 5000
+    kill two
+    nothingLeft ("round " ++ show n) name
+  atomically (writeTVar release True)
 
 -- | Wait in the line until the ticket holds a slot of POOL, as the job of a
 -- client with no limit of its own.

@@ -52,7 +52,7 @@ import Control.Concurrent (forkIOWithUnmask, killThread, ThreadId)
 import Control.Concurrent.STM
   ( STM, TVar, TMVar, atomically, newTVarIO, newEmptyTMVarIO, newTVar, newEmptyTMVar
   , readTVar, writeTVar, modifyTVar', throwSTM, putTMVar, readTMVar )
-import Control.Exception (Exception, SomeException, fromException, throwIO, try, onException, finally, bracket_, mask_)
+import Control.Exception (Exception, SomeException, fromException, throwIO, try, onException, finally, bracket_, mask, mask_)
 import Control.Monad (forM_, unless, when)
 import Data.ByteString (ByteString)
 import Data.List (sortOn)
@@ -401,7 +401,7 @@ noBuildSlots = "unable to start any build; either increase `--max-jobs' or enabl
 -- MAYWAIT says whether this client's job may wait for a build slot: one of a
 -- client with no build slots may not, and finds that out for itself.
 withGoal :: Shared -> ByteString -> Bool -> IO () -> IO () -> IO ()
-withGoal shared derivation mayWait waiting build = do
+withGoal shared derivation mayWait waiting build = mask $ \restore -> do
   (waiter, goal, start) <- atomically $ do
     goals <- readTVar (sharedGoals shared)
     case Map.lookup derivation goals of
@@ -420,16 +420,20 @@ withGoal shared derivation mayWait waiting build = do
         w <- attach goal
         pure (Just w, goal, True)
   case waiter of
-    Nothing -> build
+    Nothing -> restore build
     Just w -> do
-      -- Two clients may both find the goal not yet started.  One of them starts
-      -- it, and the other waits for it as any later client does.
-      started <- if start then startGoal shared derivation goal build else pure False
-      unless started waiting
-      -- Wait for the goal; if this client is cancelled (disconnect), detach.
-      -- When the last interested client detaches, kill the daemon-owned worker.
-      r <- atomically (readTMVar w) `onException` detach goal w
-      finish started r
+      -- Masked from attaching to waiting, so that a client which is cancelled
+      -- (disconnect) at any point of it detaches, and a goal which is marked
+      -- started has its worker.  When the last interested client detaches, the
+      -- daemon-owned worker is killed.
+      (started, r) <- (`onException` detach goal w) $ do
+        -- Two clients may both find the goal not yet started.  One of them
+        -- starts it, and the other waits for it as any later client does.
+        started <- if start then startGoal shared derivation goal build else pure False
+        unless started (restore waiting)
+        r <- restore (atomically (readTMVar w))
+        pure (started, r)
+      restore (finish started r)
   where
     attach goal = do
       waiter <- newEmptyTMVar
@@ -474,7 +478,8 @@ withGoal shared derivation mayWait waiting build = do
 -- | Fork the daemon-owned worker for a goal, once, and say whether this call
 -- did.  The worker runs the build, records the result, notifies every waiter
 -- and removes the goal.  It is not tied to any client's thread, so a client
--- disconnect does not kill it while other clients are still interested.
+-- disconnect does not kill it while other clients are still interested.  It is
+-- called masked: who marks the goal started also forks and records its worker.
 startGoal :: Shared -> ByteString -> Goal -> IO () -> IO Bool
 startGoal shared derivation goal build = do
   fork <- atomically $ do
