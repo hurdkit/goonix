@@ -3,7 +3,8 @@
 (use-modules (guix store) (guix derivations) (guix tests)
              ((gcrypt hash) #:select (sha256))
              (gnu packages bootstrap)
-             ((guix ca records) #:select (build-graph-records))
+             ((guix ca records)
+              #:select (build-graph-records build-graph-expression))
              (rnrs bytevectors)
              (ice-9 match)
              (ice-9 textual-ports)
@@ -320,5 +321,185 @@
                                             (string-append " is `" built "' ")))))
                             lines)))))
          '("first" "second"))))))
+
+;; Every record of DRV's build graph: (hash derivation output path . rest).
+;; A daemon gives those of a content derivation only once it has a choice.
+(define (records drv)
+  (with-connection
+   (lambda (store)
+     (build-graph-records store (derivation-file-name drv)))))
+
+;; The paths which the build graph of DRV names as its choices.  The query
+;; makes none and repairs none.
+(define (named-choices drv)
+  (let ((file (derivation-file-name drv)))
+    (with-connection
+     (lambda (store)
+       (match (build-graph-expression store file)
+         (('goonix-records 1 _ ... ('choices triples))
+          (filter-map (match-lambda
+                        ((derivation _ path)
+                         (and (string=? derivation file) path)))
+                      triples)))))))
+
+;; The text of a builder whose output is the word of the file NAME.value.
+(define (saying name)
+  (string-append "read -r word < " signal "/" name
+                 ".value; echo $word > $out\n"))
+
+(define (say name word)
+  (call-with-output-file (string-append signal "/" name ".value")
+    (lambda (port) (format port "~a~%" word))))
+
+;; Check DRV: it has to succeed and to say that it differs from PATH.
+(define (check/against what drv path)
+  (call-with-values (lambda () (check/lines drv))
+    (lambda (answer lines)
+      (for-each (lambda (line)
+                  (when (says-not-reproducible? line)
+                    (format #t "~a~%" line)))
+                lines)
+      (expect (string-append what ": succeeds") (eq? #t answer))
+      (expect (string-append what ": differs from what was built")
+              (any (lambda (line)
+                     (and (says-not-reproducible? line)
+                          (->bool (string-contains
+                                   line (string-append " is `" path "' ")))))
+                   lines)))))
+
+(scenario "resolved, served after a check"
+  (lambda ()
+    (let* ((input (make-content "check-ca-served-input"))
+           (drv (make-content "check-ca-served" #:inputs (list input))))
+      (expect "served: built first" (eq? #t (realise drv)))
+      (let ((built (chosen drv))
+            (by-itself (resolved drv)))
+        (expect "served: no records before the check"
+                (null? (records by-itself)))
+        (expect "served: the check succeeds" (eq? #t (check by-itself)))
+        (expect "served: then they name what was built"
+                (member built (map fourth (records by-itself))))))))
+
+(scenario "resolved, built again"
+  (lambda ()
+    (let* ((input (make-content "check-ca-again-input"))
+           (drv (make-content "check-ca-again" #:inputs (list input)
+                              #:text (saying "check-ca-again"))))
+      (say "check-ca-again" "one")
+      (expect "built again: built first" (eq? #t (realise drv)))
+      (let ((old (chosen drv)))
+        (delete old)
+        (say "check-ca-again" "two")
+        (expect "built again: built once more" (eq? #t (realise drv)))
+        (let ((new (chosen drv))
+              (by-itself (resolved drv)))
+          (expect "built again: another result" (not (string=? old new)))
+          ;; The builder gives what was collected, not what is used now.
+          (say "check-ca-again" "one")
+          (check/against "built again, checked" by-itself new))))))
+
+;; A check after what was built has been collected, and once more: the first
+;; one's own result is there then, and is not what was built.  TARGET takes
+;; the derivation, once built, to the one to check.
+(define (checked-twice what name target inputs?)
+  (scenario what
+    (lambda ()
+      (let ((drv (make-content
+                  name
+                  #:inputs (if inputs?
+                               (list (make-content
+                                      (string-append name "-input")))
+                               '())
+                  #:text (saying name))))
+        (say name "one")
+        (expect (string-append what ": built first") (eq? #t (realise drv)))
+        (let ((built (chosen drv))
+              (checked (target drv)))
+          (delete built)
+          (say name "two")
+          (check/against (string-append what ", first check") checked built)
+          (check/against (string-append what ", second check")
+                         checked built)
+          (expect (string-append what ": no check's result is the choice")
+                  (every (lambda (path) (string=? path built))
+                         (named-choices checked))))))))
+
+(checked-twice "collected" "check-ca-twice" (lambda (drv) drv) #t)
+(checked-twice "collected, no inputs" "check-ca-twice-alone"
+               (lambda (drv) drv) #f)
+(checked-twice "collected, resolved" "check-ca-twice-resolved" resolved #t)
+
+;; A build takes any valid result, a check's too, once what it had chosen is
+;; collected, and a later check compares with what the build took.
+(define (built-after-check what name inputs?)
+  (scenario what
+    (lambda ()
+      (let ((drv (make-content
+                  name
+                  #:inputs (if inputs?
+                               (list (make-content
+                                      (string-append name "-input")))
+                               '())
+                  #:text (saying name))))
+        (say name "one")
+        (expect (string-append what ": built first") (eq? #t (realise drv)))
+        (let ((built (chosen drv)))
+          (delete built)
+          (say name "two")
+          (check/against (string-append what ", checked") drv built)
+          (expect (string-append what ": built again") (eq? #t (realise drv)))
+          (expect (string-append what ": without running the builder")
+                  (= 2 (runs name)))
+          (let ((taken (chosen drv)))
+            (expect (string-append what ": the check's result is taken")
+                    (and (not (string=? taken built)) (valid? taken)))
+            (say name "three")
+            (check/against (string-append what ", checked after") drv
+                           taken)))))))
+
+(built-after-check "build after a check" "check-ca-taken" #t)
+(built-after-check "build after a check, no inputs" "check-ca-taken-alone" #f)
+
+;; Asking for the output is neither: it must not make a check's result what
+;; the next check compares with.
+(scenario "asked between two checks"
+  (lambda ()
+    (let ((drv (make-content "check-ca-asked"
+                             #:inputs (list (make-content
+                                             "check-ca-asked-input"))
+                             #:text (saying "check-ca-asked"))))
+      (say "check-ca-asked" "one")
+      (expect "asked: built first" (eq? #t (realise drv)))
+      (let ((built (chosen drv)))
+        (delete built)
+        (say "check-ca-asked" "two")
+        (check/against "asked, first check" drv built)
+        (expect "asked: the check has left the choice"
+                (equal? (named-choices drv) (list built)))
+        (expect "asked: the answer is the check's result"
+                (not (string=? (chosen drv) built)))
+        (expect "asked: which is not made the choice"
+                (every (lambda (path) (string=? path built))
+                       (named-choices drv)))
+        (check/against "asked, second check" drv built)))))
+
+;; A question goes down to the inputs it has to resolve, and is none there
+;; either.
+(scenario "asked one level down"
+  (lambda ()
+    (let* ((input (make-content "check-ca-below-input"
+                                #:text (saying "check-ca-below-input")))
+           (drv (make-content "check-ca-below" #:inputs (list input))))
+      (say "check-ca-below-input" "one")
+      (expect "below: built first" (eq? #t (realise drv)))
+      (let ((built (chosen input)))
+        (delete (chosen drv))
+        (delete built)
+        (say "check-ca-below-input" "two")
+        (check/against "below, first check" input built)
+        ;; It has to resolve the input, and there is nothing to answer.
+        (expect "below: the derivation has no valid output"
+                (not (false-if-exception (chosen drv))))
+        (check/against "below, second check" input built)))))
 
 (exit (if (zero? failures) 0 1))
