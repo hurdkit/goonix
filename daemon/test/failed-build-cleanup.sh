@@ -13,11 +13,10 @@ test -x "$root/scripts/guix" || {
   echo 'FAIL: build-tree Guix client is unavailable: scripts/guix' >&2
   exit 1
 }
-# The clients use --no-auto-compile.  Require the same complete, current
-# compiled module set as the other daemon gates; otherwise Guix interprets
-# package modules instead of exercising the built client's semantics.
-. "$root/goonix-ca6/gate-lib.sh"
-goonix_gate_require_compiled "$root"
+# The clients use --no-auto-compile.  Require a complete, current set of
+# compiled modules; otherwise Guix interprets package modules instead of
+# exercising the built client's semantics.
+goonix_require_compiled "$root"
 fixture=$(mktemp -d /tmp/goonix-failed-build-cleanup.XXXXXX)
 out=$fixture/results
 mkdir -p "$out"
