@@ -3,6 +3,7 @@
 # what it holds.  The C++ daemon is the reference; both daemons must pass.
 #
 # Usage: import-unsigned.sh [DAEMON] [FIXTURE]
+# Against the C++ daemon: IMPORT_HUGE_LENGTH=0 (see the .scm file).
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$root/daemon/test/lib.sh"

@@ -1,6 +1,7 @@
 ;; An archive without a signature is imported only if the store path it names
-;; follows from what it holds.  The C++ daemon is the reference and both
-;; daemons must pass.  Each case is printed; the script fails at the end if one
+;; follows from what it holds, and only if it is well formed: among other
+;; things, what fills a string or a file to a multiple of 8 bytes is zero.
+;; The C++ daemon is the reference and both daemons must pass.  Each case is printed; the script fails at the end if one
 ;; of them failed.
 (use-modules (guix store)
              (gcrypt hash)
@@ -25,17 +26,29 @@
     (bytevector-u64-set! bv 0 n (endianness little))
     bv))
 
-(define (str s)
-  "S as the protocol and archives write a string."
+(define* (str s #:optional (fill 0))
+  "S as the protocol and archives write a string; a file's contents are
+written the same way.  FILL fills it to a multiple of 8 bytes."
   (let ((data (string->utf8 s)))
     (bytes (int (bytevector-length data))
            data
-           (make-bytevector (modulo (- (bytevector-length data)) 8) 0))))
+           (make-bytevector (modulo (- (bytevector-length data)) 8) fill))))
 
-(define* (regular contents #:key executable?)
+(define* (regular contents #:key executable? (fill 0))
   (bytes (str "(") (str "type") (str "regular")
          (if executable? (bytes (str "executable") (str "")) (make-bytevector 0))
-         (str "contents") (str contents)
+         (str "contents") (str contents fill)
+         (str ")")))
+
+(define* (symlink-node target #:key (fill 0))
+  (bytes (str "(") (str "type") (str "symlink")
+         (str "target") (str target fill)
+         (str ")")))
+
+(define* (directory name node #:key (fill 0))
+  (bytes (str "(") (str "type") (str "directory")
+         (str "entry") (str "(") (str "name") (str name fill)
+         (str "node") node (str ")")
          (str ")")))
 
 (define (archive node)
@@ -112,6 +125,48 @@
 (let ((nar (archive (regular "probe" #:executable? #t))))
   (accepted "an executable recursive item"
             (recursive-path "recursive-executable" nar) nar))
+
+;;; Bytes which fill up to 8 are zero, in contents as in strings and names.
+
+(define (recursive-item what name nar check)
+  (check what (recursive-path name nar) nar))
+
+(define (well-formed what name nar)
+  (recursive-item what name nar accepted))
+
+(define (badly-filled what name nar)
+  (recursive-item what name nar
+                  (lambda (what path nar)
+                    (refused what path nar "padding"))))
+
+(refused "a text item with filled contents" (text-path "text-filled" "probe")
+         (archive (regular "probe" #:fill 1)) "padding")
+(refused "a flat item with filled contents" (flat-path "flat-filled" "probe")
+         (archive (regular "probe" #:fill 1)) "padding")
+(badly-filled "a recursive item with filled contents" "recursive-filled"
+              (archive (regular "probe" #:fill 1)))
+
+(well-formed "a directory" "directory-plain"
+             (archive (directory "a" (regular "probe"))))
+(badly-filled "a directory with a filled name" "directory-filled"
+              (archive (directory "a" (regular "probe") #:fill 1)))
+(well-formed "a symbolic link" "symlink-plain"
+             (archive (symlink-node "target")))
+(badly-filled "a symbolic link with a filled target" "symlink-filled"
+              (archive (symlink-node "target" #:fill 1)))
+(badly-filled "an item with a filled tag" "tag-filled"
+              (archive (bytes (str "(") (str "type" 1) (str "regular")
+                              (str "contents") (str "probe") (str ")"))))
+
+;; A length so large that it and what would fill it cannot be counted.
+;; IMPORT_HUGE_LENGTH=0 leaves it out: the C++ daemon reserves the declared
+;; length on disk before it reads, and refuses there in other words.
+(unless (equal? (getenv "IMPORT_HUGE_LENGTH") "0")
+  (let ((nar (archive (bytes (str "(") (str "type") (str "regular")
+                             (str "contents") (int (- (expt 2 63) 1))
+                             (str ")")))))
+    (refused "a length which cannot be filled up" (recursive-path "length" nar)
+             nar "too large")))
 
 (format #t "~a failures~%" failures)
 (exit (if (zero? failures) 0 1))

@@ -251,8 +251,11 @@ readNar consume string = do
           size <- case decodeWord64 lengthBytes of
             Left message -> throwIO (StoreError message 1)
             Right value -> pure value
-          when (size > fromIntegral (maxBound :: Int)) (throwIO (storeError "NAR contents are too large"))
+          -- The length and what fills it up to 8 bytes must be countable.
+          when (size > fromIntegral (maxBound - 8 :: Int)) (throwIO (storeError "NAR contents are too large"))
           contents <- consume (fromIntegral size + paddingLength (fromIntegral size))
+          -- C++ parseContents ends with readPadding.
+          when (B.any (/= 0) (B.drop (fromIntegral size) contents)) (throwIO (storeError "non-zero padding"))
           close <- tagged ")"
           let value = B.take (fromIntegral size) contents
           pure (encodeString executableTag <> encodeString tag <> lengthBytes <> contents <> close, Regular (not (B.null executableBytes)) value)
