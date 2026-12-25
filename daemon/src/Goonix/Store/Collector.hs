@@ -9,6 +9,7 @@ module Goonix.Store.Collector
   , deleteSpecificPaths
   , verifyStorePaths
   , busyItems
+  , invalidEntries
   ) where
 
 import Control.Exception (Exception, IOException, SomeException, finally, handle, mask_, throwIO, try)
@@ -20,6 +21,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (partition)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
@@ -67,6 +69,27 @@ busyItems store = do
     ExitFailure code -> throwIO (storeError ("program `" ++ program ++ "' "
       ++ if code < 0 then "failed due to signal " ++ show (negate code)
          else "failed with exit code " ++ show code))
+
+-- | The entries of the store directory which are not VALID items, as C++
+-- collectGarbage meets them when it lists: first those which a temporary root
+-- names, which are live, then the others, which are dead.  The lock file and
+-- the build directory of a path with a temporary root, which is being made,
+-- are neither (isActiveTempFile).  TEMPORARY are the temporary roots of the
+-- others, REQUESTER the asking connection's.
+invalidEntries :: [ByteString] -> Store -> ByteString -> [ByteString] -> IO ([ByteString], [ByteString])
+invalidEntries temporary store requester valid = do
+  names <- directoryEntries (storeDirectory store)
+  announced <- announcedRoots (gcPathOf store) requester
+  let held = Set.fromList (temporary ++ announced)
+      items = Set.fromList valid
+      beingMade suffix path = maybe False (`Set.member` held) (B.stripSuffix suffix path)
+  pure (partition (`Set.member` held)
+    [ path
+    | name <- names, name /= ".links", name /= "trash"
+    , let path = storeDirectory store <> "/" <> name
+    , Set.notMember path items
+    , not (beingMade ".lock" path || beingMade ".chroot" path)
+    ])
 
 -- | The live set as C++ collectGarbage computes it for gcReturnLive /
 -- gcReturnDead: every valid path that canReachRoot (which honours

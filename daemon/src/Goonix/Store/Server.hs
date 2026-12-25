@@ -910,13 +910,16 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
               -- C++ gcReturnLive / gcReturnDead return state.alive / state.dead,
               -- populated by canReachRoot, which honours gc-keep-outputs and
               -- gc-keep-derivations — not just the forward closure of the roots.
+              -- The store's entries which are not valid are listed too, and
+              -- the answer is in the order of C++'s sets.
               0 -> do
                 live <- Collector.livePathsWithSettings settings rootPaths store
-                pure (live, 0)
+                (held, _) <- Collector.invalidEntries temporary store rootPath allPaths
+                pure (Set.toAscList (Set.fromList (live ++ held)), 0)
               1 -> do
-                live <- Collector.livePathsWithSettings settings rootPaths store
-                let alive = Set.fromList live
-                pure (filter (`Set.notMember` alive) allPaths, 0)
+                alive <- Set.fromList <$> Collector.livePathsWithSettings settings rootPaths store
+                (_, left) <- Collector.invalidEntries temporary store rootPath allPaths
+                pure (Set.toAscList (Set.fromList (filter (`Set.notMember` alive) allPaths ++ left)), 0)
               2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
               _ -> throwIO (storeError "unsupported garbage-collection action"))
       `finally` killThread watcher

@@ -140,6 +140,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run ca-names bash "$root/daemon/test/ca-names.sh"
   run memory-bound bash "$root/daemon/test/memory-bound.sh"
   run long-lists bash "$root/daemon/test/long-lists.sh"
+  run gc-listing bash "$root/daemon/test/gc-listing.sh"
   run upload-work bash "$root/daemon/test/upload-work.sh"
   run upload-answers bash "$root/daemon/test/upload-answers.sh"
   run own-failures bash "$root/daemon/test/own-failures.sh"

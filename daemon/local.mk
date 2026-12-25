@@ -134,6 +134,7 @@ EXTRA_DIST += \
   daemon/test/memory-bound.scm daemon/test/memory-bound.sh \
   daemon/test/import-interrupted.scm daemon/test/import-interrupted.sh \
   daemon/test/long-lists.scm daemon/test/long-lists.sh \
+  daemon/test/gc-listing.scm daemon/test/gc-listing.sh \
   daemon/test/upload-work.sh \
   daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
