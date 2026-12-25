@@ -16,7 +16,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 daemon=$(readlink -f "${1:-${GOONIX_HS_DAEMON:-$root/guix-daemon}}")
 work=${2:-$root/.scratch/upload-answers}
 size=${UPLOAD_MIB:-512}
-bound=${ANSWER_BOUND_MS:-500}
+bound=${ANSWER_BOUND_MS:-100}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-600}
 export GUILE_AUTO_COMPILE=0
 

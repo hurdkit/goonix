@@ -22,7 +22,7 @@ module Goonix.Store.Server
   , writeFrame
   ) where
 
-import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
+import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo, yield)
 import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTVar)
 import Control.Exception (Exception (displayException), Handler (..), IOException, SomeAsyncException, SomeException, bracket, bracket_, catch, catches, finally, fromException, handle, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
@@ -30,15 +30,19 @@ import Data.Bits ((.&.))
 import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Internal as BI
+import qualified Data.ByteString.Unsafe as BU
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, modifyIORef')
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Word (Word32, Word64)
+import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
+import Foreign.Marshal.Utils (copyBytes)
+import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
 import Goonix.Store.GuixProgram (absPath, canonPath)
@@ -1195,6 +1199,20 @@ readPadded client size = do
   when (B.any (/= 0) (B.drop size contents)) (throwIO (StoreError "non-zero padding" 1))
   pure (B.take size contents)
 
+-- | As B.concat, letting other threads in now and then: joining the pieces of
+-- a large upload need not allocate, and so would keep the capability until the
+-- last one is copied.
+joinPieces :: [ByteString] -> IO ByteString
+joinPieces pieces = BI.create (sum (map B.length pieces)) (copy 0 pieces)
+  where
+    copy :: Int -> [ByteString] -> Ptr Word8 -> IO ()
+    copy _ [] _ = pure ()
+    copy since (piece : rest) out = do
+      BU.unsafeUseAsCStringLen piece $ \(from, len) -> copyBytes out (castPtr from) len
+      let done = since + B.length piece
+      when (done >= 131072) yield
+      copy (if done >= 131072 then 0 else done) rest (out `plusPtr` B.length piece)
+
 -- | The archive which a client uploads, checked as it is read.  What has been
 -- read is kept in pieces and joined once at the end: joining each node to
 -- those around it copied the archive over and over, a directory's entries each
@@ -1268,7 +1286,7 @@ readNarSocket client = beforeWork $ do
     notAnArchive
   emit version
   readNarNode
-  B.concat . reverse <$> readIORef pieces
+  joinPieces . reverse =<< readIORef pieces
   where
     notAnArchive :: IO a
     notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
