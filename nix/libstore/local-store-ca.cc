@@ -16,13 +16,21 @@ Path LocalStore::chosenOutput(const Path & unresolved, const string & output)
     return goonixRecords->choice(unresolved, output);
 }
 
+/* goonix: a derivation is read only under a store path: the name may be one
+   which a derivation gives as its input. */
+static Derivation readStoreDerivation(const Path & path)
+{
+    assertStorePathStrict(path);
+    return readDerivation(path);
+}
+
 Path LocalStore::chosenOutputForCurrentGraph(const Path & unresolved,
     const string & output)
 {
     auto txn = goonixRecords->transaction();
     Path current = chosenOutput(unresolved, output);
     if (current.empty()) { txn.commit(); return current; }
-    Derivation original = readDerivation(unresolved);
+    Derivation original = readStoreDerivation(unresolved);
     if (!goonixAddressed(original)) { txn.commit(); return current; }
     auto nameOf = [&](const Path & path, const Derivation & drv,
                       const string & name) -> Path {
@@ -34,7 +42,7 @@ Path LocalStore::chosenOutputForCurrentGraph(const Path & unresolved,
     };
     for (auto & input : original.inputDrvs)
         for (auto & name : input.second)
-            if (nameOf(input.first, readDerivation(input.first), name).empty()) {
+            if (nameOf(input.first, readStoreDerivation(input.first), name).empty()) {
                 /* A valid output is already a local fact; absent historical
                    input choices cannot invalidate it after collection. */
                 if (isValidPath(current)) { txn.commit(); return current; }
@@ -70,7 +78,7 @@ void LocalStore::recordBuild(const Path & resolvedPath,
     // goonix: a fact names a real, strict store path, never a token/placeholder.
     assertStorePathStrict(path);
     assertNotReserved(path);
-    const string payload = unparseDerivation(readDerivation(resolvedPath));
+    const string payload = unparseDerivation(readStoreDerivation(resolvedPath));
     const string hash = printHash(hashString(htSHA256, payload));
     BuildRecord record{hash, resolvedPath, output, path, origin,
         relocationChecked, ""};
@@ -121,7 +129,7 @@ void LocalStore::recordGoonixBuildWithResolved(const Path & resolvedPath,
         throw AuthenticationError(
             "goonix build record does not name a resolved derivation");
     const string actual = printHash(hashString(htSHA256,
-        resolvedBytes.empty() ? unparseDerivation(readDerivation(resolvedPath))
+        resolvedBytes.empty() ? unparseDerivation(readStoreDerivation(resolvedPath))
                               : resolvedBytes));
     if (actual != resolvedHash)
         throw AuthenticationError(
@@ -147,7 +155,7 @@ LocalStore::queryGoonixBuildGraph(const Path & unresolved)
         [&](const Path & originalPath, const Derivation & original) {
             if (!visited.insert(originalPath).second) return;
             for (auto & input : original.inputDrvs)
-                visit(input.first, readDerivation(input.first));
+                visit(input.first, readStoreDerivation(input.first));
             if (!goonixAddressed(original)) return;
             /* Names, not input availability, determine R.  A collected
                choice remains a valid name; no query may repair a choice. */
@@ -162,7 +170,7 @@ LocalStore::queryGoonixBuildGraph(const Path & unresolved)
                 return chosenOutput(path, output);
             };
             for (auto & input : original.inputDrvs) {
-                Derivation dependency = readDerivation(input.first);
+                Derivation dependency = readStoreDerivation(input.first);
                 for (auto & output : input.second)
                     if (nameOf(input.first, dependency, output).empty())
                         return;          // no choice: this member is unresolved
@@ -187,7 +195,7 @@ LocalStore::queryGoonixBuildGraph(const Path & unresolved)
                 }
             }
         };
-    visit(unresolved, readDerivation(unresolved));
+    visit(unresolved, readStoreDerivation(unresolved));
     return {result, hints};
 }
 
@@ -203,7 +211,7 @@ LocalStore::importGoonixBuildGraph(
     PathSet visiting;
     std::function<void(const Path &)> resolve = [&](const Path & originalPath) {
         if (!visiting.insert(originalPath).second) return;
-        Derivation original = readDerivation(originalPath);
+        Derivation original = readStoreDerivation(originalPath);
         for (auto & input : original.inputDrvs) resolve(input.first);
         if (!goonixAddressed(original)) return;
         auto nameOf = [&](const Path & path, const Derivation & drv,
@@ -224,7 +232,7 @@ LocalStore::importGoonixBuildGraph(
         };
         for (auto & input : original.inputDrvs)
             for (auto & output : input.second)
-                if (nameOf(input.first, readDerivation(input.first), output).empty())
+                if (nameOf(input.first, readStoreDerivation(input.first), output).empty())
                     return;
         Derivation r = resolveDerivation(*this, originalPath, original, nameOf);
         Path path = resolvedDerivationPath(originalPath, r);
@@ -247,7 +255,7 @@ LocalStore::importGoonixBuildGraph(
     PathSet settled;
     std::function<void(const Path &)> adopt = [&](const Path & originalPath) {
         if (!settled.insert(originalPath).second) return;
-        Derivation original = readDerivation(originalPath);
+        Derivation original = readStoreDerivation(originalPath);
         for (auto & input : original.inputDrvs) adopt(input.first);
         auto found = resolved.find(originalPath);
         if (found == resolved.end()) return;
