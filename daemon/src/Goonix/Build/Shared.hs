@@ -1,4 +1,5 @@
 {-# LANGUAGE GHC2024 #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
 -- | HS-12 shared scheduler (DECISIONS.md point 2, 00-plan.md §7).
@@ -10,6 +11,7 @@
 --
 --   * one job limit: a shared running-job count, so the daemon-wide
 --     @build-max-jobs@ is enforced across all clients, not per connection;
+--     who finds it full waits in one line, served in the order of arrival;
 --   * one goal per derivation: when a client asks for a derivation another
 --     client is already building, it attaches to that goal as a waiter instead
 --     of starting a second build; all waiters are notified when the goal ends.
@@ -24,12 +26,21 @@ module Goonix.Build.Shared
   , raiseLimit
   , GoalResult (..)
   , withGoal
-  , acquireSlot
-  , acquireLocalBuildSlot
-  , acquireSubstituterSlot
+  , Pool (..)
+  , Ticket
+  , newTicket
+  , dropTicket
+  , NoSlotFree (..)
   , withSlot
-  , withDownloadSlot
-  , releaseSlot
+  , giveSlot
+  , inLine
+  , waitForSlot
+  , Place (..)
+  , enterLine
+  , leaveLine
+  , serveLine
+  , lineLength
+  , raiseDownloadLimit
   , noBuildSlots
   , runningJobs
   , goalWorkers
@@ -39,8 +50,8 @@ import Control.Concurrent (forkIOWithUnmask, killThread, ThreadId)
 import Control.Concurrent.STM
   ( STM, TVar, TMVar, atomically, newTVarIO, newEmptyTMVarIO, newTVar, newEmptyTMVar
   , readTVar, writeTVar, modifyTVar', retry, throwSTM, putTMVar, readTMVar )
-import Control.Exception (SomeException, throwIO, try, onException, finally, bracket_, mask_)
-import Control.Monad (forM_, when)
+import Control.Exception (Exception, SomeException, throwIO, try, onException, finally, bracket_, mask, mask_)
+import Control.Monad (forM_, unless, when)
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Goonix.Store.ReadOnly (storeError)
@@ -66,7 +77,36 @@ data Shared = Shared
   , sharedDownloadLimit :: !(TVar Int)
   -- ^ The daemon-wide build-max-download-jobs, raised by a client as the job
   -- limit is.
+  , sharedLine :: !(TVar (Map.Map Int Place))
+  -- ^ Who waits for a slot, by the order of arrival.
+  , sharedArrivals :: !(TVar Int)
   }
+
+-- | What a slot is taken of: the job limit, or the limit which downloads have
+-- of their own.
+data Pool = BuildPool | DownloadPool
+  deriving (Eq, Show)
+
+-- | A place in the line.
+data Place = Place
+  { placePool :: !Pool
+  , placeAtZero :: !Bool
+  -- ^ Admitted at a zero job limit when nothing else runs (see 'takeSlot').
+  , placeTake :: !(STM Bool)
+  -- ^ Whether the one who waits may take a slot now; if so it is handed over
+  -- by this.  One who may not, because its client is at its own limit, keeps
+  -- its place while those behind are served.
+  }
+
+-- | The slot granted to a job and not yet in use.
+newtype Ticket = Ticket (TVar (Maybe Pool))
+
+-- | There is no slot for a builder or a substituter which would start now.  The
+-- one who throws it has started nothing.
+data NoSlotFree = NoSlotFree !Pool !Bool
+  deriving Show
+
+instance Exception NoSlotFree
 
 data Goal = Goal
   { goalWaiters :: !(TVar [TMVar GoalResult])
@@ -84,7 +124,7 @@ data GoalResult = GoalSucceeded | GoalFailed SomeException
 
 newShared :: Int -> IO Shared
 newShared limit = Shared <$> newTVarIO 0 <*> newTVarIO (max 0 limit) <*> newTVarIO Map.empty <*> newTVarIO 0
-  <*> newTVarIO 0 <*> newTVarIO 0
+  <*> newTVarIO 0 <*> newTVarIO 0 <*> newTVarIO Map.empty <*> newTVarIO 0
 
 -- | The number of daemon-owned workers still running, cleanup included.
 goalWorkers :: Shared -> STM Int
@@ -98,92 +138,146 @@ sharedSlots shared = atomically (readTVar (sharedLimit shared))
 -- connection's build-max-jobs setting); the limit is never lowered here, so a
 -- running request is not starved below what it asked for.
 raiseLimit :: Shared -> Int -> IO ()
-raiseLimit shared requested = atomically $
+raiseLimit shared requested = atomically $ do
   modifyTVar' (sharedLimit shared) (\current -> max current (max 0 requested))
+  serveLine shared
+
+-- | Raise the download limit for a request whose build-max-download-jobs is
+-- REQUESTED.  Like the job limit it is never lowered, and one substituter may
+-- always run.
+raiseDownloadLimit :: Shared -> Int -> IO ()
+raiseDownloadLimit shared requested = atomically $ do
+  modifyTVar' (sharedDownloadLimit shared) (max (max 1 requested))
+  serveLine shared
 
 runningJobs :: Shared -> IO Int
 runningJobs shared = atomically (readTVar (sharedRunning shared))
 
--- | Acquire one shared job slot, blocking while the daemon-wide limit is reached.
-acquireSlot :: Shared -> IO ()
-acquireSlot shared = acquireSlotBounded shared False
+-- | How many wait for a slot.
+lineLength :: Shared -> STM Int
+lineLength shared = Map.size <$> readTVar (sharedLine shared)
 
--- | Acquire a slot for a substituter.  As in the C++ daemon
--- (SubstitutionGoal::tryToRun), a substituter runs even when the limit
--- is 0: it cannot be distributed elsewhere, so its effective limit is
--- at least 1.  At any positive limit this is identical to
--- 'acquireSlot'.
-acquireSubstituterSlot :: Shared -> IO ()
-acquireSubstituterSlot shared = acquireSlotBounded shared True
+-- | Take a slot of POOL if there is one now.  An earlier waiter which may take
+-- it has been given it already: every change which lets one do so serves the
+-- line in the same transaction.
+--
+-- ATZERO is for what the C++ daemon starts when the job limit is 0 and nothing
+-- runs: a substituter (SubstitutionGoal::tryToRun), and a builder which must
+-- run here (DerivationGoal::tryToBuild, @buildLocally && curBuilds == 0@),
+-- its derivation asking for a local build on a platform this machine can
+-- build, or the mode not being Normal.  Any other builder at a zero limit can
+-- never start, unless a later client raises the limit: it fails at once with
+-- the C++ daemon's error instead of waiting behind nothing.
+takeSlot :: Shared -> Pool -> Bool -> STM Bool
+takeSlot shared pool atZero = do
+  room <- hasRoom shared pool atZero
+  if room
+    then addRunning shared pool 1 >> pure True
+    else do
+      limit <- readTVar (sharedLimit shared)
+      when (pool == BuildPool && limit == 0 && not atZero) $
+        throwSTM (storeError noBuildSlots)
+      pure False
 
--- | Acquire a slot for a local builder.  As in the C++ daemon
--- (DerivationGoal::tryToBuild), a builder that must run here -- its
--- derivation asks for a local build on a platform this machine can
--- build, or the mode is not Normal -- is admitted at a zero limit
--- when nothing else runs (@buildLocally && curBuilds == 0@): it
--- cannot be distributed elsewhere either.  An ordinary builder at a
--- zero limit waits, exactly as in C++.
-acquireLocalBuildSlot :: Shared -> Bool -> IO ()
-acquireLocalBuildSlot shared mustBuildLocally =
-  acquireSlotBounded shared mustBuildLocally
+hasRoom :: Shared -> Pool -> Bool -> STM Bool
+hasRoom shared pool atZero = case pool of
+  BuildPool -> do
+    running <- readTVar (sharedRunning shared)
+    limit <- readTVar (sharedLimit shared)
+    pure (running < if atZero then max 1 limit else limit)
+  DownloadPool -> (<) <$> readTVar (sharedDownloads shared) <*> readTVar (sharedDownloadLimit shared)
 
--- | The Bool is "admitted at a zero limit when idle" (a substituter,
--- or a must-build-locally builder); at any positive limit both kinds
--- wait for @running < limit@.  An ordinary acquire at a zero limit
--- can never succeed unless a future client raises the limit, so it
--- fails the job at once with the C++ daemon's error instead of
--- parking: the C++ worker throws "unable to start any build" when
--- no goal can progress at a zero limit (build.cc), and parking here
--- would hang the request behind a job that can never start.
-acquireSlotBounded :: Shared -> Bool -> IO ()
-acquireSlotBounded shared admittedAtZero = atomically $ do
-  running <- readTVar (sharedRunning shared)
-  limit <- readTVar (sharedLimit shared)
-  let effective = if admittedAtZero then max 1 limit else limit
-  if running < effective
-    then writeTVar (sharedRunning shared) (running + 1)
-    else if limit == 0 && not admittedAtZero
-      then throwSTM (storeError noBuildSlots)
-      else retry
+addRunning :: Shared -> Pool -> Int -> STM ()
+addRunning shared pool n = modifyTVar' count (\current -> max 0 (current + n))
+  where
+    count = case pool of
+      BuildPool -> sharedRunning shared
+      DownloadPool -> sharedDownloads shared
+
+giveSlot :: Shared -> Pool -> STM ()
+giveSlot shared pool = addRunning shared pool (-1) >> serveLine shared
+
+-- | Join the line.  The number is what 'leaveLine' takes; the place may have
+-- been served, and left, at once.
+enterLine :: Shared -> Place -> STM Int
+enterLine shared place = do
+  number <- readTVar (sharedArrivals shared)
+  writeTVar (sharedArrivals shared) (number + 1)
+  modifyTVar' (sharedLine shared) (Map.insert number place)
+  serveLine shared
+  pure number
+
+leaveLine :: Shared -> Int -> STM ()
+leaveLine shared number = do
+  modifyTVar' (sharedLine shared) (Map.delete number)
+  serveLine shared
+
+-- | Give the free slots to those waiting, the longest waiting first.
+serveLine :: Shared -> STM ()
+serveLine shared = readTVar (sharedLine shared) >>= mapM_ serve . Map.toAscList
+  where
+    serve (number, place) = do
+      room <- hasRoom shared (placePool place) (placeAtZero place)
+      when room $ do
+        taken <- placeTake place
+        when taken $ do
+          addRunning shared (placePool place) 1
+          modifyTVar' (sharedLine shared) (Map.delete number)
+
+newTicket :: IO Ticket
+newTicket = Ticket <$> newTVarIO Nothing
+
+-- | Give back the slot the ticket holds, if it holds one.
+dropTicket :: Shared -> Ticket -> IO ()
+dropTicket shared (Ticket held) = atomically $ do
+  slot <- readTVar held
+  forM_ slot $ \pool -> do
+    writeTVar held Nothing
+    giveSlot shared pool
+
+-- | Run an action holding a slot of POOL: the one the ticket holds, or a free
+-- one.  'NoSlotFree' when there is neither.  @bracket_@ masks the taking, so no
+-- async exception can land between the commit and the release obligation being
+-- installed.
+withSlot :: Shared -> Ticket -> Pool -> Bool -> IO a -> IO a
+withSlot shared (Ticket held) pool atZero = bracket_ acquire (atomically (giveSlot shared pool))
+  where
+    acquire = do
+      got <- atomically $ do
+        slot <- readTVar held
+        if slot == Just pool
+          then writeTVar held Nothing >> pure True
+          else takeSlot shared pool atZero
+      unless got $ throwIO (NoSlotFree pool atZero)
+
+-- | Wait in the line until the ticket holds a slot of POOL.  An interrupted
+-- waiter leaves the line; what it was given meanwhile stays in the ticket.
+waitForSlot :: Shared -> Ticket -> Pool -> Bool -> IO ()
+waitForSlot shared ticket@(Ticket held) pool atZero = do
+  dropTicket shared ticket
+  mask $ \restore -> do
+    number <- atomically $ enterLine shared
+      (Place pool atZero (writeTVar held (Just pool) >> pure True))
+    restore (atomically (readTVar held >>= \slot -> when (slot == Nothing) retry))
+      `finally` atomically (leaveLine shared number)
+
+-- | Run BODY, which takes its slot with 'withSlot' on the ticket it is given,
+-- before it starts anything.  When there is none, it is left, with every lock
+-- it holds, the slot is waited for, and BODY runs again from the start: no one
+-- waits for a slot holding a lock which another needs.
+inLine :: Shared -> (Ticket -> IO a) -> IO a
+inLine shared body = do
+  ticket <- newTicket
+  let attempt = try (body ticket) >>= \case
+        Right result -> pure result
+        Left (NoSlotFree pool atZero) -> do
+          waitForSlot shared ticket pool atZero
+          attempt
+  attempt `finally` dropTicket shared ticket
 
 -- | The C++ worker's message when no goal can go on with no build slots.
 noBuildSlots :: String
 noBuildSlots = "unable to start any build; either increase `--max-jobs' or enable distributed builds"
-
--- | Run an action holding one daemon-wide slot, exception-safely.
--- @bracket_@ masks the acquire, so no async exception can land
--- between the STM commit and the release obligation being
--- installed; an exception at body entry or during the body runs
--- the release.  The masked acquire stays cancellable: @mask@
--- puts the thread in the MaskedInterruptible state, where a
--- retrying @atomically@ is an interruptible operation, so a
--- waiter blocked for a slot still dies on @killThread@ (and the
--- rolled-back transaction took nothing, so no release runs).
--- Verified empirically (GHC 9.10): cancelled blocked waiter
--- leaves the count unchanged; interrupted holder returns it to
--- baseline; acquire/kill races leak nothing.
-withSlot :: Shared -> Bool -> IO a -> IO a
-withSlot shared admittedAtZero action =
-  bracket_ (acquireSlotBounded shared admittedAtZero) (releaseSlot shared) action
-
--- | Run a substituter under the daemon-wide download limit, for a request whose
--- build-max-download-jobs is REQUESTED.  Like the job limit it is raised to
--- what a client asks and never lowered, and one substituter may always run.
-withDownloadSlot :: Shared -> Int -> IO a -> IO a
-withDownloadSlot shared requested action = do
-  atomically $ modifyTVar' (sharedDownloadLimit shared) (max (max 1 requested))
-  bracket_ acquire release action
-  where
-    acquire = atomically $ do
-      running <- readTVar (sharedDownloads shared)
-      limit <- readTVar (sharedDownloadLimit shared)
-      when (running >= limit) retry
-      writeTVar (sharedDownloads shared) (running + 1)
-    release = atomically $ modifyTVar' (sharedDownloads shared) (subtract 1)
-
-releaseSlot :: Shared -> IO ()
-releaseSlot shared = atomically $
-  modifyTVar' (sharedRunning shared) (\n -> max 0 (n - 1))
 
 -- | Run an action as the single goal for a derivation, or attach to the goal
 -- another client is already running.  The first client for a derivation starts

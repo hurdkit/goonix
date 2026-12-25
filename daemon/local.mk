@@ -123,7 +123,7 @@ EXTRA_DIST += \
   daemon/src/Goonix/Build/Graph.hs daemon/src/Goonix/Build/Scheduler.hs \
   daemon/src/Goonix/Build/Leftovers.hs daemon/src/Goonix/Build/AtExit.hs \
   daemon/test/scheduler/Main.hs \
-  daemon/test/shared-scheduler/Main.hs \
+  daemon/test/shared-scheduler/Main.hs daemon/test/shared-scheduler.sh \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
   daemon/test/runtime-cancellation.hs daemon/test/runtime-cancellation.sh \

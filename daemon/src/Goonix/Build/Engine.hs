@@ -96,7 +96,7 @@ import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
 import Goonix.Build.AtExit (withAtExit)
 import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
-import Goonix.Build.Shared (Shared, noBuildSlots, raiseLimit, withDownloadSlot, withGoal, withSlot)
+import Goonix.Build.Shared (Pool (..), Shared, dropTicket, inLine, noBuildSlots, raiseDownloadLimit, raiseLimit, withGoal, withSlot)
 import Goonix.Build.Offload
 import Goonix.Build.Wait (waitEndedNonBlocking, waitProcessStatusNonBlocking)
 import Goonix.Build.Users (BuildUser (..), UserPool, beginUser, endProcessGroupSaying, killUser, killUserSaying, loadUserPool, withBuildUser)
@@ -985,30 +985,27 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
   -- the outputs re-checked invalid, so a job that waits on a lock or
   -- finds its outputs already valid never takes one.  Counting
   -- follows the C++ daemon (childStarted counts the running builder
-  -- process), with one divergence: while queued for a slot this code
-  -- keeps the output locks, where C++ unlocks before waiting for a
-  -- slot and retries (tryToBuild).  A second daemon or helper that
-  -- wants the same outputs therefore waits behind a queued build
-  -- here.  That cannot deadlock: nothing under the slot takes a
-  -- path lock (the lock inventory is in the build-slots notes), and
-  -- the outputs cannot become valid while the locks are held, since
-  -- every registration path takes them -- so the validity recheck
-  -- above stands when the slot is granted.  A daemon-owned goal
-  -- worker reaches this code inside its own build, so it owns the
+  -- process).  As C++ tryToBuild, which unlocks before it waits for a
+  -- slot and starts over, a build which finds none leaves the output
+  -- locks and waits holding nothing ('inLine'): the same outputs may
+  -- be substituted or built by another meanwhile.  A daemon-owned
+  -- goal worker reaches this code inside its own build, so it owns the
   -- slot for as long as its builder runs.  A builder that must run
   -- here (preferLocalBuild on this platform, or a non-Normal mode)
   -- is admitted at a zero limit when idle, as in C++; any other is
   -- refused when the request has no build slots.
   let mustBuildLocally = mode /= Normal || willBuildLocally settings drv
       noSlots = settingInt "build-max-jobs" 1 settings == 0
-      withSlot' action = case shared of
-        Nothing -> action
-        Just scheduler -> withSlot scheduler mustBuildLocally action
-      localBuild = do
+      withSlot' ticket action = case shared of
+        Just scheduler | Just held <- ticket -> withSlot scheduler held BuildPool mustBuildLocally action
+        _ -> action
+      -- A slot waited for which this build turns out not to use yet.
+      leaveSlot ticket = forM_ ((,) <$> shared <*> ticket) (uncurry dropTicket)
+      localBuild ticket = do
         intact <- if mode == Repair then nothingToRepair store originalPath drv else pure False
         unless intact $ do
           when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
-          withSlot' $ do
+          withSlot' ticket $ do
             runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
             when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
               runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
@@ -1020,22 +1017,23 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
       realisedUnderLocks = do
         recorded <- if mode == Normal then recordedRealisation rootFd store originalPath drv else pure False
         if recorded then pure True else allOutputsValid store drv
-      tryBuild Nothing = withOutputLocks $ do
+      tryBuild ticket Nothing = withOutputLocks $ do
         ready <- realisedUnderLocks
-        if ready && mode == Normal then pure () else localBuild
-      tryBuild (Just currentPool)
+        if ready && mode == Normal then pure () else localBuild ticket
+      tryBuild ticket (Just currentPool)
         | mode /= Normal || willBuildLocally settings drv = withOutputLocks $ do
             ready <- realisedUnderLocks
-            if ready && mode == Normal then pure () else localBuild
+            if ready && mode == Normal then pure () else localBuild ticket
         -- A hook is in the pool only when no goal has it: from taking it to
         -- handing it back after a refusal, a goal holds it alone and stops it
         -- on every other way out.  Stopping one cannot be interrupted, and no
         -- exception comes between these steps but inside `restore`.
         | otherwise = withOutputLocks $ mask $ \restore -> do
             hook <- acquireHook settings currentPool
-            outcome <- restore (offer hook) `onException` stopHook hook
+            outcome <- restore (offer ticket hook) `onException` stopHook hook
             case outcome of
-              BuildRemotely ->
+              BuildRemotely -> do
+                leaveSlot ticket
                 -- The helper exits after one accepted build; unlike
                 -- decline/postpone it must never be offered to another
                 -- derivation.
@@ -1077,8 +1075,8 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                 -- to it").
                 restore $ do
                   ready <- realisedUnderLocks
-                  if ready && mode == Normal then pure () else localBuild
-      offer hook = do
+                  if ready && mode == Normal then pure () else localBuild ticket
+      offer ticket hook = do
         ready <- realisedUnderLocks
         if ready then pure BuildLocally else do
           -- C++ holds the output locks while offering the job to the hook,
@@ -1089,10 +1087,13 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
             HookDecline -> pure BuildLocally
             HookPostpone -> do
               -- waitForAWhile: keep the same live hook for the next offer.
+              leaveSlot ticket
               threadDelay 5000000
-              offer hook
+              offer ticket hook
             HookAccept -> pure BuildRemotely
-  tryBuild pool
+  case shared of
+    Nothing -> tryBuild Nothing pool
+    Just scheduler -> inLine scheduler $ \ticket -> tryBuild (Just ticket) pool
 
 data HookOutcome = BuildLocally | BuildRemotely
 
@@ -1361,9 +1362,24 @@ allM test = foldM (\so item -> if so then test item else pure False) True
 -- temporary roots.
 substituteWith :: ServerConfig -> Store -> Settings -> BuildTrace -> ByteString -> SubstitutableInfo -> IO Bool
 substituteWith config store settings trace path (_, deriver, references, _, _) =
-  traceHolding trace (HeldLock (path <> ".lock")) $ withPathLock path $ do
+  case configSharedScheduler config of
+    Nothing -> substitute id
+    Just scheduler -> do
+      -- With build-separate-download-slots the slot is one of the downloads'
+      -- own, and no build slot.
+      let separate = settingBool "build-separate-download-slots" False settings
+      when separate $
+        raiseDownloadLimit scheduler (settingInt "build-max-download-jobs" 1 settings)
+      inLine scheduler $ \ticket ->
+        substitute (withSlot scheduler ticket (if separate then DownloadPool else BuildPool) True)
+  where
+    -- The slot is taken only past the validity recheck, where the substituter
+    -- actually starts, and released on every exit.  One who finds none leaves
+    -- the output lock and waits holding nothing.
+    substitute holdingSlot =
+      traceHolding trace (HeldLock (path <> ".lock")) $ withPathLock path $ do
           validNow <- isValidPath store path
-          if validNow then pure True else withSubstituterSlot $ do
+          if validNow then pure True else holdingSlot $ do
             deleteTree path
             traceOutput trace ("@ substituter-started " <> path <> " substitute\n")
             result <- substitutePath config settings (traceOutput trace) path path
@@ -1393,18 +1409,6 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
                 registerPath store path actualHash size references deriver
                 traceOutput trace ("@ substituter-succeeded " <> path <> "\n")
                 pure True
-  where
-    -- The slot is taken only past the validity recheck, where the
-    -- substituter actually starts; waiting on the output lock above
-    -- holds none.  Released on every exit.  With
-    -- build-separate-download-slots it is one of the downloads' own, and no
-    -- build slot.
-    withSubstituterSlot action = case configSharedScheduler config of
-      Nothing -> action
-      Just scheduler
-        | settingBool "build-separate-download-slots" False settings ->
-            withDownloadSlot scheduler (settingInt "build-max-download-jobs" 1 settings) action
-        | otherwise -> withSlot scheduler True action
 
 allOutputsValid :: Store -> Derivation -> IO Bool
 allOutputsValid store drv = and <$> mapM (isValidPath store . outputPath) (Map.elems (outputs drv))

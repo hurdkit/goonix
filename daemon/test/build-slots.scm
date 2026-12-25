@@ -48,6 +48,20 @@
     (set-build-options s #:use-substitutes? #f #:offload? #f
                        #:max-build-jobs n)
     s))
+;; A client which fetches, under the download limit of its own.
+(define (open-downloader n)
+  (let ((s (open-connection (getenv "GUIX_DAEMON_SOCKET")))
+        (set-options
+         (hashq-ref (module-ref (resolve-module '(guix store)) '%client-stubs)
+                    'set-options)))
+    (set-build-options s #:use-substitutes? #t #:offload? #f
+                       #:substitute-urls (%test-substitute-urls)
+                       #:max-build-jobs n)
+    (set-options s #:keep-failed? #f #:keep-going? #f #:fallback? #f
+                 #:verbosity 0 #:offload? #f #:build-verbosity 0 #:log-type 0
+                 #:print-build-trace #t #:use-substitutes? #t
+                 #:settings '(("build-separate-download-slots" . "true")))
+    s))
 (%graft? #f)
 ;; The warm connection only adds inputs to the store, except in
 ;; valid-first where it pre-builds Y.  In zero-limit it must not
@@ -193,6 +207,87 @@
    (join-thread t-b)
    (join-thread t-c)
    (format #t "build slots: waiting on an output lock holds no slot: PASS~%"))
+  ;; Limit 1: A builds X, blocked.  B builds Y and waits for the slot.  C
+  ;; fetches the output of Y: B waits holding no lock, so the output arrives
+  ;; while X still runs, and B then has nothing left to build.
+  ((queued-substitute)
+   (define x (blocked-builder "x"))
+   (define y (blocked-builder "y"))
+   (define a (open-slots 1))
+   (define b (open-slots 1))
+   (define c (open-downloader 1))
+   (define output (derivation->output-path y))
+   (with-derivation-substitute y "substituted\n"
+     (let ((t-a (begin-thread (build a x))))
+       (wait-for "x-started" 30)
+       (let ((t-b (begin-thread (build b y))))
+         (usleep 2000000)
+         (let ((t-c (begin-thread (build-things c (list output)))))
+           (let loop ((n 0))
+             (unless (valid-path? warm output)
+               (when (> n 300)
+                 (release "x")
+                 (release "y")
+                 (error "a build waiting for a slot held back a substitute"))
+               (usleep 100000)
+               (loop (+ n 1))))
+           (join-thread t-c))
+         (release "x")
+         (join-thread t-b))
+       (join-thread t-a)))
+   (unless (= (runs-count "y") 0)
+     (error "a substituted output was built as well" (runs-count "y")))
+   (format #t "build slots: a waiting build holds no lock: PASS~%"))
+  ;; Limit 1: A builds X, blocked; B asks for Y and then C for Z.  Y gets the
+  ;; slot first.
+  ((queue-order)
+   (define x (blocked-builder "x"))
+   (define y (blocked-builder "y"))
+   (define z (blocked-builder "z"))
+   (define a (open-slots 1))
+   (define b (open-slots 1))
+   (define c (open-slots 1))
+   (define t-a (begin-thread (build a x)))
+   (wait-for "x-started" 30)
+   (define t-b (begin-thread (build b y)))
+   (usleep 2000000)
+   (define t-c (begin-thread (build c z)))
+   (usleep 2000000)
+   (release "x")
+   (wait-for "y-started" 30)
+   (assert-not-started "z" 3)
+   (release "y")
+   (wait-for "z-started" 30)
+   (release "z")
+   (join-thread t-a)
+   (join-thread t-b)
+   (join-thread t-c)
+   (format #t "build slots: waiters are served in the order of arrival: PASS~%"))
+  ;; Limit 1: A builds X, blocked.  B asks for Y and goes away; C asks for Z.
+  ;; The slot goes to Z, and Y never starts.
+  ((queue-gone)
+   (define x (blocked-builder "x"))
+   (define y (blocked-builder "y"))
+   (define z (blocked-builder "z"))
+   (define a (open-slots 1))
+   (define b (open-slots 1))
+   (define c (open-slots 1))
+   (define t-a (begin-thread (build a x)))
+   (wait-for "x-started" 30)
+   (define t-b (begin-thread (guard (ignored (#t #t)) (build b y))))
+   (usleep 2000000)
+   (guard (ignored (#t #t)) (close-connection b))
+   (usleep 2000000)
+   (define t-c (begin-thread (build c z)))
+   (usleep 1000000)
+   (release "x")
+   (wait-for "z-started" 30)
+   (release "z")
+   (join-thread t-a)
+   (join-thread t-c)
+   (unless (= (runs-count "y") 0)
+     (error "the build of a client which had gone ran" (runs-count "y")))
+   (format #t "build slots: a waiter whose client is gone leaves the line: PASS~%"))
   ;; Limit 0 (the harness starts this scenario's daemon with
   ;; --max-jobs=0): a derivation that must build here
   ;; (preferLocalBuild) builds; an ordinary derivation is refused.

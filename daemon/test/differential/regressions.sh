@@ -101,6 +101,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run hook-reader bash "$here/hook-reader.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
+  run shared-scheduler bash "$root/daemon/test/shared-scheduler.sh" "$root"
   run temporary-roots-read bash "$root/daemon/test/temporary-roots-read.sh" "$root"
   run path-contents bash "$root/daemon/test/path-contents.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
@@ -150,7 +151,8 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
   run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
   run build-log-close bash "$root/daemon/test/build-log-close.sh"
-  for scenario in valid-first waiter-free owner-gone lock-held zero-limit; do
+  for scenario in valid-first waiter-free owner-gone lock-held zero-limit \
+                  queued-substitute queue-order queue-gone; do
     run "build-slots-$scenario" env HS_BUILD_SLOTS_SCENARIO=$scenario \
       bash "$root/daemon/test/build-slots.sh" "$root/.scratch/build-slots-$scenario"
   done

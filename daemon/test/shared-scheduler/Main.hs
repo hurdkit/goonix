@@ -9,11 +9,11 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, newMVar, modifyMVar_, readMVar)
-import Control.Concurrent.STM (atomically, retry)
+import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
 import Control.Exception (SomeException, throwIO, try, finally, mask, mask_)
-import Control.Monad (forM, forM_, forever, replicateM, unless, void)
+import Control.Monad (forM, forM_, forever, replicateM, unless, void, when)
 import qualified Data.ByteString.Char8 as C
-import Data.IORef (newIORef, atomicModifyIORef', readIORef)
+import Data.IORef (newIORef, atomicModifyIORef', readIORef, writeIORef)
 import Goonix.Build.Shared
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 import System.Exit (die)
@@ -30,14 +30,13 @@ main = do
   running <- newIORef (0 :: Int)
   peak <- newIORef (0 :: Int)
   done <- newEmptyMVar
-  let clientJob i = do
-        acquireSlot shared
-        atomicModifyIORef' running (\n -> (n + 1, ()))
-        n <- readIORef running
-        atomicModifyIORef' peak (\p -> (max p n, ()))
-        threadDelay 20000
-        atomicModifyIORef' running (\n -> (n - 1, ()))
-        releaseSlot shared
+  let clientJob _ = do
+        inLine shared $ \ticket -> withSlot shared ticket BuildPool False $ do
+          atomicModifyIORef' running (\n -> (n + 1, ()))
+          n <- readIORef running
+          atomicModifyIORef' peak (\p -> (max p n, ()))
+          threadDelay 20000
+          atomicModifyIORef' running (\n -> (n - 1, ()))
         putMVar done ()
   forM_ [1 :: Int .. 4] (\i -> void (forkIO (clientJob i)))
   forM_ [1 :: Int .. 4] (\_ -> takeMVar done)
@@ -46,6 +45,8 @@ main = do
   check "shared job limit reaches the limit" (peakCount == 2)
   finalRunning <- runningJobs shared
   check "all shared slots released" (finalRunning == 0)
+
+  lineProperties
 
   -- One goal per derivation: two clients ask for the same derivation while the
   -- first is building; the builder runs ONCE and both clients succeed.
@@ -161,3 +162,90 @@ main = do
     isLeft _ = False
     isRight (Right _) = True
     isRight _ = False
+
+-- | Those who find no slot wait in one line.
+lineProperties :: IO ()
+lineProperties = do
+  -- The one who came first is served first, and before one who asks after the
+  -- slot was freed: here the one who frees it asks again at once.
+  shared <- newShared 1
+  order <- newIORef []
+  let note name = atomicModifyIORef' order (\names -> (name : names, ()))
+      waiter name finished = void . forkIO $ do
+        inLine shared $ \ticket -> withSlot shared ticket BuildPool False (note name)
+        putMVar finished ()
+  first <- newEmptyMVar
+  second <- newEmptyMVar
+  holder <- newTicket
+  withSlot shared holder BuildPool False $ do
+    waiter "first" first
+    waitLine shared 1
+    waiter "second" second
+    waitLine shared 2
+  later <- try (withSlot shared holder BuildPool False (note "later"))
+  case later of
+    Left (NoSlotFree BuildPool False) -> pure ()
+    Left other -> die ("FAIL: later asker: " ++ show other)
+    Right () -> check "the line is served before a later asker" False
+  takeMVar first
+  takeMVar second
+  served <- reverse <$> readIORef order
+  check "served in the order of arrival" (served == ["first", "second"])
+  runningJobs shared >>= \n -> check "the line leaves no slot taken" (n == 0)
+
+  -- One who may not take the slot keeps its place, and the next one gets it.
+  shared2 <- newShared 1
+  allowed <- newTVarIO False
+  taken <- newTVarIO []
+  let place name may = Place BuildPool False $ do
+        yes <- may
+        when yes $ modifyTVar' taken (name :)
+        pure yes
+  holder2 <- newTicket
+  withSlot shared2 holder2 BuildPool False $ atomically $ do
+    _ <- enterLine shared2 (place "older" (readTVar allowed))
+    _ <- enterLine shared2 (place "younger" (pure True))
+    pure ()
+  atomically (readTVar taken) >>= \t -> check "the next allowed one is served" (t == ["younger"])
+  atomically (lineLength shared2) >>= \n -> check "the older one keeps its place" (n == 1)
+  atomically $ writeTVar allowed True >> serveLine shared2
+  atomically (readTVar taken) >>= \t -> check "no slot, no service" (t == ["younger"])
+  -- The younger one's slot is free again.
+  atomically (giveSlot shared2 BuildPool)
+  atomically (readTVar taken) >>= \t -> check "then the older one" (t == ["older", "younger"])
+
+  -- A waiter which is interrupted leaves the line, and takes no slot with it.
+  shared3 <- newShared 1
+  holder3 <- newTicket
+  gone <- newEmptyMVar
+  ran <- newIORef False
+  withSlot shared3 holder3 BuildPool False $ do
+    thread <- forkIO $
+      inLine shared3 (\ticket -> withSlot shared3 ticket BuildPool False (writeIORef ran True))
+        `finally` putMVar gone ()
+    waitLine shared3 1
+    killThread thread
+    takeMVar gone
+    atomically (lineLength shared3) >>= \n -> check "a gone waiter leaves the line" (n == 0)
+  readIORef ran >>= \r -> check "a gone waiter runs nothing" (not r)
+  runningJobs shared3 >>= \n -> check "a gone waiter keeps no slot" (n == 0)
+
+  -- A slot handed over and not used goes back.
+  shared4 <- newShared 1
+  held <- newTicket
+  waitForSlot shared4 held BuildPool False
+  runningJobs shared4 >>= \n -> check "a waited for slot is held" (n == 1)
+  dropTicket shared4 held
+  runningJobs shared4 >>= \n -> check "and given back" (n == 0)
+
+  -- Downloads have a limit of their own, which takes nothing of the builders'.
+  shared5 <- newShared 1
+  raiseDownloadLimit shared5 1
+  builder <- newTicket
+  download <- newTicket
+  withSlot shared5 builder BuildPool False $
+    withSlot shared5 download DownloadPool True (pure ())
+  where
+    waitLine shared n = atomically $ do
+      waiting <- lineLength shared
+      unless (waiting == n) retry
