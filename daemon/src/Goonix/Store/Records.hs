@@ -36,7 +36,7 @@ import Data.Int (Int64)
 import Goonix.Store.Ca (put64, putBytes)
 import Goonix.Store.Database
 import Goonix.Store.RecordSignature
-import System.IO (hPutStrLn, stderr)
+import Goonix.Failure (logLine)
 
 data BuildRecord = BuildRecord
   { recordResolvedHash :: !ByteString
@@ -192,7 +192,7 @@ queryRecordsWithLog logWarning db sql arguments = do
           _ -> B.empty
 
 queryRecordsLogged :: Database -> ByteString -> [Value] -> IO [BuildRecord]
-queryRecordsLogged = queryRecordsWithLog (hPutStrLn stderr . C.unpack)
+queryRecordsLogged = queryRecordsWithLog logLine
 
 -- | C++ query: an empty output selects every output of the resolved hash.
 queryRecords :: Database -> ByteString -> ByteString -> IO [BuildRecord]

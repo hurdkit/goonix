@@ -6,6 +6,7 @@
 module Goonix.Store.Files
   ( restoreNar
   , canonicaliseTree
+  , createPipeCloseOnExec
   , withPathLock
   , withGCLock
   , withGCReadLock
@@ -26,6 +27,14 @@ module Goonix.Store.Files
   , withOwnCollector
   , withCollectorGCLock
   , deduplicateTree
+  , dropDamagedLinks
+  , putInPlace
+  , besidePath
+  , takeBack
+  , exchangePaths
+  , deleteTreeCounted
+  , makeWritable
+  , removeUnusedLinks
   , makeSymlinkAtomic
   , mkdirParents
   , deleteTree
@@ -33,6 +42,10 @@ module Goonix.Store.Files
   , catchMissing
   , withWritableStore
   , writeBytes
+  , writePrivateBytes
+  , secureKeptTree
+  , giveKeptTree
+  , nodeKind
   ) where
 
 import Control.Exception (IOException, bracket, bracket_, finally, mask, onException, throwIO, try, uninterruptibleMask_)
@@ -47,25 +60,39 @@ import System.IO.Unsafe (unsafePerformIO)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
-import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.Marshal.Array (allocaArray)
+import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY, throwErrnoIfMinus1_)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CUInt (..), CSize (..))
-import Data.Word (Word64, Word8)
+import Data.Word (Word32, Word64, Word8)
 import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Storable (pokeByteOff)
+import Foreign.Storable (peek, peekElemOff, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
+import Goonix.Store.Open (pathExists)
 import Goonix.Store.Nar (Nar (..), hashNar)
 import Goonix.Store.Base32 (encodeBase32)
-import Goonix.Store.Hash (hashDigest)
+import Goonix.Store.Hash (HashAlgorithm (..), hashBytes, hashDigest)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.IO.ByteString (closeFd, openFd, OpenMode (WriteOnly), OpenFileFlags (..), defaultFileFlags, fdWrite)
-import System.Posix.Types (Fd (..), FileMode)
+import System.Posix.Types (Fd (..), FileMode, UserID, GroupID, CUid (..), CGid (..))
 import System.Posix.Process (getProcessID)
+
+foreign import ccall unsafe "goonix_pipe" c_pipe :: Ptr CInt -> IO CInt
+
+-- | A pipe whose ends are close-on-exec from their birth, which are the only
+-- pipes that the daemon makes: it has threads, and a program which one of them
+-- starts keeps what another is about to mark.
+createPipeCloseOnExec :: IO (Fd, Fd)
+createPipeCloseOnExec = allocaArray 2 $ \fds -> do
+  throwErrnoIfMinus1_ "pipe" (c_pipe fds)
+  readEnd <- peekElemOff fds 0
+  writeEnd <- peekElemOff fds 1
+  pure (Fd readEnd, Fd writeEnd)
 
 foreign import ccall unsafe "goonix_restore_node"
   c_restore_node :: CString -> CInt -> CInt -> Ptr () -> Word64 -> IO CInt
@@ -74,9 +101,14 @@ foreign import ccall safe "goonix_lock_exclusive" c_lock_exclusive :: CString ->
 foreign import ccall unsafe "goonix_unlock_delete" c_unlock_delete :: CInt -> CString -> IO CInt
 foreign import ccall unsafe "goonix_make_symlink" c_make_symlink :: CString -> CString -> IO CInt
 foreign import ccall unsafe "goonix_rename" c_rename :: CString -> CString -> IO CInt
+foreign import ccall unsafe "goonix_node_kind" c_node_kind :: CString -> IO CInt
+foreign import ccall unsafe "goonix_make_writable" c_make_writable :: CString -> IO CInt
+foreign import ccall safe "goonix_delete_tree" c_delete_tree :: CString -> Word64 -> Ptr Word64 -> IO CInt
+foreign import ccall safe "goonix_keep_tree" c_keep_tree :: CString -> CInt -> CInt -> CUid -> CGid -> IO CInt
+foreign import ccall unsafe "goonix_exchange" c_exchange :: CString -> CString -> IO CInt
 foreign import ccall unsafe "goonix_mkdir_parents" c_mkdir_parents :: CString -> CUInt -> IO CInt
 foreign import ccall unsafe "goonix_open_lock" c_open_lock :: CString -> CInt -> IO CInt
-foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> IO CInt
+foreign import ccall unsafe "goonix_lock_stale" c_lock_stale :: CInt -> CString -> IO CInt
 foreign import ccall safe "goonix_lock_shared" c_lock_shared :: CString -> CInt -> IO CInt
 foreign import ccall safe "goonix_lock_upgrade" c_lock_upgrade :: CInt -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_nonblocking" c_lock_nonblocking :: CInt -> CInt -> IO CInt
@@ -147,7 +179,15 @@ withWritableDirectory path action = bracket_ acquire release action
         Files.setFileMode path original `finally` atomically (modifyTVar' writableDirectories (Map.delete path))
 
 writeBytes :: RawFilePath -> ByteString -> IO ()
-writeBytes path bytes = bracket (openFd path WriteOnly defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }) closeFd $ \fd -> do
+writeBytes = writeOpened defaultFileFlags { System.Posix.IO.ByteString.creat = Just 0o666 }
+
+-- | Create PATH, which must not exist, for the daemon alone to read.
+writePrivateBytes :: RawFilePath -> ByteString -> IO ()
+writePrivateBytes = writeOpened defaultFileFlags
+  { System.Posix.IO.ByteString.creat = Just 0o600, System.Posix.IO.ByteString.exclusive = True }
+
+writeOpened :: OpenFileFlags -> RawFilePath -> ByteString -> IO ()
+writeOpened flags path bytes = bracket (openFd path WriteOnly flags) closeFd $ \fd -> do
   let writeAll rest
         | B.null rest = pure ()
         | otherwise = do
@@ -262,7 +302,7 @@ acquireExternal restore path mode = do
   fd <- withCStringBytes path (\p -> c_open_lock p 1)
   when (fd < 0) (errnoIO "cannot open file lock")
   restore (waitLock fd 1000) `onException` closeFd (Fd fd)
-  stale <- c_lock_stale fd
+  stale <- withCStringBytes path (c_lock_stale fd)
   case stale of
     0 -> pure fd
     1 -> closeFd (Fd fd) >> acquireExternal restore path mode
@@ -450,7 +490,9 @@ ownCollectorHolds gcPath = Set.member gcPath <$> readTVarIO ownCollector
 -- of it before the collector can get the exclusive one) or AFTER (flag set; it
 -- skips the shared lock).  While the flag is set, new clients skip the GC lock
 -- and never block inside tempRootLock, so the collection body's brief
--- tempRootLock uses (withOtherTemporaryRoots, appendTempRoot) are safe.
+-- tempRootLock uses (withOtherTemporaryRoots' snapshot, appendTempRoot) are
+-- safe; the collection body itself runs outside tempRootLock
+-- (withTemporaryRootsExcept releases it before the action).
 --
 -- The release ordering closes the cross-process gap: a client that saw the flag
 -- set holds tempRootLock through openRoot, so it has finished creating its file
@@ -501,12 +543,26 @@ withOtherTemporaryRoots :: RawFilePath -> Fd -> ([ByteString] -> IO a) -> IO a
 withOtherTemporaryRoots directory requester = withTemporaryRootsExcept (Just requester) directory
 
 withTemporaryRootsExcept :: Maybe Fd -> RawFilePath -> ([ByteString] -> IO a) -> IO a
-withTemporaryRootsExcept requester directory action = withMVar tempRootLock $ \() -> do
-  own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
-  let retained = case requester of
-        Nothing -> own
-        Just fd -> Map.filter ((/= fd) . rootDescriptor) own
-  bracket (readRoots [] own retained) (mapM_ closeFd . snd) (action . fst)
+withTemporaryRootsExcept requester directory action = do
+  -- Snapshot the roots and open the external temporary-root files under
+  -- tempRootLock, then RELEASE it before running the caller's action.
+  -- The action used to run inside tempRootLock, so a collection (whose
+  -- action is the whole deletion loop) held the lock for its entire run:
+  -- every new client's withTempRootFile waited on tempRootLock and never
+  -- reached the own-collector skip below it, which is why new clients got
+  -- no answer for the whole collection.  The external
+  -- files stay locked (read) until the action ends, so their owners still
+  -- cannot append unseen roots mid-action; roots appended by THIS
+  -- process's connections during the action arrive through the STM
+  -- announcements (appendTempRoot announces every root), which the
+  -- collector re-reads before each deletion.
+  (roots, locks) <- withMVar tempRootLock $ \() -> do
+    own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
+    let retained = case requester of
+          Nothing -> own
+          Just fd -> Map.filter ((/= fd) . rootDescriptor) own
+    readRoots [] own retained
+  bracket_ (pure ()) (mapM_ closeFd locks) (action roots)
   where
     readRoots locks own retained = do
       entries <- directoryEntries directory
@@ -564,6 +620,93 @@ appendTempRoot fd path = withMVar tempRootLock $ \() -> do
 foreign import ccall safe "pread"
   c_read :: CInt -> Ptr () -> Word64 -> Word64 -> IO Int
 
+-- | Serialises the dedup shim's lstat(link_path) -> link(link_path, temp)
+-- sequence against the collector's unused-links pass (removeUnusedLinks).
+-- C++ gets this from the shared GC lock every writer takes before
+-- optimisePath runs; Haskell writers do not take that lock (point 3 lets
+-- them run during a collection), so the exclusion is this gate, taken for
+-- the whole FFI call by deduplicateTree and per entry by the links pass.
+-- The gate is process-wide; another daemon process's dedup during our
+-- collector's links pass has the same narrow window C++ has (its pass runs
+-- after the GC lock is dropped, gc.cc:790-798).
+{-# NOINLINE dedupGate #-}
+dedupGate :: MVar ()
+dedupGate = unsafePerformIO (newMVar ())
+
+-- | A name in STORE beside PATH, as long as its own, for an item on the way
+-- there or away from it.  PURPOSE tells the names apart.
+besidePath :: RawFilePath -> ByteString -> RawFilePath -> RawFilePath
+besidePath store purpose path =
+  let prefix = store <> "/"
+      name = B.drop (B.length prefix + 32) path
+      digest = encodeBase32 (hashBytes SHA256 (purpose <> ":" <> path))
+  in prefix <> B.take 32 digest <> name
+
+-- | Put the item at FRESH where PATH is, as C++ replaceValidPath (build.cc),
+-- and return where the item that was at PATH is now, when there was one.
+-- Where the system can exchange two names, PATH is there throughout; else the
+-- old item is moved to ASIDE first, and back when the new one cannot take its
+-- place.  All three are in one directory, which is writable.
+putInPlace :: RawFilePath -> RawFilePath -> RawFilePath -> IO (Maybe RawFilePath)
+putInPlace fresh path aside = do
+  present <- pathExists path
+  if not present then Files.rename fresh path >> pure Nothing else do
+    exchanged <- exchangePaths fresh path
+    if exchanged then pure (Just fresh) else do
+      deleteTree aside
+      Files.rename path aside
+      moved <- try (Files.rename fresh path)
+      case moved of
+        Right () -> pure (Just aside)
+        Left (failure :: IOException) -> do
+          Files.rename aside path `onException` ioError (userError
+            ("cannot put the new `" ++ C.unpack path ++ "' in place (" ++ show failure
+             ++ ") and cannot move the old one back; it is at `" ++ C.unpack aside ++ "'"))
+          ioError (userError ("cannot put the new `" ++ C.unpack path ++ "' in place ("
+                              ++ show failure ++ "); the old one is kept"))
+
+-- | Undo 'putInPlace', which returned OLD.
+takeBack :: RawFilePath -> RawFilePath -> Maybe RawFilePath -> IO ()
+takeBack fresh path old = case old of
+  Nothing -> Files.rename path fresh
+  Just place | place == fresh -> do
+    exchanged <- exchangePaths fresh path
+    unless exchanged $ ioError (userError ("cannot move `" ++ C.unpack fresh ++ "' back"))
+  Just place -> Files.rename path fresh >> Files.rename place path
+
+exchangePaths :: RawFilePath -> RawFilePath -> IO Bool
+exchangePaths first second =
+  withCStringBytes first $ \first' -> withCStringBytes second $ \second' -> do
+    result <- c_exchange first' second'
+    when (result < 0) (errnoIO ("cannot exchange `" ++ C.unpack first ++ "' and `" ++ C.unpack second ++ "'"))
+    pure (result == 0)
+
+-- | Before TREE, which was just made, is deduplicated in STORE: remove the
+-- links of .links that its files would be replaced by although they no longer
+-- hold what their name says, as those of a damaged item do.
+dropDamagedLinks :: RawFilePath -> RawFilePath -> IO ()
+dropDamagedLinks store = walk
+  where
+    walk p = do
+      status <- Files.getSymbolicLinkStatus p
+      if Files.isDirectory status
+        then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
+        else when (deduplicated status) $ do
+          digest <- contentName p
+          let link = store <> "/.links/" <> digest
+          existing <- (Just <$> Files.getSymbolicLinkStatus link) `catchMissing` pure Nothing
+          forM_ existing $ \_ -> do
+            actual <- contentName link
+            unless (actual == digest) $ Files.removeLink link
+
+-- | The files that are deduplicated, and the name of one in .links.
+deduplicated :: Files.FileStatus -> Bool
+deduplicated status = Files.isRegularFile status && Files.fileSize status >= 8192
+  && Files.fileMode status .&. 0o200 == 0
+
+contentName :: RawFilePath -> IO ByteString
+contentName path = encodeBase32 . hashDigest <$> hashNar path
+
 deduplicateTree :: RawFilePath -> RawFilePath -> IO ()
 deduplicateTree store path = do
   unless (store == path) $ do
@@ -574,8 +717,8 @@ deduplicateTree store path = do
       status <- Files.getSymbolicLinkStatus p
       if Files.isDirectory status
         then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
-        else when (Files.isRegularFile status && Files.fileSize status >= 8192 && Files.fileMode status .&. 0o200 == 0) $ do
-          digest <- hashFileNar p
+        else when (deduplicated status) $ do
+          digest <- contentName p
           let linkPath = store <> "/.links/" <> digest
               temporary = store <> "/.tmp-goonix-dedup"
               -- The C shim appends a "-<pid>-<attempt>" suffix to the temp path.
@@ -584,16 +727,14 @@ deduplicateTree store path = do
               -- corrupting adjacent heap (the CI evacuate segfault).  Allocate
               -- the prefix plus 32 bytes for the suffix and pass the capacity.
               tempCap = B.length temporary + 32
-          result <- withCStringBytes p $ \p' -> withCStringBytes linkPath $ \link' ->
+          result <- withMVar dedupGate $ \() ->
+            withCStringBytes p $ \p' -> withCStringBytes linkPath $ \link' ->
             allocaBytes tempCap $ \temp' -> do
               B.useAsCStringLen temporary $ \(src, len) ->
                 copyBytes temp' (castPtr src) len
               pokeByteOff temp' (B.length temporary) (0 :: Word8)
               c_dedup_link p' link' temp' (fromIntegral tempCap)
           when (result < 0) (errnoIO "cannot deduplicate store file")
-    hashFileNar p = do
-      hash <- hashNar p
-      pure (encodeBase32 (hashDigest hash))
 
 -- | A process-wide counter for temporary names.  The daemon serves every client
 -- in a THREAD of one process (Server.hs forkFinally handleClient), so getpid()
@@ -646,39 +787,103 @@ makeSymlinkAtomic target link = do
 mkdirParents :: RawFilePath -> IO ()
 mkdirParents path = withCStringBytes path $ \path' -> checkIO "cannot create directories" (c_mkdir_parents path' 0o755)
 
+-- | Take the set-id and write-by-others bits from the directory PATH and what
+-- is in it, C++ secureFilePerms.  A file with a name elsewhere too that is not
+-- the user BUILDER's stays as it is.
+secureKeptTree :: RawFilePath -> Maybe Word32 -> IO ()
+secureKeptTree path builder = keepTree path builder False 0 0
+
+-- | Give the directory PATH and what is in it to OWNER and GROUP (-1 leaves
+-- it), with the exception of 'secureKeptTree'.
+giveKeptTree :: RawFilePath -> Maybe Word32 -> UserID -> GroupID -> IO ()
+giveKeptTree path builder = keepTree path builder True
+
+keepTree :: RawFilePath -> Maybe Word32 -> Bool -> UserID -> GroupID -> IO ()
+keepTree path builder owning owner group = withCStringBytes path $ \path' -> do
+  done <- c_keep_tree path' (maybe (-1) fromIntegral builder) (if owning then 1 else 0) owner group
+  when (done < 0) $ errnoIO ("cannot keep `" ++ C.unpack path ++ "'")
+
 deleteTree :: RawFilePath -> IO ()
-deleteTree path = do
-  -- Use lstat, not fileExist: a symlink to another store path is dangling
-  -- outside the private sandbox root, but its directory entry still needs
-  -- to be removed.
-  result <- try (Files.getSymbolicLinkStatus path)
-  case result of
-    Left error' | isDoesNotExistError error' -> pure ()
-                | otherwise -> throwIO (error' :: IOException)
-    Right status -> remove status
+deleteTree path = () <$ deleteTreeCounted 0 path
+
+-- | Remove what is at PATH, as C++ deletePath does, and count the freed bytes
+-- as C++ _deletePathAt does (nix/libutil/util.cc): every file, directories
+-- apart, whose link count is at most 'threshold' at unlink time contributes
+-- its st_size.  Directories contribute 0 (C++ counts a moved directory's
+-- narSize separately, as bytesInvalidated).  Nothing there is no error.
+--
+-- The walk is in C (cbits/files.c): every name is looked up in an open
+-- directory and no symbolic link is followed.  Files are never chmod'ed: a
+-- store file is often deduplicated, sharing one inode with other store paths,
+-- and a mode set through one of them is the mode of all (a sandbox exec of the
+-- same file failed with EACCES while the collector removed another link).
+-- Removing a name needs the directory writable, which for PATH's own the
+-- counted section provides that every writer of the store shares: a mode of
+-- its own, put back as found, raced with the other writers.
+deleteTreeCounted :: Word64 -> RawFilePath -> IO Word64
+deleteTreeCounted threshold path = do
+  -- Asked in C, not by fileExist: a symlink to another store path is dangling
+  -- outside the private sandbox root, but its directory entry still has to go,
+  -- and on the Hurd even lstat starts a passive translator.
+  kind <- nodeKind path
+  case kind of
+    0 -> pure 0
+    1 -> delete
+    _ -> withWritableDirectory (parent path) delete
   where
-    remove status
-      | Files.isDirectory status = do
-          Files.setFileMode path 0o755
-          entries <- directoryEntries path
-          forM_ entries $ \entry -> deleteTree (path <> "/" <> entry)
-          Dir.removeDirectory path
-      | otherwise = do
-          let directory = parent path
-          -- Unlink needs write permission on the PARENT DIRECTORY, not on the
-          -- file, so do NOT chmod the file itself (C++ _deletePathAt, util.cc,
-          -- only makes directories writable to recurse, then unlinkat).  A store
-          -- file is often deduplicated: hard-linked into .links, sharing one
-          -- inode with other store paths.  chmod'ing it to 0o644 here would strip
-          -- the exec bit from that SHARED inode, so a concurrent build's sandbox
-          -- exec of the same file (e.g. the bootstrap bash builder) fails EACCES
-          -- while the GC deletes a different link to it.  Leave the file mode
-          -- untouched; removing this directory entry never changes the inode.
-          -- (The GC-vs-build EACCES race, 00a5faa26db.)  The directory, the
-          -- store's for an item that is a file, is made writable in the
-          -- counted section that every writer of it shares: a mode of its
-          -- own, put back as found, raced with the other writers.
-          withWritableDirectory directory (Files.removeLink path)
+    delete = alloca $ \freed -> do
+      poke freed 0
+      withCStringBytes path $ \path' -> do
+        done <- c_delete_tree path' threshold freed
+        when (done < 0) $ do
+          failure <- getErrno
+          when (failure == eBUSY) $ ioError (userError ("cannot delete `" ++ C.unpack path
+            ++ "': a file system is mounted in it (on the Hurd, a directory has a translator) or it is busy; what is left stays"))
+          errnoIO ("cannot delete `" ++ C.unpack path ++ "'")
+      peek freed
+
+-- | Let the daemon write the directory PATH, so that it can be moved.
+makeWritable :: RawFilePath -> IO ()
+makeWritable path = withCStringBytes path $ \path' -> do
+  done <- c_make_writable path'
+  when (done < 0) $ errnoIO ("cannot make `" ++ C.unpack path ++ "' writable")
+
+-- | What is at PATH: 0 nothing, 1 a directory, 2 anything else.
+nodeKind :: RawFilePath -> IO CInt
+nodeKind path = withCStringBytes path $ \path' -> do
+  kind <- c_node_kind path'
+  when (kind < 0) $ errnoIO ("cannot look at `" ++ C.unpack path ++ "'")
+  pure kind
+
+-- | C++ LocalStore::removeUnusedLinks (nix/libstore/gc.cc:587): unlink
+-- every .links entry whose link count is 1, and every entry below
+-- deduplicationMinSize (8192) whatever its link count, counting st_size
+-- per unlink.  Returns the counted bytes.  Each entry's stat+unlink runs
+-- under dedupGate so an in-process deduplicateTree cannot see the entry
+-- vanish between its lstat and its link (see dedupGate).  The caller holds
+-- the collector's exclusive GC lock, as for the deletions themselves.
+removeUnusedLinks :: RawFilePath -> IO Word64
+removeUnusedLinks store = do
+  let dir = store <> "/.links"
+  exists <- pathExists dir
+  if not exists then pure 0 else do
+    entries <- directoryEntries dir
+    foldM step (0 :: Word64) entries
+  where
+    step acc name = do
+      let path = store <> "/.links/" <> name
+      counted <- withMVar dedupGate $ \() -> do
+        result <- try (Files.getSymbolicLinkStatus path)
+        case result of
+          Left error' | isDoesNotExistError error' -> pure 0
+                      | otherwise -> throwIO (error' :: IOException)
+          Right status
+            | Files.linkCount status /= 1
+              && Files.fileSize status >= 8192 -> pure 0
+            | otherwise -> do
+                withWritableDirectory (store <> "/.links") (Files.removeLink path)
+                pure (fromIntegral (Files.fileSize status))
+      pure (acc + counted)
 
 directoryEntries :: RawFilePath -> IO [RawFilePath]
 directoryEntries path = bracket (Dir.openDirStream path) Dir.closeDirStream $ \stream -> do

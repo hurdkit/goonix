@@ -74,12 +74,23 @@
                         "printf 'run %s %s\\n' \"$RANDOM\" \"$RANDOM\" > \"$out\"\n"
                         "printf 'doc\\n' > \"$doc\"\n")))
             (built (build drv (build-mode normal)))
-            (checked (build drv (build-mode check))))
+            (checked
+             (guard (c ((store-protocol-error? c)
+                        (list (store-protocol-error-status c)
+                              (store-protocol-error-message c))))
+               (build-things store (list (derivation-file-name drv))
+                             (build-mode check))
+               #t)))
        (format #t "  normal build: ~a~%  check build: ~a~%" built checked)
        (expect "the build succeeds" (eq? built #t))
+       ;; C++ registerOutputs throws this as a plain Error, not as a failed
+       ;; build: the request ends with it and status 1.
        (expect "the check finds it not deterministic"
-               (and (string? checked)
-                    (string-contains checked "may not be deterministic"))))))
+               (equal? checked
+                       (list 1 (format #f "derivation `~a' may not be \
+deterministic: output `~a' differs"
+                                       (derivation-file-name drv)
+                                       (derivation->output-path drv "out"))))))))
 
   (format #t "~a: ~a~%" name (if (null? failures) "pass" "FAIL"))
   (close-connection store)

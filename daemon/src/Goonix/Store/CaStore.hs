@@ -19,9 +19,10 @@ module Goonix.Store.CaStore
   , goonixRecordFields
   , importGoonixGraph
   , resolvedHashOf
+  , derivationFromPath
   ) where
 
-import Control.Exception (SomeException, throwIO, try)
+import Control.Exception (throwIO)
 import Control.Monad (foldM, forM, forM_, unless, when)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.ByteString (ByteString)
@@ -36,13 +37,15 @@ import Goonix.Store.Database
 import Goonix.Store.Derivation
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Hash (sha256)
+import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.Path (storePathToName, makeTextPath)
 import Goonix.Store.ReadOnly
 import Goonix.Store.RecordSignature
+import Goonix.Store.Settings (Settings)
 import Goonix.Store.Records
 import Goonix.Store.Writing (addTextToStore)
 import System.Posix.Types (Fd)
-import System.IO (hPutStrLn, stderr)
+import Goonix.Failure (logLine)
 
 -- | Create the records tables if absent (C++ initialiseGoonixRecords).
 initCaRecords :: Store -> IO ()
@@ -55,10 +58,19 @@ resolvedHashOf = resolvedHashOfBytes . writeDerivation
 resolvedHashOfBytes :: ByteString -> ByteString
 resolvedHashOfBytes = encodeBase16 . sha256
 
-readDerivation :: ByteString -> IO Derivation
-readDerivation path = do
-  bytes <- B.readFile (C.unpack path)
+readDerivation :: Store -> ByteString -> IO Derivation
+readDerivation store path = do
+  _ <- assertStorePathStrict store path
+  bytes <- readPlainFile path
   either (ioError . userError) pure (parseDerivation bytes)
+
+-- | C++ derivationFromPath (misc.cc): 'readDerivation' of a valid path.
+derivationFromPath :: Store -> ByteString -> IO Derivation
+derivationFromPath store path = do
+  _ <- assertStorePathStrict store path
+  valid <- isValidPath store path
+  unless valid $ throwIO (storeError ("path `" ++ C.unpack path ++ "' is not valid"))
+  readDerivation store path
 
 -- | A stored choice belongs to the current input graph only when the resolved
 -- derivation still has an authenticated record for it.  C++
@@ -71,7 +83,7 @@ chosenOutputForCurrentGraph :: (ByteString -> IO ()) -> Store -> ByteString -> B
 chosenOutputForCurrentGraph report store unresolved output = do
   current <- chosenOutput (database store) unresolved output
   if B.null current then pure B.empty else do
-    original <- readDerivation unresolved
+    original <- readDerivation store unresolved
     if not (goonixAddressed (Map.lookup "goonixAddressing" (environment original)))
       then pure current
       else do
@@ -81,11 +93,11 @@ chosenOutputForCurrentGraph report store unresolved output = do
                           || not (B.null (outputHash out)) -> pure (outputPath out)
               Just _ -> chosenOutput (database store) path name
         missing <- or <$> forM (Map.toList (inputDrvs original)) (\(path, names) -> do
-          drv <- readDerivation path
+          drv <- readDerivation store path
           or <$> forM (Set.toList names) (\name -> B.null <$> nameOf path drv name))
         currentValid <- isValidPath store current
         if missing && currentValid then pure current else do
-          resolved <- resolveDerivation (storeDirectory store) unresolved original nameOf
+          resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) unresolved original nameOf
           records <- queryRecords (database store) (resolvedHashOf resolved) output
           if any (\record -> recordPath record == current) records
             then pure current
@@ -153,7 +165,7 @@ realisedOutputPath store drvPath drv output =
           if chosenValid
             then pure chosen
             else do
-              resolved <- resolveDerivation (storeDirectory store) drvPath drv (realisedOutputPath store)
+              resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) drvPath drv (realisedOutputPath store)
               let hash = resolvedHashOf resolved
               selected <- selectGoonixOutput store drvPath output hash B.empty False
               when (B.null selected) $
@@ -164,10 +176,10 @@ realisedOutputPath store drvPath drv output =
 -- | C++ resolvedDerivationPath / writeResolvedDerivation: the resolved
 -- derivation is stored as text named after the original (minus .drv), with its
 -- input sources as references.  addTextToStore appends the .drv suffix itself.
-writeResolvedDerivation :: Fd -> Store -> ByteString -> Derivation -> IO ByteString
-writeResolvedDerivation rootFd store originalPath resolved = do
+writeResolvedDerivation :: Settings -> Fd -> Store -> ByteString -> Derivation -> IO ByteString
+writeResolvedDerivation settings rootFd store originalPath resolved = do
   either (ioError . userError) pure (checkResolvedDerivation (storeDirectory store) resolved)
-  addTextToStore rootFd store (name <> ".drv") (writeDerivation resolved) references
+  addTextToStore settings rootFd store (name <> ".drv") (writeDerivation resolved) references
   where
     name0 = storePathToName (storeDirectory store) originalPath
     name = if ".drv" `B.isSuffixOf` name0 then B.dropEnd 4 name0 else name0
@@ -178,7 +190,7 @@ resolvedDerivationPath _rootFd store originalPath resolved = do
   let name0 = storePathToName (storeDirectory store) originalPath
       name = if ".drv" `B.isSuffixOf` name0 then B.dropEnd 4 name0 else name0
       references = Set.toList (inputSrcs resolved)
-  pure (makeTextPath (storeDirectory store) (name <> ".drv") (writeDerivation resolved) references)
+  either (throwIO . storeError) pure (makeTextPath (storeDirectory store) (name <> ".drv") (writeDerivation resolved) references)
 
 -- | C++ recordBuild: a signed permanent fact.  The resolved hash is recomputed
 -- from the stored resolved derivation, never client-supplied.
@@ -187,7 +199,7 @@ recordBuild store resolvedPath output path origin relocationChecked = do
   unless (isStorePathStrict (storeDirectory store) path) $
     ioError (userError ("path `" ++ C.unpack path ++ "' is not a valid store path"))
   either (ioError . userError) pure (assertNotReserved (storeDirectory store) path)
-  resolved <- readDerivation resolvedPath
+  resolved <- readDerivation store resolvedPath
   let hash = resolvedHashOf resolved
       record = BuildRecord hash resolvedPath output path origin relocationChecked B.empty
       payload = canonicalBuildRecordPayload record
@@ -214,7 +226,7 @@ importGoonixGraph rootFd store unresolved offered hints = do
       offeredRecords = [BuildRecord hash resolvedPath output path origin checked signature
                        | (hash, resolvedPath, output, path, origin, checked, signature) <- offered]
       hintFor path output = Map.lookup (path, output) hintMap
-      load path = readDerivation path
+      load path = readDerivation store path
       resolve originalPath = do
         seen <- readIORef visiting
         if Set.member originalPath seen then pure () else do
@@ -236,7 +248,7 @@ importGoonixGraph rootFd store unresolved offered hints = do
               dependency <- load input
               or <$> forM (Set.toList outs) (\output -> B.null <$> nameOf input dependency output))
             unless missing $ do
-              r <- resolveDerivation (storeDirectory store) originalPath original nameOf
+              r <- resolveDerivation (storeDirectory store) (derivationFromPath store) originalPath original nameOf
               -- importGoonixBuildGraph computes this path only.  C++ does not
               -- register it yet: a selected input output may still need to be
               -- substituted before the resolved text can name it as a reference.
@@ -279,11 +291,8 @@ importGoonixGraph rootFd store unresolved offered hints = do
     -- actually signed; only that digest is compared to the canonical record.
     authenticateGraphRecord store' record resolvedBytes = do
       rawSignature <- decodeRecordSignature (recordSignature record)
-      verified <- try (verifySignature rawSignature)
-      verifiedHash <- case verified of
-        Left (exception :: SomeException) ->
-          throwIO (StoreError (C.pack ("goonix build record authentication failed: " ++ show exception)) 1)
-        Right value -> pure value
+      -- A refusal is in the words of `guix authenticate', as C++ has it.
+      verifiedHash <- verifySignature rawSignature
       let expected = resolvedHashOfBytes (canonicalBuildRecordPayload record)
       -- The record's path and origin are authenticated fields.  Check that
       -- they name this store before adding the fact; no filesystem mutation.
@@ -318,11 +327,11 @@ goonixRecordFields records includeHash = concatMap fields records
 -- already made; facts plus record-backed routing hints.  Names, not input
 -- availability, determine R; no query repairs a choice.
 queryGoonixBuildGraph :: Store -> ByteString -> IO ([BuildRecord], [ByteString])
-queryGoonixBuildGraph store = queryGoonixBuildGraphWithLog store (hPutStrLn stderr . C.unpack)
+queryGoonixBuildGraph store = queryGoonixBuildGraphWithLog store logLine
 
 queryGoonixBuildGraphWithLog :: Store -> (ByteString -> IO ()) -> ByteString -> IO ([BuildRecord], [ByteString])
 queryGoonixBuildGraphWithLog store logWarning unresolved = do
-  (_, records, hints) <- visit (Set.empty, [], []) unresolved =<< readDerivation unresolved
+  (_, records, hints) <- visit (Set.empty, [], []) unresolved =<< readDerivation store unresolved
   pure (records, hints)
   where
     visit state@(visited, records, hints) originalPath original
@@ -330,7 +339,7 @@ queryGoonixBuildGraphWithLog store logWarning unresolved = do
       | otherwise = do
           let state' = (Set.insert originalPath visited, records, hints)
           state'' <- foldM (\acc (input, _) -> do
-              dependency <- readDerivation input
+              dependency <- readDerivation store input
               visit acc input dependency) state' (Map.toList (inputDrvs original))
           if not (goonixAddressed (Map.lookup "goonixAddressing" (environment original)))
             then pure state''
@@ -344,12 +353,12 @@ queryGoonixBuildGraphWithLog store logWarning unresolved = do
                         else chosenOutput (database store) path output
               -- A member with an unchosen input output is unresolved.
               missing <- or <$> forM (Map.toList (inputDrvs original)) (\(input, outs) -> do
-                dependency <- readDerivation input
+                dependency <- readDerivation store input
                 or <$> forM (Set.toList outs) (\output -> B.null <$> nameOf input dependency output))
               if missing
                 then pure state''
                 else do
-                  resolved <- resolveDerivation (storeDirectory store) originalPath original nameOf
+                  resolved <- resolveDerivation (storeDirectory store) (derivationFromPath store) originalPath original nameOf
                   let hash = resolvedHashOf resolved
                   foldM (\acc@(v, rs, hs) (output, _) -> do
                     chosen <- chosenOutput (database store) originalPath output

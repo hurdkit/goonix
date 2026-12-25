@@ -277,7 +277,7 @@ if test "$client_rc" = 124; then
 fi
 test "$client_rc" -ne 0 || {
   echo 'FAIL: failed-build client unexpectedly succeeded' >&2; exit 1; }
-expected="build of $failing_drv failed"
+expected="build of \`$failing_drv' failed"
 grep -F "$expected" "$out/client.log" || {
   echo 'FAIL: client did not report the failed derivation' >&2; exit 1; }
 if grep -F 'MVar' "$out/client.log"; then

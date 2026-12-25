@@ -19,7 +19,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.MVar (newEmptyMVar, newMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString as B
@@ -40,7 +40,7 @@ main = do
   -- the input pipe is writable (closing it would make sendLine fail EPIPE first).
   (_inRead, inWrite) <- createPipe
   inputHandle <- fdToHandle inWrite
-  stopped <- newEmptyMVar
+  stopped <- newMVar False
   let hook = Hook { hookInput = inputHandle, hookOutputFd = outFd
                   , hookBuilder = inputHandle, hookPid = 0, hookStopped = stopped }
   emitted <- newIORef (0 :: Int)

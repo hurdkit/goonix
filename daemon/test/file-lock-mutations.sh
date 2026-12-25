@@ -17,7 +17,11 @@ run_fault() {
   cp "$tmp/daemon/src/Goonix/Store/Files.hs" "$tmp/Files.hs.original"
   case $name in
     reader-closes)
-      perl -0pi -e 's/            pure Nothing/            unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing/' \
+      # A holder that leaves while others stay.  Named by the line before it:
+      # Files.hs has other releases which end in "pure Nothing".  The reader
+      # that leaves before the last one closes the descriptor: earlier ones
+      # would fail at their own release, before the expected assertion.
+      perl -0pi -e 's/(\(holders - 1\) owner\) table\)\n            )pure Nothing/$1(if holders == 2 then unsafePerformIO (closeFd (Fd fd)) `seq` pure Nothing else pure Nothing)/' \
         "$tmp/daemon/src/Goonix/Store/Files.hs"
       ;;
     busy-after-kill)
@@ -32,12 +36,18 @@ run_fault() {
     echo "mutation did not change the lock table: $name" >&2
     return 1
   fi
-  if goonix_run_capped ghc -threaded -O0 -outputdir "$tmp/obj" -o "$tmp/file-locks" \
+  # A mutant which does not build has not been rejected: the log of a run would
+  # be one from an earlier time.
+  if ! goonix_run_capped ghc -threaded -O0 -outputdir "$tmp/obj" -o "$tmp/file-locks" \
       -i"$tmp/daemon/src" "$tmp/file-locks.hs" "$tmp/daemon/cbits/files.c" \
       "$tmp"/daemon/src/Goonix/*.hs "$tmp"/daemon/src/Goonix/Store/*.hs \
       "$tmp"/daemon/src/Goonix/Build/*.hs -lgcrypt -lsqlite3 -lz -lbz2 \
-      >"$logs/$name-build.log" 2>&1 && \
-      goonix_run_capped "$tmp/file-locks" "$tmp/store" >"$logs/$name.log" 2>&1; then
+      >"$logs/$name-build.log" 2>&1; then
+    echo "mutation did not build: $name" >&2
+    tail -5 "$logs/$name-build.log" >&2
+    return 1
+  fi
+  if goonix_run_capped "$tmp/file-locks" "$tmp/store" >"$logs/$name.log" 2>&1; then
     echo "mutation unexpectedly passed: $name" >&2
     return 1
   fi

@@ -217,6 +217,8 @@
 ;; path and a four-byte read-only flag in a GSP0002 plan, so these mounts
 ;; alone prove that the plan exceeds the old limit, before counting the
 ;; builder, its closure, arguments, environment, or the other plan fields.
+;; The builder looks for every source in the sandbox, by a list of their names
+;; which refers to none of them.
 (record "large-sandbox-plan-build"
   (guard (c (else
              (when (store-protocol-error? c)
@@ -238,9 +240,18 @@
                                  (add-text-to-store store (source-name n)
                                    (string-append (number->string n) "\n")))
                                (iota (- count 1) 1))))
+           (listing (add-text-to-store store "root-ci-large-plan-list"
+                                       (string-join sources "\n" 'suffix)))
+           (script (string-append
+                    "n=0; while read -r p; do test -f \"$p\" || "
+                    "{ echo \"missing from the sandbox: $p\" >&2; exit 1; }; "
+                    "n=$((n+1)); done < " listing "; "
+                    "test $n = " (number->string count)
+                    " && printf large-plan-built > $out"))
+           ;; The builder is in the sandbox only as a declared input.
            (drv (derivation store "pr6-large-sandbox-plan" bash
-                            '("-c" "printf large-plan-built > $out")
-                            #:sources sources))
+                            (list "-c" script)
+                            #:sources (cons* bash listing sources)))
            (out (derivation->output-path drv)))
       (format #t "  large-sandbox-plan: sources=~a source-mount-wire-bytes=~a ~
 lower-bound=~a old-limit=~a~%"

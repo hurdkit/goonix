@@ -19,7 +19,7 @@ label=${2:-$(basename "$daemon")}
 mode=${ROOT_CI_MODE:-installed}
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 here="$root/daemon/test/differential"
-work=/tmp/pr6-root-ci/$label
+work=${ROOT_CI_DIR:-/tmp/pr6-root-ci}/$label
 uid=$(id -u)
 gid=$(id -g)
 

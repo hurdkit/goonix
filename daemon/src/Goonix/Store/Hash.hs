@@ -27,7 +27,6 @@ import Data.Bits (xor)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
-import qualified Data.ByteString.Char8 as C
 import System.Posix.ByteString (RawFilePath)
 import Data.Word (Word8)
 import Foreign.C.String (CString, withCString)
@@ -35,7 +34,7 @@ import Foreign.C.Types (CInt (..), CSize (..), CUInt (..))
 import Foreign.ForeignPtr (ForeignPtr, newForeignPtr, withForeignPtr)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr)
-import System.IO (IOMode (ReadMode), withBinaryFile)
+import Goonix.Store.Open (withFileForReading)
 import Foreign.Storable (peek)
 import System.IO.Unsafe (unsafePerformIO)
 
@@ -90,7 +89,7 @@ hashBytesIO algorithm input = do
     c_hash_buffer (algorithmId algorithm) out (castPtr ptr) (fromIntegral size)
 
 hashFile :: HashAlgorithm -> RawFilePath -> IO Hash
-hashFile algorithm path = withBinaryFile (C.unpack path) ReadMode $ \handle -> do
+hashFile algorithm path = withFileForReading path $ \handle -> do
   sink <- newHashSink algorithm
   let loop = do
         bytes <- B.hGetSome handle 1048576

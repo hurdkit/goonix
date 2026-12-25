@@ -3,16 +3,18 @@
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
-import Control.Monad (forM_, unless)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar, tryPutMVar)
+import Control.Exception (try)
+import Control.Monad (forM_, unless, void, when)
 import qualified Data.ByteString.Char8 as C
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Goonix.Build.Scheduler
-import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduledShared, runScheduledCounted)
+import Goonix.Build.Runtime (JobSpec (..), Outcome (..), runScheduled, runScheduledShared, runScheduledCounted)
 import Goonix.Build.Scheduler.Differential (differentialTests)
+import Goonix.Store.ReadOnly (StoreError (..))
 import System.Timeout (timeout)
 
 assert :: String -> Bool -> IO ()
@@ -156,6 +158,11 @@ main = do
     addJob "a-download" DownloadJob [] withBuild
   let (_, separateStarts) = step Tick separate
   assert "separate download slot overlaps build" (separateStarts == [Start "z-build", Start "a-download"])
+  downloadFirst <- either (error . ("add download first: " ++)) pure $ do
+    withDownload <- addJob "a-download" DownloadJob [] (initialState 1 (Just 1) True)
+    addJob "z-build" BuildJob [] withDownload
+  let (_, downloadFirstStarts) = step Tick downloadFirst
+  assert "a download with its own slot takes no build slot" (downloadFirstStarts == [Start "a-download", Start "z-build"])
   merged <- either (error . ("merge shared job: " ++)) pure $
     addJob "build" BuildJob [] (initialState 1 (Just 1) True)
   let (mergedRunning, _) = step Tick merged
@@ -355,6 +362,29 @@ main = do
   assert "plain sharing runs the graph then uses its answer"
     (plainOrder == ["plain.drv", plainGraph, "plain.drv"])
   assert "plain sharing discovers no input or download" (plainJobs == ["plain.drv", plainGraph])
+  -- --max-jobs=0 limits builders.  Substitutions still run, one at a time,
+  -- as in C++ SubstitutionGoal::tryToRun.  Download slots that are set apart
+  -- keep their own count.
+  single <- substitutions 0 Nothing 1 1
+  assert "one substitution runs with no build slots" (single == Just (1, 1))
+  several <- substitutions 0 Nothing 3 1
+  assert "substitutions run one at a time with no build slots" (several == Just (3, 1))
+  apart <- substitutions 0 (Just 2) 3 2
+  assert "download slots keep their count with no build slots" (apart == Just (3, 2))
+  -- A derivation job gets no slot from this: the request ends and names it.
+  fetched <- newIORef False
+  built <- newIORef False
+  let note flag name role = JobSpec name Set.empty role $ \_ _ ->
+        writeIORef flag True >> pure Done
+  refused <- timeout 3000000 (try (runScheduled 0 Nothing True
+    (\name _ _ -> error ("unexpected job discovery: " ++ show name))
+    [note fetched "source" DownloadJob, note built "derivation" BuildJob]))
+  assert "a derivation job still has no build slot" (case refused of
+    Just (Left (StoreError message _)) ->
+      message == "build cannot continue; waiting jobs: derivation"
+    _ -> False)
+  assert "the substitution beside it ran" =<< readIORef fetched
+  assert "the derivation job did not run" . not =<< readIORef built
   -- One real input-addressed request: the parent first discovers the output
   -- goal, then all N already-valid source goals, then resumes to build.  This
   -- is not N independent jobs.  Doubling a linear request must not multiply
@@ -367,6 +397,29 @@ main = do
   assert "source request scheduling stays linear"
     (largeWork <= 5 * smallWork `div` 2)
   putStrLn "scheduler properties: PASS"
+
+-- | One request with LIMIT build slots and APART download slots for COUNT
+-- substitutions.  Each stays running until TOGETHER of them have run at once,
+-- so a lower limit never finishes, and then a little longer, so that one start
+-- too many is seen.  The result is how many ran and the most at once, or
+-- Nothing when the request does not end.
+substitutions :: Int -> Maybe Int -> Int -> Int -> IO (Maybe (Int, Int))
+substitutions limit apart count together = do
+  counts <- newIORef (0 :: Int, 0 :: Int, 0 :: Int)
+  enough <- newEmptyMVar
+  let spec i = JobSpec (C.pack ("source-" ++ show i)) Set.empty DownloadJob $ \_ _ -> do
+        now <- atomicModifyIORef' counts $ \(active, ran, peak) ->
+          ((active + 1, ran + 1, max peak (active + 1)), active + 1)
+        when (now >= together) (void (tryPutMVar enough ()))
+        readMVar enough
+        threadDelay 20000
+        atomicModifyIORef' counts $ \(active, ran, peak) -> ((active - 1, ran, peak), ())
+        pure Done
+  ended <- timeout 3000000 (runScheduled limit apart True
+    (\name _ _ -> error ("unexpected job discovery: " ++ show name))
+    (map spec [1 .. count]))
+  (_, ran, peak) <- readIORef counts
+  pure ((ran, peak) <$ ended)
 
 sourceRequestWork :: Int -> IO Integer
 sourceRequestWork n = do

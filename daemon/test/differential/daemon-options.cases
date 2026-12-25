@@ -3,17 +3,15 @@
 # accept (it runs), usage (argp refuses it: status 64), value (a value is
 # refused: status 1), help, usage-text or version (it prints and exits 0).
 # ",c++=WHAT" after it says what C++ does instead, where it does not do what
-# its code means: since its C++20 port, guix-daemon.cc reads
-# build-extra-chroot-dirs with the Boolean overload of Settings::get, so a
-# second --chroot-directory is refused (daemon/DIFFERENCES.md).
+# its code means.
 # Then the settings that the Haskell daemon must have afterwards, KEY=VALUE
 # separated by semicolons ("-" for none; listen= the sockets separated by
 # commas, debug=1), then the arguments.  @F@ stands for a directory of the
 # test.
 accept	build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org
 accept	build-users-group=guixbuild;build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--build-users-group	guixbuild	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org
-accept,c++=value	build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
-accept,c++=value	build-users-group=guixbuild;build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--build-users-group	guixbuild	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept	build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept	build-users-group=guixbuild;build-max-silent-time=3600;build-timeout=86400;build-log-compression=gzip;build-discover=false;substitute-urls=https://bordeaux.guix.gnu.org https://ci.guix.gnu.org;build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--build-users-group	guixbuild	--max-silent-time	3600	--timeout	86400	--log-compression	gzip	--discover=no	--substitute-urls	https://bordeaux.guix.gnu.org https://ci.guix.gnu.org	--chroot-directory	@F@/chroot-a	--chroot-directory	@F@/chroot-b
 accept	build-use-substitutes=false;build-use-sandbox=false	--max-silent-time	0	--timeout	0	--log-compression	none	--no-substitutes	--discover=yes	--substitute-urls	https://example.org	--disable-chroot
 accept	system=x86_64-linux	--system=x86_64-linux
 accept	system=x86_64-linux	--system	x86_64-linux
@@ -123,7 +121,7 @@ value	-	--max-jobs=x
 value	-	--cores=
 value	-	--timeout=12s
 accept	build-timeout=5	--timeout=+5
-accept,c++=value	build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--chroot-directory=@F@/chroot-a	--chroot-directory	@F@/chroot-b
+accept	build-extra-chroot-dirs=@F@/chroot-a @F@/chroot-b	--chroot-directory=@F@/chroot-a	--chroot-directory	@F@/chroot-b
 accept	listen=@F@/socket-a,@F@/socket-b	--listen=@F@/socket-a	--listen	@F@/socket-b
 usage	-	foo
 usage	-	--max-jobs=2	foo

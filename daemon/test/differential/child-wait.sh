@@ -16,5 +16,5 @@ out=$(mktemp -d /tmp/child-wait.XXXXXX)
 trap 'rm -rf "$out"' EXIT
 goonix_run_capped ghc -threaded -rtsopts -O0 -XGHC2024 -XBangPatterns \
   -outputdir "$out/obj" -o "$out/child-wait" \
-  -i"$root/daemon/src" "$here/child-wait.hs"
+  -i"$root/daemon/src" "$here/child-wait.hs" "$root/daemon/cbits/helpers.c"
 goonix_run_capped "$out/child-wait" +RTS -A1m -N -RTS

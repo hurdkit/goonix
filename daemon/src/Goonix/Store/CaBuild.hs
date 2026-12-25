@@ -24,7 +24,7 @@ module Goonix.Store.CaBuild
   , isStorePathStrict
   ) where
 
-import Control.Exception (bracket, catch, throwIO, onException, SomeException)
+import Control.Exception (catch, throwIO, onException, SomeException)
 import Control.Monad (forM, forM_, unless, when, foldM)
 import Data.Bits ((.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -39,7 +39,7 @@ import Data.Word (Word64, Word8)
 import Goonix.Store.Base32 (base32Alphabet)
 import Goonix.Store.Ca
 import Goonix.Store.Derivation
-import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents)
+import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents, besidePath, putInPlace)
 import Goonix.Store.Hash
 import Goonix.Store.Nar (hashNar, dumpNar)
 import Goonix.Store.Path (makeFixedOutputPath, storePathToName, validateStoreName)
@@ -52,7 +52,8 @@ import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr, minusPtr)
 import System.IO.Unsafe (unsafePerformIO)
-import System.IO (IOMode (..), withBinaryFile, openBinaryFile, hClose)
+import System.IO (IOMode (..), withBinaryFile, hFlush)
+import Goonix.Store.Open (pathExists, withFileForReading, withNewFile)
 
 caError :: String -> IO a
 caError message = throwIO (userError message)
@@ -222,7 +223,7 @@ rewriteRegularFile path from to mode = do
   original <- Files.fileMode <$> Files.getSymbolicLinkStatus path
   when (original .&. 0o400 == 0) (Files.setFileMode path ((original .&. 0o7777) .|. 0o400))
   let temporary = path <> ".goonix-rewrite"
-  exists <- Files.fileExist temporary
+  exists <- pathExists temporary
   when exists (caError ("CA temporary file `" ++ C.unpack temporary ++ "' already exists"))
   let keep = B.length from * 4 - 1
       -- The emit point: hold back only a WHOLE match of FROM that straddles it.
@@ -259,10 +260,12 @@ rewriteRegularFile path from to mode = do
       -- failure (cancelled only after the rename succeeds), so a rejected
       -- output does not leave a .goonix-rewrite that poisons the next build.
       removeTemporary = do
-        present <- Files.fileExist temporary
+        present <- pathExists temporary
         when present (Files.removeLink temporary)
-  (bracket (openBinaryFile (C.unpack path) ReadMode) (hClose) $ \input ->
-    bracket (openBinaryFile (C.unpack temporary) WriteMode) (\output -> hClose output) $ \output -> do
+  -- As C++: the temporary is a file which this call creates, and neither it
+  -- nor the original is reached through a link.
+  (withFileForReading path $ \input ->
+    withNewFile temporary 0o600 $ \output descriptor -> do
       let loop pending consumed = do
             chunk <- B.hGetSome input (128 * 1024)
             if B.null chunk
@@ -272,9 +275,10 @@ rewriteRegularFile path from to mode = do
                     count = process combined
                 rewriteChunk combined count consumed >>= B.hPut output
                 loop (B.drop count combined) (consumed + count)
-      loop B.empty 0)
+      loop B.empty 0
+      hFlush output
+      Files.setFdMode descriptor (mode .&. 0o7777))
     `onException` removeTemporary
-  Files.setFileMode temporary mode
   restoreMtime temporary False
   Files.rename temporary path
 
@@ -318,7 +322,7 @@ rewriteTree path from to = go path 0 True
                 when insideOutput (Files.setFileMode parentPath 0o700)
                 (do
                   let replacement = current <> ".goonix-new-link"
-                  replacementExists <- Files.fileExist replacement
+                  replacementExists <- pathExists replacement
                   when replacementExists (caError ("CA temporary symlink `" ++ C.unpack replacement ++ "' already exists"))
                   Files.createSymbolicLink target' replacement
                   Files.rename replacement current
@@ -492,20 +496,23 @@ checkGoonixDerivationOutputs store drvPath drv = do
         }
       provisionalBytes = writeDerivation tokenForm
       suffix output = if output == "out" then "" else "-" <> output
+  -- A token or placeholder path is not made by makeStorePath, which checks a
+  -- name; check all of them before one goes into any path.
+  mapM_ (validateStoreName . (name <>) . suffix) (Map.keys (outputs drv))
   forM_ (Map.toList (outputs drv)) $ \(output, out) -> do
     let path = outputPath out
         outName = name <> suffix output
     expected <- if not (B.null (outputHash out))
       then do
         (recursive, algorithm, digest) <- parseHashInfo out
-        pure (makeFixedOutputPath store recursive algorithm digest outName)
+        makeFixedOutputPath store recursive algorithm digest outName
       else case addressing of
         Content -> pure (if resolved
           then tokenPath store output outName
           else makePlaceholder store bytes output outName)
-        Resolved -> pure (if resolved
+        Resolved -> if resolved
           then resolvedAddressedPath store output outName provisionalBytes
-          else makePlaceholder store bytes output outName)
+          else pure (makePlaceholder store bytes output outName)
         Input -> Left ("goonix: input-addressed output `" ++ C.unpack output ++ "' reached CA validation")
     when (path /= expected) $
       Left ("goonix: output `" ++ C.unpack output ++ "' has incorrect path `" ++ C.unpack path
@@ -537,17 +544,18 @@ checkInputAddressedPolicy drv load = do
           caError ("input-addressed derivation depends on content/resolved-addressed `"
             ++ C.unpack input ++ "'; mark the dependent as content-addressed too (goonix mixed policy)")
 
--- | C++ resolveDerivation: the realised callback chooses each input output's
+-- | C++ resolveDerivation: LOAD reads an input derivation (C++
+-- derivationFromPath), the realised callback chooses each input output's
 -- path; placeholders are substituted in builder/args/env; content outputs stay
 -- at token paths, resolved outputs get resolvedAddressedPath over the canonical
 -- bytes without goonixResolved, then the marker is set and the env synced.
-resolveDerivation :: ByteString -> ByteString -> Derivation
+resolveDerivation :: ByteString -> (ByteString -> IO Derivation) -> ByteString -> Derivation
   -> (ByteString -> Derivation -> ByteString -> IO ByteString)
   -> IO Derivation
-resolveDerivation store unresolvedPath unresolved realised = do
+resolveDerivation store load unresolvedPath unresolved realised = do
   replacementLists <- forM (Map.toList (inputDrvs unresolved)) $ \(input, outs) ->
     forM (Set.toList outs) $ \output -> do
-      inDrv <- loadDerivation input
+      inDrv <- load input
       case Map.lookup output (outputs inDrv) of
         Nothing -> caError ("derivation has no output `" ++ C.unpack output ++ "'")
         Just out -> do
@@ -587,15 +595,12 @@ resolveDerivation store unresolvedPath unresolved realised = do
         then pure (output, out)
         else do
           let name = storePathToName store (outputPath (outputs unresolved Map.! output))
-          pure (output, out { outputPath = resolvedAddressedPath store output name pathBytes })
+          path <- either caError pure (resolvedAddressedPath store output name pathBytes)
+          pure (output, out { outputPath = path })
     _ -> pure (Map.toList (outputs marked))
   let resolved = syncEnv (marked { outputs = Map.fromList resolvedOutputs })
   either caError pure (checkResolvedDerivation store resolved)
   pure resolved
-  where
-    loadDerivation path = do
-      bytes <- B.readFile (C.unpack path)
-      either caError pure (parseDerivation bytes)
 
 -- | C++ contentOutputOrder: an output referring to a sibling's token is
 -- finalised after that sibling; cycles are refused.
@@ -631,8 +636,8 @@ data Finalised = Finalised
 -- verify the inverse mapping, and return the final path with its NAR facts.
 finaliseContentOutput :: Store -> ByteString -> ByteString -> ByteString -> ByteString
   -> [RawFilePath] -> Map.Map ByteString ByteString -> RawFilePath
-  -> (ByteString -> IO ()) -> IO Finalised
-finaliseContentOutput store storeDir token output name allPaths finalOutputs actualTokenPath addTempRoot = do
+  -> (ByteString -> IO ()) -> (ByteString -> IO Bool) -> IO Finalised
+finaliseContentOutput store storeDir token output name allPaths finalOutputs actualTokenPath addTempRoot damaged = do
   let physical = if B.null actualTokenPath then token else actualTokenPath
       referencePaths0 = allPaths ++ Map.elems finalOutputs
   checkReservedTree physical 0 (baseName token)
@@ -642,7 +647,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
   (initialReferences, _) <- scanReferences physical referencePaths0
   built <- treeHash physical
   let namingReferences = Set.delete token initialReferences
-      final = contentAddressedPath storeDir output name built (Set.toList namingReferences)
+  final <- either caError pure (contentAddressedPath storeDir output name built (Set.toList namingReferences))
   addTempRoot final
   let referencePaths = final : referencePaths0
       oldHash = hashPart token
@@ -660,7 +665,8 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         -- so the digest differs and a legitimate reuse reads as a collision.
         same <- sameContent final final token built Map.empty
         unless same (caError ("CA content address collision at `" ++ C.unpack final ++ "': existing item differs"))
-        deleteTree physical
+        physicalValid <- isValidPath store physical
+        unless physicalValid (deleteTree physical)
         (references, nar, size) <- scanAndHash final
         pure (Finalised final references nar size False)
       -- C++ finaliseContentOutput: a final path produced by an earlier output of
@@ -668,6 +674,16 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
       stagedSibling = any (\(siblingToken, siblingFinal) ->
         siblingFinal == final || (physical == siblingToken && final == siblingFinal))
         (Map.toList finalOutputs)
+      -- A repair: what was just built has the address of an item that is
+      -- valid and no longer has these contents, and takes its place.
+      replaceDamaged = do
+        rewriteTree physical oldHash newHash
+        good <- sameContent physical final token built Map.empty
+        unless good (caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
+        (references, nar, size) <- scanAndHash physical
+        old <- putInPlace physical final (besidePath storeDir "replaced" final)
+        forM_ old deleteTree
+        pure (Finalised final references nar size True)
       finaliseFresh = do
         rewriteTree physical oldHash newHash
         Files.rename physical final
@@ -675,7 +691,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         unless good (deleteTree final >> caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
         (references, nar, size) <- scanAndHash final
         pure (Finalised final references nar size True)
-  exists <- Files.fileExist final
+  exists <- pathExists final
   if not exists
     then finaliseFresh
     else do
@@ -689,7 +705,9 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
           -- and prove the inverse mapping below (C++ ca.cc).
           deleteTree final
           finaliseFresh
-        else reuseExisting
+        else do
+          broken <- if valid then damaged final else pure False
+          if broken then replaceDamaged else reuseExisting
 
 -- | C++ removeGoonixEnvironment: goonix* and __files/__file:* are daemon
 -- metadata, never builder environment.

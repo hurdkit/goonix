@@ -121,8 +121,15 @@
 
 (define (run directory url keys tag name)
   (define separate? (string-prefix? "e/" name))
+  (define ensure? (string-prefix? "ensure/" name))
+  (when (and ensure? (not (member name '("ensure/b" "ensure/c"))))
+    (error "no such ensure-path case" name))
+  (define base-name
+    (cond (separate? (string-drop name 2))
+          (ensure? (string-drop name 7))
+          (else name)))
   (define the-case
-    (or (assoc-ref %cases (if separate? (string-drop name 2) name))
+    (or (assoc-ref %cases base-name)
         (error "no such case" name)))
   (define public-key (read-key (string-append keys "/signing-key.pub")))
   (define private-key (read-key (string-append keys "/signing-key.sec")))
@@ -227,7 +234,10 @@ Deriver: ~a~%"
                                     (case-prebuilt the-case)))
       (close-connection other)))
 
-  ;; Build A; the trace tells what was substituted and what built.
+  ;; Ensure-path uses opcode 10 directly. It must realise the same reference
+  ;; closure as a derivation output's substitution goal, without building the
+  ;; derivations that were used only to construct this fixture's store paths.
+  (define request-name (if ensure? "ensure-path" "build"))
   (define failure #f)
   (define trace
     (call-with-output-string
@@ -235,18 +245,22 @@ Deriver: ~a~%"
         (parameterize ((current-build-output-port port))
           (guard (c ((store-protocol-error? c)
                      (set! failure (store-protocol-error-message c))))
-            (build-derivations store (list (assoc-ref derivations "A"))))))))
+            (if ensure?
+                (ensure-path store (output "A"))
+                (build-derivations store (list (assoc-ref derivations "A")))))))))
+  (define (substitution-sequence event key)
+    (filter-map (lambda (m)
+                  (let ((path (match:substring m 1)))
+                    (any (match-lambda
+                           ((label . drv)
+                            (and (string=? path (key drv)) label)))
+                         derivations)))
+                (list-matches (string-append "@ " event " ([^ \n]+)") trace)))
   (define (labels event key)
-    (sort (filter-map (lambda (m)
-                        (let ((path (match:substring m 1)))
-                          (any (match-lambda
-                                 ((label . drv)
-                                  (and (string=? path (key drv)) label)))
-                               derivations)))
-                      (list-matches (string-append "@ " event " ([^ \n]+)")
-                                    trace))
-          string<?))
+    (sort (substitution-sequence event key) string<?))
   (define substituted (labels "substituter-succeeded" derivation->output-path))
+  (define substituted-order
+    (substitution-sequence "substituter-succeeded" derivation->output-path))
   (define built (labels "build-started" derivation-file-name))
   (define (show labels)
     (if (null? labels) "-" (string-join labels)))
@@ -254,21 +268,30 @@ Deriver: ~a~%"
     (sort (filter (compose (cut valid-path? store <>) output)
                   (map car derivations))
           string<?))
-  (format #t "~a: substituted ~a; built ~a; valid ~a~%"
-          name (show substituted) (show built) (show valid))
+  (format #t "~a: substituted ~a; order ~a; built ~a; valid ~a~%"
+          name (show substituted) (show substituted-order) (show built) (show valid))
   (when failure
-    (format #t "~a: the build failed: ~a~%" name failure))
-  (let ((ok (and (not failure)
-                 (equal? substituted (case-substituted the-case))
-                 (equal? built (case-built the-case))
-                 ;; Every output that was neither prebuilt, substituted nor
-                 ;; built (X) is absent.
-                 (equal? valid
-                         (sort (delete-duplicates
-                                (append (case-prebuilt the-case)
-                                        (case-substituted the-case)
-                                        (case-built the-case)))
-                               string<?)))))
+    (format #t "~a: ~a failed: ~a~%" name request-name failure))
+  (let* ((ensure-chain? (string=? name "ensure/b"))
+         (ensure-missing? (string=? name "ensure/c"))
+         (expected-substituted
+          (cond (ensure-chain? (case-substituted the-case))
+                (ensure? '())
+                (else (case-substituted the-case))))
+         (expected-built (if ensure? '() (case-built the-case)))
+         (expected-valid
+          (sort (delete-duplicates
+                 (append (case-prebuilt the-case) expected-substituted expected-built))
+                string<?))
+         (ok (and (if ensure-chain? (not failure)
+                      (if ensure-missing? failure (not failure)))
+                  (equal? substituted expected-substituted)
+                  (equal? built expected-built)
+                  (equal? valid expected-valid)
+                  (or (not ensure-chain?)
+                      (equal? substituted-order '("C" "B" "A")))
+                  (or (not ensure-missing?)
+                      (not (valid-path? store (output "A")))))))
     (unless ok
       (display trace))
     (format #t "~a: ~a~%" name (if ok "pass" "FAIL"))

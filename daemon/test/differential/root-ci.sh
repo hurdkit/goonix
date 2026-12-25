@@ -21,7 +21,9 @@ label=${2:-$(basename "$daemon")}
 mode=${ROOT_CI_MODE:-installed}
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 here="$root/daemon/test/differential"
-work=/tmp/pr6-root-ci/$label
+# The stores of the daemons are below $work, so no part of its name may be a
+# symbolic link: a client names such a store otherwise than the daemon does.
+work=${ROOT_CI_DIR:-/tmp/pr6-root-ci}/$label
 uid=$(id -u)
 gid=$(id -g)
 

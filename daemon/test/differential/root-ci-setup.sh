@@ -23,7 +23,7 @@ set -uo pipefail
 daemon=${1:?usage: root-ci.sh DAEMON [LABEL]}
 label=${2:-$(basename "$daemon")}
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
-work=/tmp/pr6-root-ci/$label
+work=${ROOT_CI_DIR:-/tmp/pr6-root-ci}/$label
 # Store items are read-only (dirs 0555), so `rm -rf` alone cannot unlink their
 # entries: it fails EACCES per file and leaves the previous run's store standing
 # while the script goes on to seed and test it.  The counted gate hit exactly

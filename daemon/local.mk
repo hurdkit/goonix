@@ -65,6 +65,7 @@ guix-daemon: guix-sandbox $(DAEMON_SOURCES) daemon/src/Goonix/Config.hs
   $(top_srcdir)/daemon/cbits/files.c \
   $(top_srcdir)/daemon/cbits/helpers.c \
   $(top_srcdir)/daemon/cbits/logs.c \
+  $(top_srcdir)/daemon/cbits/hurd.c \
 	  $(top_srcdir)/daemon/app/Main.hs; mv $@.tmp $@
 
 install-exec-local: guix-daemon guix-sandbox
@@ -89,7 +90,7 @@ daemon/src/Goonix/Config.hs: Makefile guix/store/schema.sql
 	  "$@" "$(storedir)" "$(localstatedir)/guix" \
 	  "$(localstatedir)/log/guix" "$(sysconfdir)/guix" "$(bindir)" \
 	  "$(libexecdir)" "$(localedir)" "$(guix_system)" "$(GUIX_SUBSTITUTE_URLS)" \
-	  "$(top_srcdir)/guix/store/schema.sql"
+	  "$(top_srcdir)/guix/store/schema.sql" "$(SLIRP4NETNS)"
 
 else !BUILD_HASKELL_DAEMON
 # The Haskell build owns a different target graph.  Force the existing C++
@@ -100,13 +101,15 @@ endif !BUILD_HASKELL_DAEMON
 EXTRA_DIST += \
   daemon/cabal.project daemon/guix-daemon.cabal daemon/local.mk \
   daemon/make-config.scm daemon/app/Main.hs \
-  daemon/src/Goonix/Store/Wire.hs \
+  daemon/src/Goonix/Failure.hs daemon/src/Goonix/Store/Wire.hs \
   daemon/src/Goonix/Store/Base32.hs daemon/src/Goonix/Store/Hash.hs \
   daemon/src/Goonix/Store/Database.hs daemon/src/Goonix/Store/ReadOnly.hs \
   daemon/src/Goonix/Store/Settings.hs daemon/src/Goonix/Store/Server.hs \
   daemon/src/Goonix/Store/Config.hs daemon/src/Goonix/Store/Socket.hs \
   daemon/src/Goonix/Store/GuixProgram.hs \
-  daemon/src/Goonix/Store/Substitute.hs daemon/src/Goonix/Store/Archive.hs daemon/src/Goonix/Build/Engine.hs daemon/src/Goonix/Build/Offload.hs daemon/src/Goonix/Build/Scheduler.hs daemon/src/Goonix/Build/Shared.hs daemon/src/Goonix/Build/Wait.hs daemon/cbits/sockets.c daemon/cbits/files.c \
+  daemon/src/Goonix/Store/Open.hs \
+  daemon/src/Goonix/Store/Substitute.hs daemon/src/Goonix/Store/Archive.hs daemon/src/Goonix/Build/Engine.hs daemon/src/Goonix/Build/Offload.hs daemon/src/Goonix/Build/Scheduler.hs daemon/src/Goonix/Build/Shared.hs daemon/src/Goonix/Build/Wait.hs daemon/cbits/sockets.c daemon/cbits/files.c daemon/cbits/hurd.c \
+  daemon/test/hurd-build-processes.c daemon/test/hurd-build-processes.sh \
   daemon/src/Goonix/Store/Path.hs daemon/src/Goonix/Store/Derivation.hs \
   daemon/src/Goonix/Store/Nar.hs daemon/src/Goonix/Store/References.hs \
   daemon/src/Goonix/Store/Ca.hs \
@@ -114,6 +117,7 @@ EXTRA_DIST += \
   daemon/test/record-signature/Main.hs \
   daemon/src/Goonix/Build/CaDecision.hs daemon/src/Goonix/Build/Runtime.hs \
   daemon/src/Goonix/Build/Graph.hs daemon/src/Goonix/Build/Scheduler.hs \
+  daemon/src/Goonix/Build/Leftovers.hs daemon/src/Goonix/Build/AtExit.hs \
   daemon/test/scheduler/Main.hs \
   daemon/test/shared-scheduler/Main.hs \
   daemon/test/scheduler/Goonix/Build/Scheduler/Model.hs \
@@ -122,12 +126,26 @@ EXTRA_DIST += \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
   daemon/test/wanted-outputs-substituter.scm \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \
+  daemon/test/build-leftovers.scm daemon/test/build-leftovers.sh \
+  daemon/test/build-log-close.scm daemon/test/build-log-close.sh \
+  daemon/test/log-lines.scm daemon/test/log-lines.sh \
+  daemon/test/child-descriptors.scm daemon/test/child-descriptors.sh \
+  daemon/test/stale-sandboxes.sh \
+  daemon/test/offload-hooks.scm daemon/test/offload-hooks.sh daemon/test/offload/hooks-helper.sh \
+  daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
+  daemon/test/build-outputs.scm daemon/test/build-outputs.sh \
+  daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
+  daemon/test/at-exit.hs daemon/test/at-exit.sh \
+  daemon/test/end-group.c daemon/test/end-group.sh \
+  daemon/test/spawn-group.c daemon/test/spawn-group.sh \
   daemon/test/ca-decision/Main.hs \
   daemon/test/ca-vectors/Main.hs \
   daemon/test/ca-leftover/Main.hs daemon/test/ca-leftover.sh \
   daemon/test/rewrite-mode/Main.hs daemon/test/rewrite-mode.sh \
   nix/libstore/rewrite-mode-probe.cc \
   daemon/test/dedup-mode/Main.hs daemon/test/dedup-mode.sh \
+  daemon/test/dedup-settings/Main.hs daemon/test/dedup-settings.sh \
+  daemon/test/platform-contract/Main.hs daemon/test/platform-contract.sh \
   nix/libstore/dedup-probe.cc \
   daemon/test/delete-mode/Main.hs daemon/test/delete-mode.sh \
   nix/libstore/delete-probe.cc \
@@ -166,6 +184,7 @@ EXTRA_DIST += \
   daemon/test/differential/read-only.sh daemon/test/differential/transports.sh \
   daemon/test/differential/guix-readonly.sh \
   daemon/test/differential/socket-startup.sh \
+  daemon/test/differential/error-text.sh daemon/test/differential/error-text.scm \
   daemon/test/differential/stale-socket.c daemon/test/differential/socket-connect.c \
   daemon/test/differential/socket-query.c \
   daemon/test/differential/builtin-ci.sh daemon/test/differential/builtin-ci.scm \
@@ -173,9 +192,13 @@ EXTRA_DIST += \
   daemon/test/differential/cabal-modules.sh \
   daemon/test/differential/dedup-overflow.sh daemon/test/differential/dedup-overflow-test.c \
   daemon/test/differential/dedup-linkcount-test.c \
+  daemon/test/differential/restore-zero-write.sh daemon/test/differential/restore-zero-write-test.c \
   daemon/test/differential/delete-hardlink.sh daemon/test/differential/delete-hardlink.hs \
   daemon/test/differential/sqlite-contention.sh daemon/test/differential/sqlite-contention.hs \
   daemon/test/differential/socket-idle.sh daemon/test/differential/socket-idle.hs \
+  daemon/test/differential/closed-connection.sh daemon/test/differential/closed-connection.hs \
+  daemon/test/differential/hook-reader.sh daemon/test/differential/hook-reader.hs \
+  daemon/test/differential/import-unsigned.sh daemon/test/differential/import-unsigned.scm \
   daemon/test/differential/child-wait.sh daemon/test/differential/child-wait.hs \
   daemon/test/differential/authenticate-busy.sh daemon/test/differential/authenticate-busy.hs \
   daemon/test/differential/stop-drain.sh daemon/test/differential/stop-drain.scm \
@@ -183,10 +206,21 @@ EXTRA_DIST += \
   daemon/test/differential/sessions-no-signal.scm \
   daemon/test/differential/unrelated-reference.sh \
   daemon/test/differential/unrelated-reference.scm \
+  daemon/test/differential/strict-paths.sh \
+  daemon/test/differential/strict-paths.scm \
   daemon/test/differential/store-read-only-mount.sh \
   daemon/test/differential/store-read-only-mount.scm \
+  daemon/test/differential/symlinked-store.sh \
   daemon/test/differential/reference-specifier.sh \
   daemon/test/differential/reference-specifier.scm \
+  daemon/test/differential/build-failure.sh \
+  daemon/test/differential/build-failure.scm \
+  daemon/test/differential/builder-location.sh \
+  daemon/test/differential/builder-location.scm \
+  daemon/test/differential/build-failure-hook.sh \
+  daemon/test/differential/child-setup.sh \
+  daemon/test/differential/child-setup.scm \
+  daemon/test/spawn-failure.sh daemon/test/spawn-failure.c \
   daemon/test/differential/substitute-closure.sh \
   daemon/test/differential/substitute-closure.scm \
   daemon/test/differential/keep-valid-outputs.sh \
@@ -254,6 +288,21 @@ EXTRA_DIST += \
   daemon/sandbox/README.md daemon/sandbox/guix-sandbox.cc \
   daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/seed-restore.scm \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
+  daemon/test/repair.sh daemon/test/repair.scm \
+  daemon/test/replace-item.sh daemon/test/replace-item/Main.hs \
+  daemon/test/deny-renameat2.c \
+  daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
+  daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
+  daemon/test/fixed-output-plain.sh daemon/test/fixed-output-plain.scm \
+  daemon/test/ca-temporary.sh daemon/test/ca-temporary.scm \
+  daemon/test/gc-trash.sh daemon/test/gc-trash.scm \
+  daemon/test/derivation-read.sh daemon/test/derivation-read.scm \
+  daemon/test/derivation-inputs.sh daemon/test/derivation-inputs.scm \
+  daemon/test/links-directory.sh daemon/test/links-directory.scm \
+  daemon/test/dangling-output.sh daemon/test/dangling-output.scm \
+  daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
+  daemon/test/platform-mismatch-hook.sh \
+  daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \
   daemon/test/sandbox-probe/README.md \
   daemon/test/sandbox-probe/UPSTREAM-REUSE.md \
   daemon/test/sandbox-probe/ThreadedUnshareProbe.hs \

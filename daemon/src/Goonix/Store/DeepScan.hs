@@ -23,10 +23,11 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek)
 import Goonix.Store.Settings (Settings, setting, settingBool, settingInt)
+import Goonix.Store.Files (createPipeCloseOnExec)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.Files (fileExist, isRegularFile, getFileStatus, fileAccess)
-import System.Posix.IO.ByteString (createPipe, fdToHandle, closeFd)
+import System.Posix.IO.ByteString (fdToHandle, closeFd)
 import System.Posix.Process (getProcessStatus, ProcessStatus (..))
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.Types (CPid (..), Fd (..))
@@ -76,7 +77,7 @@ runDeepScanHelper settings tree tokens buildUser = do
         Just (uid, gid) -> (uid, gid)
         Nothing -> (maxBound, maxBound)
       timeoutSeconds = settingInt "goonix-deep-scan-timeout" 3600 settings
-  (readFd, writeFd) <- createPipe
+  (readFd, writeFd) <- createPipeCloseOnExec
   -- The child inherits writeFd (dup2 to stdout/stderr); the parent closes its
   -- copy right after the spawn so EOF arrives when the child exits.
   bracket (fdToHandle readFd) hClose $ \readHandle -> do

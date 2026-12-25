@@ -6,6 +6,7 @@ module Goonix.Store.Server
   ( serve
   , serveSocket
   , serveListener
+  , idleLimitSeconds
   , openListener
   , activationSockets
   , prepareStore
@@ -20,11 +21,12 @@ module Goonix.Store.Server
   , writeFrame
   ) where
 
-import Control.Concurrent (forkFinally)
-import Control.Concurrent.STM (TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, writeTVar)
+import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
+import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
 import Control.Exception (Exception, IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, try)
-import Control.Monad (unless, when)
+import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
+import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -35,49 +37,62 @@ import Data.Word (Word32, Word64)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_description))
-import Goonix.Store.GuixProgram (absPath)
+import Goonix.Store.GuixProgram (absPath, canonPath)
 import Goonix.Store.Database (Value (Bytes))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
+import Goonix.Failure (failureText, logLine)
+import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
-import Goonix.Store.Substitute (substitutablePaths, substitutableInfos, substitutePath)
+import Goonix.Store.Substitute (substitutablePaths, substitutableInfos)
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
-import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath)
+import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath, repairBySubstitute)
 import Goonix.Build.Users (loadUserPool)
-import Goonix.Build.Shared (goalWorkers, newShared)
-import Goonix.Store.Hash (algorithmFromName, hashDigest, Hash (..), HashAlgorithm (..))
-import Goonix.Store.Base32 (decodeBase32)
+import Goonix.Build.Shared (Shared, goalWorkers, newShared)
+import Goonix.Store.Hash (algorithmFromName, Hash (..), HashAlgorithm (..))
 import Goonix.Store.Wire
 import Goonix.Store.Writing
 import qualified Goonix.Store.Collector as Collector
 import Goonix.Store.Path (validateStoreName)
-import Goonix.Store.Ca (assertNotReserved)
+import Goonix.Store.Ca (assertNotReserved, isReservedStorePath)
 import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, queryGoonixBuildGraphWithLog, goonixRecordFields)
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, deleteTree, mkdirParents, directoryEntries, catchMissing, deduplicateTree)
+import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
 import System.Posix.IO (closeFd)
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
 import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd (..))
-import System.Posix.User (getRealUserID)
-import System.IO (hPutStrLn, stderr)
+import System.Posix.User (getEffectiveUserID, getRealUserID)
 import System.IO.Error (isDoesNotExistError)
 
 -- | What the accept loops and the connections of one daemon process share so
 -- that the daemon can stop in an orderly way.
 --
 -- The C++ daemon gives each client a process of its own, in a session of its
--- own.  A SIGTERM for its listening process ends that process alone: the
--- clients that are connected keep their session processes and are served to
--- the end.  Here every client is a thread of the process that listens, so the
--- process is asked to stop instead: it accepts nobody else, serves the clients
--- it has until each has disconnected, and only then ends.
+-- own, and installs its termination-signal handler in each such process
+-- (nix-daemon.cc, processConnection); the listening process keeps the
+-- default action and dies at once on SIGTERM, while the per-client
+-- processes are never signalled and serve their clients to the end.  Here
+-- every client is a thread of the one process that listens, so a stop
+-- request cannot both end the process and keep serving.  The divergence,
+-- chosen deliberately: stop accepting, and serve each client until it
+-- disconnects or has had no work for 'idleLimitSeconds' without a break
+-- (goal workers finish theirs).  Waiting for every client to disconnect of
+-- its own accord is not an option: a container shell (a browser sandbox)
+-- holds its connection indefinitely with nothing in flight, and a stop that
+-- waits for it never completes -- the daemon then refuses new clients
+-- forever without ever exiting.  Closing a session as soon as it is idle is
+-- none either: a client between two requests, `guix build' after its build
+-- for one, would be cut off.  A client whose connection is closed sees a
+-- clean end-of-file and can reconnect; a current operation, result
+-- included, is never interrupted.
 data Lifecycle = Lifecycle
   { lifecycleStopping :: !(TVar Bool)
   , lifecycleSessions :: !(TVar (Map.Map Integer Session))
@@ -104,6 +119,18 @@ data Session = Session
   , sessionHeld :: !(TVar (Map.Map Held Int))
   -- ^ What the engine holds for this session now, each with the number of
   -- times it is held.
+  , sessionBusy :: !(TVar Int)
+  -- ^ Operations this session is executing now: incremented for the whole
+  -- of one request/response turn (dispatch and its result), so zero means
+  -- the session thread is blocked waiting for the client's next request.
+  -- Together with 'sessionHeld' this is what "this session holds no work"
+  -- means at shutdown.
+  , sessionChanged :: !(TVar Word64)
+  -- ^ When 'sessionBusy' or 'sessionHeld' last changed, on the monotonic
+  -- clock in nanoseconds; when the client connected, if neither has.
+  , sessionSocket :: !Socket
+  -- ^ The client's socket, kept so that a stop can shut an idle session
+  -- down (see 'drainSessions'); only the session's own thread closes it.
   , sessionOthers :: !(TVar (Map.Map Integer Session))
   -- ^ The table this session is in.
   }
@@ -127,10 +154,12 @@ openSession :: Lifecycle -> Socket -> IO Session
 openSession lifecycle client = do
   pid <- maybe 0 fromIntegral <$> peerPid client
   held <- newTVarIO Map.empty
+  busy <- newTVarIO 0
+  changed <- getMonotonicTimeNSec >>= newTVarIO
   atomically $ do
     number <- readTVar (lifecycleNextSession lifecycle)
     writeTVar (lifecycleNextSession lifecycle) (number + 1)
-    let session = Session number pid held (lifecycleSessions lifecycle)
+    let session = Session number pid held busy changed client (lifecycleSessions lifecycle)
     modifyTVar' (lifecycleSessions lifecycle) (Map.insert number session)
     pure session
 
@@ -138,11 +167,22 @@ closeSession :: Session -> IO ()
 closeSession session = atomically $
   modifyTVar' (sessionOthers session) (Map.delete (sessionNumber session))
 
+-- | Adjust a session's in-flight operation count (see 'sessionBusy').
+adjustBusy :: Session -> Int -> IO ()
+adjustBusy session delta = changing session $
+  modifyTVar' (sessionBusy session) (max 0 . (+ delta))
+
+-- | Change what a session is doing, and note when.
+changing :: Session -> STM () -> IO ()
+changing session change = do
+  now <- getMonotonicTimeNSec
+  atomically $ change >> writeTVar (sessionChanged session) now
+
 -- | Run an action with something on the session's record.
 holding :: Session -> Held -> IO a -> IO a
 holding session held = bracket_ (count 1) (count (-1))
   where
-    count change = atomically $ modifyTVar' (sessionHeld session) $ Map.alter
+    count change = changing session $ modifyTVar' (sessionHeld session) $ Map.alter
       (\current -> case maybe 0 id current + change of
         0 -> Nothing
         times -> Just (times :: Int)) held
@@ -187,8 +227,10 @@ serveSocket config lifecycle path = do
 
 -- | Serve the clients of one listening socket.  Returns once the daemon has
 -- been asked to stop and has nothing left to do: the socket is closed, every
--- client has disconnected, and no build that a departed client left behind is
--- still being cleaned up.
+-- client has disconnected or been without work for 'idleLimitSeconds' and
+-- had its connection closed, every session has left the table, and no build a
+-- departed client left behind is still being cleaned up (see
+-- 'drainSessions').
 serveListener :: ServerConfig -> Lifecycle -> Socket -> IO ()
 serveListener config lifecycle listener = do
   initialiseState config
@@ -219,10 +261,64 @@ serveListener config lifecycle listener = do
   -- Later clients are refused, as they are once the C++ listening process is
   -- gone.  The socket file stays, as it does there.
   closeSocket listener
-  atomically $ do
-    sessions <- readTVar (lifecycleSessions lifecycle)
-    workers <- goalWorkers shared
-    check (Map.null sessions && workers == 0)
+  drainSessions lifecycle shared
+
+-- | How long a session without work is kept once the daemon was asked to
+-- stop, counted from the end of its last work, before or after the request.
+idleLimitSeconds :: Int
+idleLimitSeconds = 30
+
+-- | Wait for an orderly stop to complete: no session still has work in
+-- flight, no daemon-owned goal worker is still running, and every session
+-- has left the table (so its temporary roots, store handle and socket
+-- have been cleaned up by its own thread).
+--
+-- A session is busy while it executes an operation ('sessionBusy') or
+-- holds locks or children ('sessionHeld'); a build in flight inside a
+-- goal worker is busy work even when its starter has gone.  A session that
+-- has been neither for 'idleLimitSeconds' without a break is shut down --
+-- its blocked read wakes with end-of-file, its cleanups run, and it leaves
+-- the table -- rather than waited on: it may be a container shell that will
+-- never disconnect on its own, and a stop that waits for it would never
+-- complete.  A client which keeps asking is served to the end.  The wait is
+-- for a change of the sessions or for the time of the next one which is due.
+-- The snapshot and the shutdown are not atomic together: a session that
+-- starts an operation in between has that turn fail with a broken
+-- connection on a daemon that is stopping anyway; its locks and children are
+-- released by the same cleanups, and any goal it started outlives it in its
+-- worker, which this wait still covers.
+drainSessions :: Lifecycle -> Shared -> IO ()
+drainSessions lifecycle shared = go
+  where
+    limit = fromIntegral idleLimitSeconds * 1000000000 :: Word64
+    go = do
+      now <- getMonotonicTimeNSec
+      (settled, idle, before) <- atomically observe
+      let ends = [(changed + limit, socket) | (changed, socket) <- idle]
+          later = [end - now | (end, _) <- ends, end > now]
+      forM_ [socket | (end, socket) <- ends, end <= now] shutdownSocket
+      unless settled $ do
+        timer <- traverse (\wait -> registerDelay (fromIntegral (wait `div` 1000) + 1))
+                          (if null later then Nothing else Just (minimum later))
+        atomically $ do
+          (_, _, current) <- observe
+          due <- maybe (pure False) readTVar timer
+          check (due || current /= before)
+        go
+    observe = do
+      sessions <- readTVar (lifecycleSessions lifecycle)
+      workers <- goalWorkers shared
+      rows <- mapM (\session -> (,,,)
+                    <$> readTVar (sessionBusy session)
+                    <*> readTVar (sessionHeld session)
+                    <*> readTVar (sessionChanged session)
+                    <*> pure session)
+                (Map.elems sessions)
+      let idle = [(changed, sessionSocket session)
+                  | (busy, held, changed, session) <- rows, busy == 0, Map.null held]
+          token = (workers, [(sessionNumber session, busy, Map.size held)
+                              | (busy, held, _, session) <- rows])
+      pure (Map.null sessions && workers == 0, idle, token)
 
 -- | The first two steps of the C++ LocalStore constructor
 -- (local-store.cc:72-73), which every other one follows: create the store
@@ -248,12 +344,48 @@ prepareStore store = do
     -2 -> failed "setting up a private mount namespace"
     -3 -> failed ("remounting " ++ C.unpack store ++ " writable")
     _ -> failed "executing the daemon again in its private mount namespace"
+  checkStoreNotSymlink store
   where
     describe :: Errno -> String
     describe errno = ioe_description (errnoToIOError "" errno Nothing Nothing)
 
 foreign import ccall unsafe "goonix_make_store_writable"
   c_make_store_writable :: CString -> IO CInt
+
+-- | C++ checkStoreNotSymlink (local-store.cc:44-58), which that constructor
+-- runs too: neither the store directory nor one above it may be a symbolic
+-- link, unless NIX_IGNORE_SYMLINK_STORE is 1.  A client names such a store by
+-- where the link leads and the daemon does not, so that no output is where the
+-- daemon wants it.  C++ refuses each connection with the message; this daemon
+-- ends with it at start-up, before it changes the store's owner or mode.
+checkStoreNotSymlink :: ByteString -> IO ()
+checkStoreNotSymlink store = do
+  ignored <- getEnv "NIX_IGNORE_SYMLINK_STORE"
+  unless (ignored == Just "1") (check (canonPath store))
+  where
+    check "/" = pure ()
+    check path = do
+      status <- Files.getSymbolicLinkStatus path
+      when (Files.isSymbolicLink status) $
+        throwIO (storeError ("the path `" ++ C.unpack path
+          ++ "' is a symlink; this is not allowed for the store and its parent directories"))
+      check (above path)
+    above path =
+      let parent = B.init (fst (C.breakEnd (== '/') path))
+      in if B.null parent then "/" else parent
+
+-- | Make STORE/.links, which C++ makes when the store is opened
+-- (local-store.cc:74): before anything is built.  Deduplication and the
+-- collector work on what is in it, so it is to be a directory of the daemon's
+-- own.
+prepareLinks :: ByteString -> IO ()
+prepareLinks store = do
+  let links = store <> "/.links"
+  mkdirParents links
+  status <- Files.getSymbolicLinkStatus links
+  self <- getEffectiveUserID
+  unless (Files.isDirectory status && Files.fileOwner status == self) $
+    throwIO (storeError ("`" ++ C.unpack links ++ "' is not a directory of the daemon's own"))
 
 initialiseState :: ServerConfig -> IO ()
 initialiseState config = do
@@ -279,6 +411,7 @@ initialiseState config = do
           || Files.fileMode status .&. 0o7777 /= 0o1775) $ do
       Files.setOwnerAndGroup (configStore config) 0 gid
       Files.setFileMode (configStore config) 0o1775
+  prepareLinks (configStore config)
   let state = configStateDirectory config
   user <- getUserEntryForID uid
   mkdirParents (state <> "/gcroots/auto")
@@ -318,9 +451,12 @@ handleClient :: ServerConfig -> Session -> Socket -> IO ()
 handleClient config session client = do
   isTcpClient <- isTcp client
   credential <- peerUid client
+  group <- peerGid client
   uid <- getRealUserID
   let isTrusted = not isTcpClient && maybe False (\peer -> peer == 0 || fromIntegral peer == uid) credential
-      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient }
+      user = if isTcpClient then Nothing
+        else (\u g -> (fromIntegral u, fromIntegral g)) <$> credential <*> group
+      settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient, clientUser = user }
   settingsRef <- newIORef settings
   pid <- getProcessID
   credentialId <- pure (maybe 0 id credential)
@@ -333,10 +469,11 @@ handleClient config session client = do
         catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)) report)
     report
   where
-    report exception = hPutStrLn stderr ("guix-daemon: " ++ show (exception :: SomeException))
+    report exception = logLine ("guix-daemon: " <> failureText exception)
 
 reportOperation :: String -> SomeException -> IO ()
-reportOperation where' exception = hPutStrLn stderr ("guix-daemon operation " ++ where' ++ ": " ++ show exception)
+reportOperation where' exception = logLine
+  (C.pack ("guix-daemon operation " ++ where' ++ ": ") <> failureText exception)
 
 temporaryRootsPath :: ServerConfig -> ByteString
 temporaryRootsPath config = configStateDirectory config <> "/temproots"
@@ -381,23 +518,34 @@ handleConnection config session store client settingsRef rootFd rootPath = do
       case next of
         Left (_ :: IOError) -> pure ()
         Right operation -> do
-          result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
-          case result of
-            Left exception -> do
-              reportOperation (show operation) exception
-              case fromException exception of
-                Just Collector.GCLimitReached -> throwIO exception
-                Nothing -> pure ()
-              case fromException exception of
-                Just refusal@(InvalidOperation _) ->
-                  -- Tell the client and end the connection.
-                  writeSocket client (encodeInt stderrError <> encodeString (C.pack (show refusal)) <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
-                Nothing -> do
-                  case fromException exception of
-                    Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
-                    Nothing -> writeSocket client (encodeInt stderrError <> encodeString (C.pack (show (exception :: SomeException))) <> encodeInt 1)
-                  loop clientVersion
-            Right () -> loop clientVersion
+          -- The whole turn -- dispatch and its result -- is bracketed as
+          -- busy, so a stop knows this session is not the idle one it may
+          -- close: it is either blocked above in the read (idle), or in
+          -- here finishing an operation whose result is still owed.
+          again <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
+            result <- try (dispatch config session store client settingsRef rootFd rootPath clientVersion operation)
+            case result of
+              Left exception -> do
+                reportOperation (show operation) exception
+                case fromException exception of
+                  Just Collector.GCLimitReached -> throwIO exception
+                  Nothing -> case fromException exception of
+                    -- The client is gone; ending the connection is the whole
+                    -- response (there is nobody left to write an error to).
+                    Just Collector.ClientGone -> throwIO exception
+                    Nothing -> pure ()
+                case fromException exception of
+                  Just refusal@(InvalidOperation _) -> do
+                    -- Tell the client and end the connection.
+                    writeSocket client (encodeInt stderrError <> encodeString (C.pack (show refusal)) <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
+                    pure False
+                  Nothing -> do
+                    case fromException exception of
+                      Just (StoreError message status) -> writeSocket client (encodeInt stderrError <> encodeString message <> if clientVersion .&. 0xff >= 8 then encodeInt status else B.empty)
+                      Nothing -> writeSocket client (encodeInt stderrError <> encodeString (failureText exception) <> encodeInt 1)
+                    pure True
+              Right () -> pure True
+          when again (loop clientVersion)
 
 dispatch :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> Word32 -> Word32 -> IO ()
 dispatch config session store client settingsRef rootFd rootPath clientVersion operation = case operation of
@@ -417,6 +565,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     fixed <- readIntSocket client
     recursiveField <- readIntSocket client
     algorithmField <- readStringSocket client
+    -- The NAR is read before anything is refused: left unread, it would be
+    -- taken for the next requests.
+    dump <- readNarSocket client
     -- Compatibility hack (nix-daemon.cc wopAddToStore): when the obsolete
     -- `fixed' field is not 1, C++ forces BOTH sha256 AND recursive = true.
     -- Overriding only the algorithm leaves recursive false and changes the
@@ -425,8 +576,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
         algorithmName' = if fixed /= 1 then "sha256" else algorithmField
     algorithm <- either (throwIO . storeError) pure (algorithmFromName algorithmName')
     either (throwIO . storeError) pure (validateStoreName name)
-    dump <- readNarSocket client
-    path <- addNarToStore rootFd store name recursive algorithm dump
+    settings <- readIORef settingsRef
+    path <- addNarToStore settings rootFd store name recursive algorithm dump
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   9 -> do
@@ -439,12 +590,12 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- job: an output job would otherwise hand an arbitrary string to the
     -- substituter, whose EOF is then reported as the client's error.  This is
     -- a StoreError, so handleConnection sends it and serves the next request.
-    mapM_ (\thing -> assertStorePathStrict store (B.takeWhile (/= 33) thing)) things
+    mapM_ (checkBuildThing store) things
     buildThingsWithCancel config rootFd store settings (buildTrace settings session client) things (if mode == 1 then Repair else if mode == 2 then Check else Normal) (waitForDisconnect client)
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   10 -> do
-    path <- readStorePath store client
+    path <- readStorePathStrict store client
     settings <- readIORef settingsRef
     ensureStorePath config rootFd store settings (buildTrace settings session client) path
     writeFrame client stderrLast
@@ -452,8 +603,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   8 -> do
     name <- readStringSocket client
     contents <- readStringSocket client
-    references <- readStorePathsSocket client
-    path <- addTextToStore rootFd store name contents references
+    references <- readStorePathsStrict store client
+    settings <- readIORef settingsRef
+    path <- addTextToStore settings rootFd store name contents references
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   11 -> do
@@ -474,8 +626,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   16 -> do
-    path <- readStorePath store client
+    path <- readStringSocket client
     sign <- readIntSocket client
+    checkStorePathStrict store path
     -- Stream the export to the socket in bounded STDERR_WRITE frames (C++
     -- TunnelSink), never materialising the whole NAR: a large output must not
     -- pin output-size bytes in the daemon heap and OOM mid-export.
@@ -483,14 +636,13 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   27 -> do
-    (paths, _) <- importPathsFrom store (readArchiveChunk client)
+    settings <- readIORef settingsRef
+    (paths, _) <- importPathsFrom settings store (appendTempRoot rootFd) (readArchiveChunk client)
     writeFrame client stderrLast
     writeSocket client (encodeStrings paths)
   20 -> do
-    settings <- readIORef settingsRef
-    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
     action <- readIntSocket client
-    paths <- readStorePathsSocket client
+    paths <- readStringsSocket client
     ignoreLiveness <- readIntSocket client
     minFreed <- readWord64Socket client
     _obsolete1 <- readIntSocket client
@@ -498,16 +650,39 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       _obsolete2 <- readIntSocket client
       _obsolete3 <- readIntSocket client
       pure ()
-    when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
+    -- Nothing is refused until the whole request is read: what is left of it
+    -- would be taken for the next requests.  C++ refuses a remote client
+    -- before reading, and then ends the connection.
     settings <- readIORef settingsRef
-    (deleted, freed) <- withCollectorGCLock (storeGcLockPath config) $ do
+    when (remote settings) (throwIO (storeError "Garbage collection is disabled for remote hosts."))
+    -- C++ readStorePathsStrict, whatever the action.
+    mapM_ (assertStorePathStrict store) paths
+    when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
+    -- A client that goes away mid-collection ends it, as in C++ (the
+    -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
+    -- inside the collection, nix-daemon.cc:128 / gc.cc:406).  The watcher
+    -- sets 'gone' and throws ClientGone into this thread; every bracket
+    -- (GC lock, root snapshot) unwinds as it passes.
+    gone <- newIORef False
+    self <- myThreadId
+    watcher <- forkIO $ do
+      waitForDisconnect client
+      writeIORef gone True
+      throwTo self Collector.ClientGone
+    -- The per-path step (invalidate, move-or-delete, account) is masked
+    -- inside the collector (deleteRecursive): the watcher'\''s ClientGone
+    -- is asynchronous and must not land inside it.  Between paths the
+    -- flag check stops the collection promptly, as C++ checkInterrupt
+    -- does.
+    (deleted, freed) <- (withCollectorGCLock (storeGcLockPath config) $ do
       roots <- findRoots store
+      -- Items that running processes use are roots too, as in C++.
+      busy <- Collector.busyItems store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
-        let rootPaths = map snd roots ++ temporary
+        let rootPaths = map snd roots ++ busy ++ temporary
         if action == 3
           then do
-            live <- Collector.livePaths rootPaths store
-            Collector.deleteSpecificPaths settings live paths minFreed store rootPath
+            Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
           else do
             allPaths <- queryAllValidPaths store
             case action of
@@ -520,8 +695,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
               1 -> do
                 live <- Collector.livePathsWithSettings settings rootPaths store
                 pure (filter (`notElem` live) allPaths, 0)
-              2 -> Collector.collectPaths settings rootPaths minFreed store rootPath
-              _ -> throwIO (storeError "unsupported garbage-collection action")
+              2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
+              _ -> throwIO (storeError "unsupported garbage-collection action"))
+      `finally` killThread watcher
     writeFrame client stderrLast
     writeSocket client (encodeStrings deleted <> encodeWord64 freed <> encodeWord64 0)
   -- C++ wopIsValidPath (nix-daemon.cc:315) is the ONE single-path op that
@@ -531,60 +707,62 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   1 -> do
     path <- readStringSocket client
     _ <- assertStorePath store path
-    reply <- encodeBool <$> isValidPath store path
+    reply <- encodeBool <$> if isRight (storePathStrict store path)
+      then isValidPath store path else pure False
     writeFrame client stderrLast
     writeSocket client reply
-  4 -> queryOnePath $ \_ path -> encodeString . encodeBase16 <$> queryPathHash store path
-  5 -> queryOnePath $ \_ path -> encodeStrings <$> queryReferences store path
-  6 -> queryOnePath $ \_ path -> encodeStrings <$> queryReferrers store path
+  4 -> queryStrictPath $ \path -> encodeString . encodeBase16 <$> queryPathHash store path
+  5 -> queryItemPath $ \path -> encodeStrings <$> queryReferences store path
+  6 -> queryPathOrNothing $ queryReferrers store
   14 -> queryAll $ \_ -> encodeStringPairs <$> findRoots store
-  18 -> queryOnePath $ \_ path -> encodeString <$> queryDeriver store path
-  22 -> queryOnePath $ \_ path -> encodeStrings <$> queryDerivationOutputs store path
+  18 -> queryStrictPath $ \path -> encodeString <$> queryDeriver store path
+  22 -> queryItemPath $ \path -> encodeStrings <$> queryDerivationOutputs store path
   23 -> queryAll $ \_ -> encodeStrings <$> queryAllValidPaths store
   24 -> queryAll $ \_ -> encodeStrings <$> queryFailedPaths store
   25 -> do
-    paths <- readStorePathsSocket client
+    -- Not store paths: "*" stands for all of them (C++ readStrings).
+    paths <- readStringsSocket client
     clearFailedPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
-  26 -> queryOnePath $ \_ path -> do
+  26 -> queryStrictPath $ \path -> do
     info <- queryPathInfo store path
     pure (encodeString (infoDeriver info) <> encodeString (encodeBase16 (infoHash info))
       <> encodeStrings (infoReferences info) <> encodeInt (fromIntegral (infoRegistrationTime info))
       <> encodeWord64 (infoNarSize info))
-  28 -> queryOnePath $ \_ path -> encodeStrings <$> queryDerivationOutputNames store path
+  28 -> queryStrictPath $ \path -> encodeStrings <$> queryDerivationOutputNames store path
   29 -> do
     hashPart <- readStringSocket client
     path <- queryPathFromHashPart store hashPart
     writeFrame client stderrLast
     writeSocket client (encodeString path)
   3 -> do
-    path <- readStorePath store client
+    path <- readStorePathStrict store client
     settings <- readIORef settingsRef
     result <- if settingBool "build-use-substitutes" False settings
       then substitutablePaths config settings (stderrEmit client) [path] else pure []
     writeFrame client stderrLast
     writeSocket client (encodeBool (path `elem` result))
   30 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     infos <- if settingBool "build-use-substitutes" False settings
       then substitutableInfos config settings (stderrEmit client) paths else pure []
     writeFrame client stderrLast
     writeSocket client (encodeInt (fromIntegral (length infos)) <> foldMap encodeInfo infos)
   31 -> do
-    paths <- readStorePathsSocket client
+    paths <- readStorePathsSocket store client
     result <- queryValidPaths store paths
     writeFrame client stderrLast
     writeSocket client (encodeStrings result)
   32 -> do
-    paths <- readStorePathsSocket client
+    paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef
     result <- if settingBool "build-use-substitutes" False settings
       then substitutablePaths config settings (stderrEmit client) paths else pure []
     writeFrame client stderrLast
     writeSocket client (encodeStrings result)
-  33 -> queryOnePath $ \_ path -> encodeStrings <$> queryValidDerivers store path
+  33 -> queryPathOrNothing $ queryValidDerivers store
   34 -> do
     paths <- queryAllValidPaths store
     mapM_ (deduplicateTree (storeDirectory store)) paths
@@ -614,8 +792,11 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   -- mutation in a query and no client registration (C++
   -- nix-daemon/goonix-operations.inc).
   82 -> do
-    drvPath <- readStorePathStrict store client
+    drvPath <- readStringSocket client
     output <- readStringSocket client
+    checkStorePathStrict store drvPath
+    valid <- isValidPath store drvPath
+    unless valid $ throwIO (storeError ("path `" ++ C.unpack drvPath ++ "' is not valid"))
     drv <- readDerivationFile drvPath
     path <- realisedOutputPath store drvPath drv output
     writeFrame client stderrLast
@@ -644,7 +825,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   _ -> throwIO (InvalidOperation operation)
   where
     readDerivationFile path = do
-      bytes <- B.readFile (C.unpack path)
+      bytes <- readPlainFile path
       either (throwIO . storeError) pure (parseDerivation bytes)
     encodeInfo (path, deriver, references, downloadSize, narSize) = encodeString path
       <> encodeString deriver <> encodeStrings references <> encodeWord64 downloadSize <> encodeWord64 narSize
@@ -652,17 +833,28 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       reply <- action store
       writeFrame client stderrLast
       writeSocket client reply
-    queryOnePath action = do
-      path <- readStorePath store client
-      reply <- action store path
+    answer reply = do
       writeFrame client stderrLast
       writeSocket client reply
+    -- The operations on one path, as C++ reads it: strictly;
+    queryStrictPath action = readStorePathStrict store client >>= action >>= answer
+    -- loosely and then strictly (which tells a reserved name apart);
+    queryItemPath action = do
+      path <- readStorePath store client
+      _ <- assertStorePathStrict store path
+      action path >>= answer
+    -- or loosely, with an empty answer for a path that names no item.
+    queryPathOrNothing action = do
+      path <- readStorePath store client
+      items <- if isRight (storePathStrict store path) then action path else pure []
+      answer (encodeStrings items)
 
 buildTrace :: Settings -> Session -> Socket -> BuildTrace
 buildTrace settings session client = BuildTrace
   { traceStarted = \drv platform log pid -> emit ("@ build-started " <> drv <> " - " <> platform <> " " <> log <> " " <> C.pack (show pid))
   , traceSucceeded = \drv -> emit ("@ build-succeeded " <> drv <> " -")
   , traceFailed = \drv reason -> emit ("@ build-failed " <> drv <> " - " <> C.pack reason)
+  , traceError = \line -> writeSocket client (encodeInt stderrNext <> encodeString (line <> "\n"))
   , traceOutput = \bytes ->
       -- C++ handleChildOutput sends builder output to the client only when
       -- verbosity >= buildVerbosity (build.cc).  Sending it unconditionally
@@ -671,6 +863,9 @@ buildTrace settings session client = BuildTrace
       -- then fails on a missing build id.
       when (verbosity settings >= buildVerbosity settings) $
         writeSocket client (encodeInt stderrNext <> encodeString bytes)
+  , traceNotice = stderrEmit client
+  , traceHashMismatch = \path algorithm expected actual ->
+      emit ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual)
   , traceHolding = holding session
   }
   where
@@ -700,7 +895,18 @@ stderrEmit client bytes = writeSocket client (encodeInt stderrNext <> encodeStri
 -- a build request.
 repairStorePath :: ServerConfig -> Session -> Fd -> Store -> Settings -> (ByteString -> IO ()) -> IO () -> ByteString -> IO Bool
 repairStorePath config session rootFd store settings emit cancel path = do
-  substituted <- trySubstituteForRepair config rootFd store settings emit path
+  let trace = BuildTrace
+        { traceStarted = \_ _ _ _ -> pure ()
+        , traceSucceeded = \_ -> pure ()
+        , traceFailed = \_ _ -> pure ()
+        , traceError = \line -> emit (line <> "\n")
+        , traceOutput = emit
+        , traceNotice = emit
+        , traceHashMismatch = \_ _ _ _ -> pure ()
+        , traceHolding = holding session
+        }
+  substituted <- if not (settingBool "build-use-substitutes" False settings) then pure False
+    else repairBySubstitute config rootFd store settings trace path
   if substituted then pure True else do
     deriver <- queryDeriver store path
     valid <- if B.null deriver then pure False else isValidPath store deriver
@@ -710,34 +916,11 @@ repairStorePath config session rootFd store settings emit cancel path = do
         -- Cancelled when the client goes away, as a build request is.  The
         -- runtime cancels a build as soon as its cancel action returns, so
         -- an action that returns at once cancels the repair before it starts.
-        buildThingsWithCancel config rootFd store settings (BuildTrace (\_ _ _ _ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ()) emit (holding session)) [deriver] Repair cancel
-        exists <- (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
-        registered <- isValidPath store path
-        pure (exists && registered)
+        buildThingsWithCancel config rootFd store settings trace [deriver] Repair cancel
+        -- The build can succeed and leave PATH as it was: a result that
+        -- is not reproducible has another path when content-addressed.
+        pathContentsGood store path
       else throwIO (storeError ("cannot repair path `" ++ C.unpack path ++ "'"))
-  where
-    trySubstituteForRepair config rootFd store settings emit path = do
-      -- Repair must not use the ordinary valid-path shortcut: the object may
-      -- be registered but absent or modified.  Re-fetch and register it.
-      if not (settingBool "build-use-substitutes" False settings) then pure False else do
-        infos <- substitutableInfos config settings emit [path]
-        case infos of
-          [] -> pure False
-          ((_, deriver, references, _, _):_) -> do
-            present <- mapM (isValidPath store) references
-            if not (and present) then pure False else do
-              appendTempRoot rootFd path
-              result <- substitutePath config settings emit path path
-              case result of
-                Left _ -> pure False
-                Right (printedHash, size) -> do
-                  digest <- case C.break (== ':') printedHash of
-                    ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
-                    _ -> throwIO (storeError "unsupported substitute hash")
-                  (actualHash, actualSize) <- canonicaliseAndHash store path
-                  if hashDigest actualHash /= digest
-                    then deleteTree path >> pure False
-                    else registerPath store path actualHash actualSize references deriver >> pure True
 
 readSetOptions :: Socket -> Word32 -> IO [ByteString]
 readSetOptions client clientVersion = do
@@ -852,8 +1035,49 @@ readArchiveChunk client = do
   bytes <- readExactly client (len + paddingLength len)
   pure (B.take len bytes)
 
-readStorePathsSocket :: Socket -> IO [ByteString]
-readStorePathsSocket = readStringsSocket
+-- | C++ readStorePaths and parseDrvPathWithOutputs (derivations.cc): an item of
+-- a build request is a store path, or a derivation, '!' and the outputs wanted
+-- of it.
+checkBuildThing :: Store -> ByteString -> IO ()
+checkBuildThing store thing = do
+  _ <- assertStorePath store thing
+  let (path, selected) = B.break (== 33) thing
+  mapM_ (either (throwIO . storeError) pure . validateStoreName)
+    (filter (not . B.null) (C.split ',' (B.drop 1 selected)))
+  _ <- assertStorePathStrict store path
+  unless (B.null selected || ".drv" `B.isSuffixOf` path) $
+    throwIO (storeError ("outputs requested for non-derivation `" ++ C.unpack path ++ "'"))
+
+-- | C++ readStorePaths: every path of the list is in the store.  A goonix
+-- reserved name passes, as there.
+readStorePathsSocket :: Store -> Socket -> IO [ByteString]
+readStorePathsSocket store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePath store) paths
+  pure paths
+
+-- | C++ readStorePathsStrict: every path of the list names a store item.
+readStorePathsStrict :: Store -> Socket -> IO [ByteString]
+readStorePathsStrict store client = do
+  paths <- readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+
+-- | The list of a substitutability query: 'readStorePathsStrict', but a goonix
+-- reserved name is left out rather than refused.  A client's build plan asks
+-- about every output of its inputs, and the output of an addressed derivation
+-- has such a name until it is built.  Nothing substitutes it, so no
+-- substituter is asked.
+readSubstitutablePaths :: Store -> Socket -> IO [ByteString]
+readSubstitutablePaths store client = do
+  paths <- filter (not . reservedItem) <$> readStringsSocket client
+  mapM_ (assertStorePathStrict store) paths
+  pure paths
+  where
+    directory = storeDirectory store
+    reservedItem path = isRight (storePath store path)
+      && isReservedStorePath directory path
+      && isRight (validateStoreName (B.drop (B.length directory + 34) path))
 
 -- | C++ readStorePath (store-api.cc:337): read one store path, asserting the
 -- store prefix AND that it is not a goonix reserved name (placeholder/self
@@ -872,9 +1096,16 @@ readStorePath store client = do
 readStorePathStrict :: Store -> Socket -> IO ByteString
 readStorePathStrict store client = do
   path <- readStringSocket client
+  checkStorePathStrict store path
+  pure path
+
+-- | The checks of C++ readStorePathStrict, for a request with further fields:
+-- they are read first, so that a refusal does not leave them to be taken for
+-- the next request.
+checkStorePathStrict :: Store -> ByteString -> IO ()
+checkStorePathStrict store path = do
   _ <- assertStorePathStrict store path
   either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
-  pure path
 
 readStringsSocket :: Socket -> IO [ByteString]
 readStringsSocket client = do

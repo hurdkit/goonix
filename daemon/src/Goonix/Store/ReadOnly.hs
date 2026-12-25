@@ -9,6 +9,7 @@ module Goonix.Store.ReadOnly
   , openStore
   , closeStore
   , findRoots
+  , toStorePath
   , isValidPath
   , queryValidPaths
   , queryAllValidPaths
@@ -26,11 +27,12 @@ module Goonix.Store.ReadOnly
   , storePath
   , assertStorePath
   , storePathStrict
+  , storePathStrictIn
   , assertStorePathStrict
   , storeError
   ) where
 
-import Control.Exception (Exception, bracketOnError, throwIO)
+import Control.Exception (Exception (displayException), bracketOnError, catch, throwIO)
 import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -39,13 +41,14 @@ import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.List (sort)
 import System.FilePath (takeDirectory)
-import System.IO.Error (catchIOError)
+import Foreign.C.Error (Errno (..), eACCES, eNOENT, eNOTDIR)
+import GHC.IO.Exception (ioe_errno)
 import System.Posix.ByteString (RawFilePath)
-import qualified System.Posix.Directory.ByteString as Dir
 import qualified System.Posix.Files.ByteString as Files
 import Data.Word (Word32, Word64)
 import qualified Goonix.Config as Config
-import Goonix.Store.Files (mkdirParents)
+import Goonix.Store.Files (directoryEntries, mkdirParents)
+import Goonix.Store.GuixProgram (canonPath)
 import Goonix.Store.Base32 (decodeBase16, base32Alphabet)
 import Goonix.Store.Database
 import Goonix.Store.Hash
@@ -80,7 +83,8 @@ data StoreError = StoreError
   { storeErrorMessage :: !ByteString
   , storeErrorStatus :: !Word32
   } deriving (Eq, Show)
-instance Exception StoreError
+instance Exception StoreError where
+  displayException = C.unpack . storeErrorMessage
 
 storeError :: String -> StoreError
 storeError message = StoreError (C.pack message) 1
@@ -92,7 +96,11 @@ assertStorePath store path = either (throwIO . storeError) pure (storePath store
 -- hash part uses the base32 alphabet and whose name is valid.  Stricter than
 -- storePath (which only checks the prefix); used by the strict single-path reads.
 storePathStrict :: Store -> ByteString -> Either String ByteString
-storePathStrict store path
+storePathStrict store = storePathStrictIn (storeDirectory store)
+
+-- | 'storePathStrict' for the store in a directory, where none is open.
+storePathStrictIn :: ByteString -> ByteString -> Either String ByteString
+storePathStrictIn dir path
   | B.length path > B.length dir + 1
     && B.take (B.length dir + 1) path == dir <> "/"
     && let basename = B.drop (B.length dir + 1) path
@@ -101,7 +109,6 @@ storePathStrict store path
           && B.all (`B.elem` base32Alphabet) hash
           && either (const False) (const True) (validateStoreName (B.drop 33 basename)) = Right path
   | otherwise = Left ("path `" ++ C.unpack path ++ "' is not a valid store path")
-  where dir = storeDirectory store
 
 assertStorePathStrict :: Store -> ByteString -> IO ByteString
 assertStorePathStrict store path = either (throwIO . storeError) pure (storePathStrict store path)
@@ -130,52 +137,61 @@ closeStore store = do
     , statementHashPart store, statementFailedPaths store ]
   closeDatabase (database store)
 
+-- | The root links under the state directory, each with the store item it
+-- keeps, as C++ findRoots.
 findRoots :: Store -> IO [(ByteString, ByteString)]
 findRoots store = do
   let state = storeStateDirectory store
-  roots <- foldM (scanRootDirectory store) Map.empty
+  roots <- foldM (scanRoot store) Map.empty
     [state <> "/gcroots", state <> "/manifests", state <> "/profiles"]
   pure (Map.toAscList roots)
 
-scanRootDirectory :: Store -> Map.Map ByteString ByteString -> RawFilePath
+-- | Add the roots at PATH, and below it when it is a directory.  An entry that
+-- cannot be read for good (no permission, gone, or a file where a directory is
+-- named) is left out, that entry alone.  Any other error fails the walk: no
+-- collection runs on a part of the roots.
+scanRoot :: Store -> Map.Map ByteString ByteString -> RawFilePath
   -> IO (Map.Map ByteString ByteString)
-scanRootDirectory store initial root = catchIOError (walk initial root) (const (pure initial))
+scanRoot store roots path = visit `catch` \failure ->
+    if permanent failure then pure roots else throwIO failure
   where
-    walk roots path = do
+    visit = do
       status <- Files.getSymbolicLinkStatus path
       if Files.isDirectory status
-        then do
-          entries <- Dir.openDirStream path
-          children <- readEntries entries []
-          Dir.closeDirStream entries
-          foldM walk roots [path <> "/" <> child | child <- children, child /= "." && child /= ".."]
+        then directoryEntries path >>=
+          foldM (\found name -> scanRoot store found (path <> "/" <> name)) roots
         else if Files.isSymbolicLink status
           then do
             target <- Files.readSymbolicLink path
-            if B.isPrefixOf (storeDirectory store <> "/") target
-              then addRoot roots path target
-              else do
-                let indirect = if B.isPrefixOf "/" target then target else takeDirectoryBytes path <> "/" <> target
-                exists <- Files.fileExist indirect
-                if not exists then pure roots else do
-                  targetStatus <- Files.getSymbolicLinkStatus indirect
-                  if Files.isSymbolicLink targetStatus
-                    then Files.readSymbolicLink indirect >>= addRoot roots indirect
-                    else pure roots
+            if inStore target then root path target else do
+              -- An indirect root: the target is a link into the store.
+              let absolute
+                    | B.isPrefixOf "/" target = target
+                    | otherwise = fst (C.breakEnd (== '/') path) <> target
+                  indirect = canonPath absolute
+              indirectStatus <- Files.getSymbolicLinkStatus indirect
+              if not (Files.isSymbolicLink indirectStatus) then pure roots else do
+                second <- Files.readSymbolicLink indirect
+                if inStore second then root indirect second else pure roots
           else if Files.isRegularFile status
-            then addRoot roots path (storeDirectory store <> "/" <> snd (C.breakEnd (== '/') path))
+            then root path (storeDirectory store <> "/" <> snd (C.breakEnd (== '/') path))
             else pure roots
-    addRoot roots link target = do
-      valid <- isValidPath store target
-      pure (if valid then Map.insert link target roots else roots)
-    readEntries entries acc = do
-      entry <- Dir.readDirStream entries
-      if B.null entry then pure (reverse acc) else readEntries entries (entry:acc)
+    inStore = B.isPrefixOf (storeDirectory store <> "/")
+    -- A link to a file inside an item keeps the item.
+    root link target = do
+      let item = toStorePath store target
+      valid <- isValidPath store item
+      pure (if valid then Map.insert link item roots else roots)
+    permanent failure =
+      maybe False ((`elem` [eACCES, eNOENT, eNOTDIR]) . Errno) (ioe_errno failure)
 
-takeDirectoryBytes :: RawFilePath -> RawFilePath
-takeDirectoryBytes path = case B.reverse (B.dropWhile (/= 47) (B.reverse path)) of
-  "" -> "."
-  directory -> directory
+-- | The store item that PATH, a path under the store directory, is or is
+-- inside of.
+toStorePath :: Store -> ByteString -> ByteString
+toStorePath store path = B.take (prefix + B.length item) path
+  where
+    prefix = B.length (storeDirectory store) + 1
+    item = C.takeWhile (/= '/') (B.drop prefix path)
 
 storePath :: Store -> ByteString -> Either String ByteString
 storePath store path

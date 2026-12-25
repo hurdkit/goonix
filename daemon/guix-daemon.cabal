@@ -16,12 +16,14 @@ library
     hs-source-dirs: src
     exposed-modules:
         Goonix.Config
+        Goonix.Failure
         Goonix.Store.Base32
         Goonix.Store.Config
         Goonix.Store.Database
         Goonix.Store.Derivation
         Goonix.Store.Hash
         Goonix.Store.Nar
+        Goonix.Store.Open
         Goonix.Store.Path
         Goonix.Store.ReadOnly
         Goonix.Store.References
@@ -41,9 +43,11 @@ library
         Goonix.Store.DeepScan
         Goonix.Store.Records
         Goonix.Store.RecordSignature
+        Goonix.Build.AtExit
         Goonix.Build.CaDecision
         Goonix.Build.Engine
         Goonix.Build.Graph
+        Goonix.Build.Leftovers
         Goonix.Build.Offload
         Goonix.Build.Seccomp
         Goonix.Build.Runtime
@@ -52,7 +56,7 @@ library
         Goonix.Build.Shared
         Goonix.Build.Users
         Goonix.Build.Wait
-    c-sources: cbits/sockets.c cbits/files.c cbits/helpers.c cbits/logs.c
+    c-sources: cbits/sockets.c cbits/files.c cbits/helpers.c cbits/logs.c cbits/hurd.c
     extra-libraries: gcrypt sqlite3 z bz2
     build-depends:
         base >=4.20 && <5,

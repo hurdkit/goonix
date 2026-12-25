@@ -105,7 +105,10 @@ fi
 #    bind-mounts a scratch /bin over /bin, so the runner must exec an ABSOLUTE
 #    bash that survives the mount, and setup must provide bash in that scratch.
 if test -f "$here/root-ci-setup.sh"; then
-  if grep -q 'work/bin/bash' "$here/root-ci-setup.sh"; then
+  # setup makes the entries of its scratch /bin with link_outside_bin, which
+  # puts NAME at $work/bin/NAME.
+  if grep -qF 'ln -sf "$target" "$work/bin/$name"' "$here/root-ci-setup.sh" &&
+      grep -q '^link_outside_bin bash ' "$here/root-ci-setup.sh"; then
     echo "ok   root-ci-setup provides bash in the scratch /bin"
   else
     echo "FAIL root-ci-setup does not put bash in the scratch /bin"

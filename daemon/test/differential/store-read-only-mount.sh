@@ -20,7 +20,8 @@
 # user namespace whose build users are the caller's subordinate IDs:
 #   chroot  read-only store, build users, chroot builds: a text is added and a
 #           derivation built; the daemon is still running afterwards; outside
-#           its namespace the store is still read-only.
+#           its namespace the store is still read-only.  The store has no
+#           links directory before the daemon starts, and has one then.
 #   direct  the same with --disable-chroot: the builder runs in the daemon's
 #           own mount namespace and writes its output there.
 #   group   a writable store and a build users group that does not exist: the
@@ -153,8 +154,11 @@ namespace() {
     esac
     dir=$(dirname "$dir")
   done
-  # The store as Guix System and NixOS mount it: a read-only bind mount.
+  # The store as Guix System and NixOS mount it: a read-only bind mount, here
+  # without a links directory, which only a daemon that has made the store
+  # writable can make.
   for name in chroot direct user; do
+    test ! -e "$work/$name/store/.links"
     mount --bind "$work/$name/store" "$work/$name/store"
     mount -o remount,bind,ro "$work/$name/store"
   done
@@ -239,6 +243,9 @@ serve_case() { # NAME DAEMON-OPTION...
     fail "$name: the daemon ended with status $status"
     sed 's/^/  daemon: /' "$fixture/daemon.log"
     dpid=
+  fi
+  if test ! -d "$NIX_STORE_DIR/.links" || test -L "$NIX_STORE_DIR/.links"; then
+    fail "$name: the store got no links directory"
   fi
   outside_view=$(mount_options self "$NIX_STORE_DIR")
   case ",$outside_view," in

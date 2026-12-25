@@ -13,7 +13,7 @@ module Goonix.Store.RecordSignature
   , loadRecordSignature
   ) where
 
-import Control.Exception (Exception, throwIO)
+import Control.Exception (Exception (displayException), throwIO)
 import Control.Monad (when)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.ByteString (ByteString)
@@ -21,7 +21,8 @@ import qualified Data.ByteString as B
 import Data.Word (Word32, Word8)
 
 newtype InvalidRecordSignature = InvalidRecordSignature String deriving (Eq, Show)
-instance Exception InvalidRecordSignature
+instance Exception InvalidRecordSignature where
+  displayException (InvalidRecordSignature message) = message
 
 encodeRecordSignature :: ByteString -> ByteString
 encodeRecordSignature raw = B.pack (go raw)

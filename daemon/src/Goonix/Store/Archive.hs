@@ -21,15 +21,17 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Hash
 import Goonix.Store.Nar
-import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName, validateStoreName)
+import Goonix.Store.Ca (assertNotReserved)
+import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName)
 import Goonix.Store.ReadOnly
+import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
 import Goonix.Store.Writing
-import Goonix.Store.Files (deleteTree, restoreNar, deduplicateTree)
+import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, restoreNar, deduplicateTree, withPathLock)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
-import Data.Maybe (catMaybes)
+import System.Posix.IO.ByteString (fdToHandle)
 import System.IO (Handle, hClose, hPutStrLn, hFlush)
 import System.Process (CreateProcess (..), StdStream (..), createProcess, proc, terminateProcess, waitForProcess)
 import System.Posix.Env (getEnv)
@@ -90,14 +92,16 @@ exportPathTo store path sign emit = do
   let trailer = encodeInt (if sign then 1 else 0) <> if sign then encodeString signature else B.empty
   emit (encodeInt stderrWrite <> encodeString trailer)
 
-importPaths :: Store -> ByteString -> IO [ByteString]
-importPaths store input = do
-  (paths, rest) <- importPathsFrom store (byteStringSource input)
+importPaths :: Settings -> Store -> (ByteString -> IO ()) -> ByteString -> IO [ByteString]
+importPaths settings store addRoot input = do
+  (paths, rest) <- importPathsFrom settings store addRoot (byteStringSource input)
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
-importPathsFrom :: Store -> IO ByteString -> IO ([ByteString], ByteString)
-importPathsFrom store readMore = do
+-- | Import the items that READMORE gives.  ADDROOT makes a path a temporary
+-- root of the caller's before the store is looked at for it.
+importPathsFrom :: Settings -> Store -> (ByteString -> IO ()) -> IO ByteString -> IO ([ByteString], ByteString)
+importPathsFrom settings store addRoot readMore = do
   state <- newIORef B.empty
   let ensure count = do
         bytes <- readIORef state
@@ -130,7 +134,7 @@ importPathsFrom store readMore = do
         if n == 0 then pure (reverse acc) else if n /= 1
           then throwIO (storeError "input doesn't look like something created by `nix-store --export'")
           else do
-            path <- importFromSource store consume integer string strings
+            path <- importFromSource settings store addRoot consume integer string strings
             loop (path:acc)
   paths <- loop []
   rest <- readIORef state
@@ -179,8 +183,8 @@ rewriteNarPaths path replacements = do
 type Consume = Int -> IO ByteString
 type ReadString = IO ByteString
 
-importFromSource :: Store -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
-importFromSource store consume integer string strings = do
+importFromSource :: Settings -> Store -> (ByteString -> IO ()) -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
+importFromSource settings store addRoot consume integer string strings = do
   captured <- newIORef ([] :: [ByteString])
   let capture count = do
         bytes <- consume count
@@ -196,7 +200,7 @@ importFromSource store consume integer string strings = do
   deriver <- string
   hasSignature <- integer
   signature <- if hasSignature == 1 then string else pure B.empty
-  registerImported store nar tree magic path references deriver signature
+  registerImported settings store addRoot nar tree magic path references deriver signature
   pure path
 
 readInteger :: Consume -> IO Word32
@@ -247,8 +251,11 @@ readNar consume string = do
           size <- case decodeWord64 lengthBytes of
             Left message -> throwIO (StoreError message 1)
             Right value -> pure value
-          when (size > fromIntegral (maxBound :: Int)) (throwIO (storeError "NAR contents are too large"))
+          -- The length and what fills it up to 8 bytes must be countable.
+          when (size > fromIntegral (maxBound - 8 :: Int)) (throwIO (storeError "NAR contents are too large"))
           contents <- consume (fromIntegral size + paddingLength (fromIntegral size))
+          -- C++ parseContents ends with readPadding.
+          when (B.any (/= 0) (B.drop (fromIntegral size) contents)) (throwIO (storeError "non-zero padding"))
           close <- tagged ")"
           let value = B.take (fromIntegral size) contents
           pure (encodeString executableTag <> encodeString tag <> lengthBytes <> contents <> close, Regular (not (B.null executableBytes)) value)
@@ -277,17 +284,14 @@ readNar consume string = do
         (rest, children) <- readEntries depth (Just name) ((name, child):acc)
         pure (encodeString tag <> open <> nameTag <> encodeString name <> nodeTag <> childBytes <> close <> rest, children)
 
-validateStorePathName :: ByteString -> Either String ()
-validateStorePathName name = case validateStoreName name of
-  Right () -> Right ()
-  Left _ -> Left ("path name `" ++ C.unpack name ++ "' is not a valid store path")
-
-registerImported :: Store -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
-registerImported store nar tree magic path references deriver signature = do
-  _ <- assertStorePath store path
-  either (throwIO . storeError) pure (validateStorePathName (storePathToName (storeDirectory store) path))
-  mapM_ (assertStorePath store) references
-  unless (B.null deriver) $ void (assertStorePath store deriver)
+registerImported :: Settings -> Store -> (ByteString -> IO ()) -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
+registerImported settings store addRoot nar tree magic path references deriver signature = do
+  -- C++ importPath: readStorePathStrict, readStorePathsStrict, and the same
+  -- for a deriver.
+  _ <- assertStorePathStrict store path
+  either (throwIO . storeError) pure (assertNotReserved (storeDirectory store) path)
+  mapM_ (assertStorePathStrict store) references
+  unless (B.null deriver) $ void (assertStorePathStrict store deriver)
   when (magic /= exportMagic) (throwIO (storeError "normalized archive cannot be imported; wrong format"))
   let hash = hashBytes SHA256 (nar <> encodeInt exportMagic <> encodeString path <> encodeStrings references <> encodeString deriver)
   authentication <- try $ do
@@ -299,23 +303,34 @@ registerImported store nar tree magic path references deriver signature = do
     Left exception -> do
       unless (B.null deriver && contentAddressed store path nar tree references) $
         throwIO (exception :: SomeException)
+  -- As C++ importPath: the path is a temporary root from before it is looked
+  -- at, so that a collection leaves it while it is made and registered; then
+  -- under the path lock, which whoever is building or substituting the path
+  -- holds, and only if it is still not valid then.
+  addRoot path
   valid <- isValidPath store path
-  unless valid $ do
-    deleteTree path
-    restoreNar path tree
-    _ <- canonicaliseAndHash store path
-    deduplicateTree (storeDirectory store) path
-    narHash <- hashNar path
-    registerPath store path narHash (fromIntegral (B.length nar)) references deriver
+  unless valid $ withPathLock path $ do
+    validNow <- isValidPath store path
+    unless validNow $ do
+      deleteTree path
+      restoreNar path tree
+      _ <- canonicaliseAndHash store path
+      narHash <- hashNar path
+      when (deduplicateOnRegistration settings) $
+        deduplicateTree (storeDirectory store) path
+      registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 
+-- | C++ importPath, for an archive without a signature: the path follows from
+-- what the item holds.  A text or flat item is a file without execute
+-- permission there (isPlainFile).
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
 contentAddressed store path narBytes nar references =
   let name = storePathToName (storeDirectory store) path
-      recursive = null references && path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
+      recursive = null references && Right path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
       flat = case nar of
-        Regular _ contents ->
-          path == makeTextPath (storeDirectory store) name contents references
-            || (null references && path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
+        Regular False contents ->
+          Right path == makeTextPath (storeDirectory store) name contents references
+            || (null references && Right path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
         _ -> False
   in recursive || flat
 
@@ -338,25 +353,32 @@ verifySignature signature = authenticate ("verify " ++ show (B.length signature)
 -- handle's finalizer, that is to the next garbage collection: soon in a daemon
 -- that has gone idle, and not for a long time while a build keeps another
 -- thread polling, so that a record could be neither verified nor signed during
--- a build.  The signal makes the wait independent of who else holds the
--- input: a child spawned by another thread meanwhile may have inherited the
--- pipe.
+-- a build.  The signal makes the wait independent of the helper's noticing the
+-- end of its input.  The pipes are made here, close-on-exec from their birth,
+-- and the helper gets no descriptor but them and the standard error.
 authenticate :: String -> IO ByteString
 authenticate command = do
   program <- C.unpack <$> guixProgram
   mask $ \restore -> do
-    (input, output, _, process) <- createProcess (proc program ["authenticate"])
-      { std_in = CreatePipe, std_out = CreatePipe }
+    (helperInput, input) <- handlePipe
+    (output, helperOutput) <- handlePipe
+    let close = mapM_ (\handle -> hClose handle `catch` \(_ :: SomeException) -> pure ())
+    (_, _, _, process) <- createProcess (proc program ["authenticate"])
+      { std_in = UseHandle helperInput, std_out = UseHandle helperOutput, close_fds = True }
+      `onException` close [helperInput, input, output, helperOutput]
+    close [helperInput, helperOutput]
     let dismiss = do
-          mapM_ (\handle -> hClose handle `catch` \(_ :: SomeException) -> pure ())
-            (catMaybes [input, output])
+          close [input, output]
           terminateProcess process
           void (waitForProcess process)
     payload <- restore (exchange input output) `onException` dismiss
     dismiss
     pure payload
   where
-    exchange (Just inHandle) (Just outHandle) = do
+    handlePipe = do
+      (readEnd, writeEnd) <- createPipeCloseOnExec
+      (,) <$> fdToHandle readEnd <*> fdToHandle writeEnd
+    exchange inHandle outHandle = do
       hPutStrLn inHandle command
       hFlush inHandle
       reply <- readReplyHeader outHandle
@@ -366,7 +388,6 @@ authenticate command = do
       payload <- B.hGet outHandle len
       when (code /= "0") (throwIO (storeError (C.unpack payload)))
       pure payload
-    exchange _ _ = throwIO (storeError "cannot create authentication pipes")
 
 readReplyHeader :: Handle -> IO ByteString
 readReplyHeader handle = go B.empty

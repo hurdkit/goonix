@@ -43,13 +43,14 @@ g++ -std=c++20 -O1 -o "$scratch/cxx-probe" "$scratch/probe.o" "$scratch/ca.o" $C
 echo "CXX_PROBE_RC=$?"
 
 # --- Haskell side ---
+GHC=$(sed -n 's/^GHC = //p' Makefile)  # the compiler configure chose
 line=$(make -B -n guix-daemon 2>/dev/null | grep -m1 -- '--make')
 flags=$(printf '%s\n' "$line" | sed -e 's/.*--make //' \
   -e 's/-outputdir [^ ]*//' -e 's/-o [^ ]*//' \
   -e 's#[^ ]*daemon/cbits/[a-z]*\.c##g' -e 's#[^ ]*daemon/app/Main\.hs##g' \
   -e 's/; mv .*//' -e 's/\\$//')
 test -n "$flags" || { echo NO_GHC_FLAGS; exit 1; }
-./hs0-tools/ghc/bin/ghc --make $flags -outputdir "$scratch/hs-build" -o "$scratch/hs-probe.tmp" \
+"$GHC" --make $flags -outputdir "$scratch/hs-build" -o "$scratch/hs-probe.tmp" \
   daemon/cbits/sockets.c daemon/cbits/files.c daemon/cbits/helpers.c daemon/cbits/logs.c \
   daemon/test/embedded-mode/Main.hs > "$scratch/hs-build.log" 2>&1 || {
     echo HS_BUILD_FAIL; tail -20 "$scratch/hs-build.log"; exit 1; }

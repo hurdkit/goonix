@@ -15,6 +15,7 @@ import Foreign.C.Types (CInt (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
+import Goonix.Build.Leftovers (removeStaleSandboxes)
 import qualified Goonix.Config as Config
 import Goonix.Store.Config
 import Goonix.Store.GuixProgram (guixProgram, stateDirectory)
@@ -24,7 +25,10 @@ import Goonix.Store.Settings
 import Goonix.Store.Socket (Socket)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
-import System.IO (hPutStrLn, stderr)
+import GHC.Conc (setUncaughtExceptionHandler)
+import qualified GHC.Foreign
+import GHC.IO.Encoding (getFileSystemEncoding)
+import Goonix.Failure (failureText, logLine)
 import System.Posix.Env.ByteString (getEnv)
 import System.Posix.Files (setFileCreationMask)
 import System.Posix.Process (getProcessID)
@@ -63,6 +67,8 @@ usage = unlines
 
 main :: IO ()
 main = do
+    -- What reaches the runtime is said in one write too, like every line.
+    setUncaughtExceptionHandler (logLine . ("guix-daemon: " <>) . failureText)
     -- As the C++ daemon's main: no group- or other-writable files, whatever
     -- umask the daemon was started with.  Its builders inherit it.
     void (setFileCreationMask 0o022)
@@ -72,10 +78,10 @@ main = do
     -- value that the options refuse.
     case parseDaemonOptions args of
         Left (UsageError message) -> do
-            hPutStrLn stderr ("guix-daemon: " ++ message)
-            hPutStrLn stderr "Try `guix-daemon --help' or `guix-daemon --usage' for more information."
+            logArgument ("guix-daemon: " ++ message)
+            logLine "Try `guix-daemon --help' or `guix-daemon --usage' for more information."
             exitWith (ExitFailure 64)
-        Left (ValueError message) -> hPutStrLn stderr ("error: " ++ message) >> exitFailure
+        Left (ValueError message) -> logArgument ("error: " ++ message) >> exitFailure
         Right ShowVersion -> putStrLn "guix-daemon (GNU Guix) 0.1.0.0"
         Right ShowHelp -> putStr usage
         Right ShowUsage -> putStr usage
@@ -86,6 +92,7 @@ main = do
                 guix <- guixProgram
                 exitOnStoreError $ do
                         prepareStore store
+                        removeStaleSandboxes state
                         let config = defaultConfig
                               { configStore = store
                               , configDatabase = database
@@ -106,24 +113,34 @@ main = do
                             listeners -> serveMany config lifecycle listeners
                         readIORef stoppedBy >>= mapM_ endBySignal
 
+-- | Say a line which holds what the command line gave, in the encoding it was
+-- read in.
+logArgument :: String -> IO ()
+logArgument text = do
+    encoding <- getFileSystemEncoding
+    GHC.Foreign.withCStringLen encoding text B.packCStringLen >>= logLine
+
 -- | A fatal error at start-up or while serving ends the daemon with status 1
 -- (EXIT_FAILURE), as an exception that reaches the C++ daemon's main does;
 -- the message is printed as it prints it ("error: MESSAGE").  Other
 -- exceptions end it with the same status through the runtime's handler.
 exitOnStoreError :: IO () -> IO ()
 exitOnStoreError = handle $ \(StoreError message _) -> do
-    hPutStrLn stderr ("error: " ++ C.unpack message)
+    logLine ("error: " <> message)
     exitFailure
 
 -- | SIGTERM, SIGINT and SIGHUP ask the daemon to stop: it accepts no further
--- client, serves the connected ones until each has disconnected, and then
--- ends.  The C++ daemon leaves all three at their default action in its
--- listening process, so they end that process at once, and catches all three
--- in its per-client processes (nix-daemon.cc, setTerminationSignalHandler);
--- those run in sessions of their own, where a signal for the listening
--- process does not reach them, and serve their clients to the end.  One
--- process cannot both end at once and keep serving, so this one keeps
--- serving.  The first of the signals is remembered: the process ends by it.
+-- client, serves each connected one until it disconnects or has had no work
+-- for 'idleLimitSeconds', and then ends (see 'drainSessions' in
+-- Goonix.Store.Server).  The C++ daemon leaves all three at their default
+-- action in its listening process, so they end that process at once, and
+-- catches all three in its per-client processes (nix-daemon.cc,
+-- setTerminationSignalHandler, installed in processConnection); those run in
+-- sessions of their own, where a signal for the listening process does not
+-- reach them, and serve their clients to the end, idle or not.  One process
+-- cannot both die at once and drain its builds, so this one stops accepting,
+-- serves the clients it has, and ends by the signal.  The first of the
+-- signals is remembered: the process ends by it.
 --
 -- A signal that was being ignored when the daemon started stays ignored, as
 -- it does in the C++ listening process.
@@ -146,10 +163,11 @@ catchTerminationSignals lifecycle = do
             -- as the C++ listening process does.
             when (not (null clients)) $ do
                 pid <- getProcessID
-                hPutStrLn stderr ("guix-daemon: PID " ++ show pid ++ " caught signal "
-                    ++ show signal ++ "; accepting no more clients, ending when the "
-                    ++ show (length clients) ++ " connected have finished (client PIDs:"
-                    ++ concatMap ((' ' :) . show) clients ++ ")")
+                logLine (C.pack ("guix-daemon: PID " ++ show pid ++ " caught signal "
+                    ++ show signal ++ "; accepting no more clients; a client is served until it "
+                    ++ "disconnects or has had no work for " ++ show idleLimitSeconds ++ " s ("
+                    ++ show (length clients) ++ " connected, client PIDs:"
+                    ++ concatMap ((' ' :) . show) clients ++ ")"))
 
 -- | End the way the C++ listening process does: by the signal, with its
 -- default action, so that whoever waits for this process sees the same

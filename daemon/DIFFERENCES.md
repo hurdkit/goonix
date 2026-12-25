@@ -23,31 +23,40 @@ accepted, and each connected client keeps its own process, which runs in a
 session of its own and serves it to the end. One process cannot both end and
 keep serving. On the first of these signals this daemon closes its listening
 sockets, so that new clients are refused as they are once the C++ listening
-process is gone; serves every connected client until that client disconnects,
-whether it is building or idle; and then ends by that signal, so that whoever
-waits for it sees the status the C++ listening process gives. A signal that
-was being ignored when the daemon started stays ignored, as it does there. The
-socket file is left in place, as it is there. What differs:
+process is gone; serves every connected client until that client disconnects
+or has had no work for 30 seconds without a break; and then ends by that
+signal, so that whoever waits for it sees the status the C++ listening process
+gives. A signal that was being ignored when the daemon started stays ignored,
+as it does there. The socket file is left in place, as it is there. What
+differs:
 
-- The process that was signalled stays alive until its last client has
-  disconnected, and a client that never disconnects keeps it alive. The C++
-  listening process is gone at once; what stays there are the clients' own
-  processes, under other PIDs.
-- Whoever sends `SIGKILL` after a grace period ends the remaining clients'
-  operations together with the daemon. A signal for the C++ listening
-  process, or for its process group, does not reach the clients' processes.
+- The process that was signalled stays alive until its last client is gone.
+  The C++ listening process is gone at once; what stays there are the clients'
+  own processes, under other PIDs.
+- A connection without work for 30 seconds is closed, counted from the end of
+  its last operation, also one before the signal. A C++ session process serves
+  its client for as long as it stays connected. So a client which leaves the
+  connection alone for longer than that between two requests is cut off here,
+  and one which keeps asking more often keeps this daemon alive.
+- Whoever sends `SIGKILL` after a grace period ends the daemon and its
+  clients' connections with it. The builders, in process groups of their
+  own, are not ended with it and can keep running until they end. A signal
+  for the C++ listening process, or for its process group, does not reach the
+  clients' processes.
 - While it waits, the daemon has said so once on its standard error, with the
   PIDs of the clients it waits for. With no client connected it says nothing.
 - A further `SIGTERM`, `SIGINT` or `SIGHUP` changes nothing while it waits.
   There is no per-client process to signal either: the C++ daemon ends one
   client's session, with "interrupted by the user", when that session's
   process gets one of the three; here a session ends when its client
-  disconnects.
+  disconnects, or, during a stop, when it has had no work for 30 seconds.
 
 `daemon/test/differential/stop-drain.sh` runs against either daemon: a client
 with a build in flight and a second, idle connection; the signal; no new
-connection; the build's result; the daemon gone afterwards, by the signal. For
-this daemon it also checks that the process is still there while a client is.
+connection; the build's result, and further requests with pauses on the same
+connection; the daemon gone afterwards, by the signal. For this daemon it also
+checks that the process is still there while a client is.
+`daemon/test/shutdown-sigterm.sh` checks the 30 seconds.
 
 `guix processes` reads the sessions of the C++ daemon in `/proc`: a process per
 session, with the client's PID as its second argument, the lock files of its
@@ -139,6 +148,14 @@ none of which changes the store's behaviour:
   redundant: both root walkers scan `profiles` directly and follow a
   symlink-to-directory no further, so the symlink adds no root. It is not
   created here.
+- Registration-time deduplication honours `build-deduplicate` (and
+  `auto-optimise-store`), as C++ `optimisePath` honours `autoOptimiseStore`:
+  with `--disable-deduplication` a newly registered path is left alone. The
+  whole-store optimisation of wopOptimiseStore stays unconditional in both.
+
+A store which is a symbolic link, or is below one, is refused with the C++
+message unless `NIX_IGNORE_SYMLINK_STORE` is 1. C++ refuses each connection,
+since its `LocalStore` constructor checks; here the daemon ends at start-up.
 
 A store on a read-only mount, as Guix System and NixOS mount it, is made
 writable once, at start-up, for the same reason (inventory 3.5). C++ does it in
@@ -180,10 +197,20 @@ Recursive NAR uploads and hash rewriting are streamed instead of retaining a
 whole store item in memory (inventory 9.20).
 
 The optional `build-separate-download-slots` setting gives download jobs their
-own `build-max-download-jobs` limit (inventory 5.2). It is off by default:
+own `build-max-download-jobs` limit (inventory 5.2): a download takes no build
+slot then, and the download limit is daemon-wide like the job limit below. It
+is off by default:
 substitutions and builders share `build-max-jobs`, as in the C++ daemon. The
 setting is not enabled in parity comparisons and must not be enabled before
 those comparisons pass and the user asks for it.
+
+With `build-max-jobs` 0 a request that names a derivation runs one job at a
+time, as with 1: substitutions run, the build hook is offered a builder as one
+that cannot run here, a derivation that must be built here is built, and any
+other builder is refused, as in C++. Offloaded builds therefore run one at a
+time, where C++ runs as many as the hook accepts. Without substitutes and the
+build hook, a derivation that need not be built here is refused at once, also
+when its outputs are valid already, where C++ succeeds.
 
 The build scheduler is shared across the clients of one daemon (HS-12;
 DECISIONS.md point 2; inventory 5.1). There is one job limit and one goal per
@@ -273,21 +300,21 @@ the inputs again, which are valid by then, and tries the substitution
 again, without end.  Later Nix builds, as this daemon does
 (`RetrySubstitution::AlreadyRetried`).
 
-## Outputs that are valid already, outside a chroot
+## Embedded builder files of an output built under another name
 
-A build without a chroot of a derivation some of whose outputs are valid
-already redirects those outputs by hash rewriting (inventory 4.2,
-`startBuilder`): the builder's environment and arguments name redirected
-paths instead, the builder writes those, the outputs it built are rewritten
-back before they are registered, and the redirected paths are deleted.  A
-check without a chroot redirects every output the same way.  The
-C++ daemon records the redirections (`addHashRewrite`, `rewritesToTmp`) but
-never applies them to the builder's environment or arguments, so its builder
-is given the real path of the valid output, cannot write it, and the build
-fails; the valid output is left intact.  This daemon builds such a
-derivation and leaves the valid output intact too.  With a chroot both
-daemons build every output inside it and keep only those that were not
-valid.
+A check, a repair, and a build beside an output that is valid already may
+make an output under another name, which the builder is told in its
+environment and arguments.  Outside a chroot the C++ daemon rewrites the
+files embedded in the derivation (`__files`) as well; this daemon writes them
+as the derivation has them.  Only a fixed output's embedded file can hold the
+path of its own output, so no other derivation can see the difference.
+
+## Putting a rebuilt item in place
+
+Both daemons leave the item where it was when the result of a repair cannot
+take its place.  The C++ daemon renames a finished output out of the chroot,
+and makes a directory writable for that; this daemon copies outputs out of the
+sandbox.
 
 ## Embedded builder-file names: a trailing slash is refused earlier
 
@@ -311,6 +338,16 @@ Both refuse the write, so no builder file is ever materialised through a
 trailing-slash name. The Haskell message is the name-validation one and no stray
 directory is created. Not treated as a defect.
 
+## Substitutability queries leave reserved names out
+
+The C++ daemon reads the path lists of the two substitutability queries
+strictly, and so refuses a list that holds a goonix token or placeholder.  A
+client's build plan asks about every output of its inputs, and the output of
+an addressed derivation has such a name until it is built.  This daemon leaves
+these names out of what it asks the substituters, and refuses every other
+string that names no store item, as C++ does.
+`daemon/test/differential/reserved-name.sh` asks both queries.
+
 ## The build chroot is made in the state directory
 
 The C++ daemon makes the chroot of a build beside the derivation in the
@@ -325,6 +362,11 @@ mount in `/proc/self/mountinfo` (the fourth field), the path of the
 directory on the host, which it cannot reach.
 `daemon/test/differential/sandbox-environment.sh` compares what a builder
 sees under both daemons and leaves that field out.
+
+## A derivation is read from a plain file
+
+This daemon reads a derivation only from a plain file, as far as its size when
+opened.  C++ `readFile` takes the same size, and follows a link at the name.
 
 ## The command line
 
@@ -342,12 +384,4 @@ daemons are checked with.  Not taken: argp's hidden debugging options
 every build that reads the repeat count it stored (the count less one,
 wrapped around); this daemon builds once.
 
-Several `--chroot-directory` options add up, as the C++ code means them to.
-The C++ daemon refuses a second one: since its C++20 port (3af52f845fe),
-`parse_opt` reads `build-extra-chroot-dirs` with
-`settings.get("build-extra-chroot-dirs", "")`, which picks the Boolean
-overload of `Settings::get` (a string literal converts to `bool` first).
-The first option stores a byte 1, a space and the directory, and the second
-finds that this is not a Boolean ("configuration option
-`build-extra-chroot-dirs' should be either `true' or `false'").  A defect
-of the C++ daemon, not followed here; daemon-options.cases marks those lines.
+Several `--chroot-directory` options add up, in both daemons.

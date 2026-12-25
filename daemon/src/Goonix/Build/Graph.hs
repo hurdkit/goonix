@@ -35,11 +35,13 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
 import Goonix.Store.CaStore (importGoonixGraph)
+import Goonix.Store.Files (createPipeCloseOnExec)
+import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly (Store)
 import Goonix.Store.Settings (Settings, settingInt)
 import Goonix.Store.Substitute (packSettings)
 import System.IO (Handle, hClose, hFlush)
-import System.Posix.IO.ByteString (createPipe, closeFd, fdToHandle, setFdOption, FdOption (CloseOnExec), fdRead)
+import System.Posix.IO.ByteString (closeFd, fdToHandle, fdRead)
 import System.Posix.Process (getProcessStatus)
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.Types (CPid (..), Fd (..), ProcessID)
@@ -90,11 +92,9 @@ runGraphLookup rootFd store settings guixProgram drvPath caches emit = go caches
             NoGraph -> go rest
 
     startOne cache = do
-      (inputRead, inputWrite) <- createPipe
-      (logRead, logWrite) <- createPipe
-      (replyRead, replyWrite) <- createPipe
-      mapM_ (\fd -> setFdOption fd CloseOnExec True)
-        [inputRead, inputWrite, logRead, logWrite, replyRead, replyWrite]
+      (inputRead, inputWrite) <- createPipeCloseOnExec
+      (logRead, logWrite) <- createPipeCloseOnExec
+      (replyRead, replyWrite) <- createPipeCloseOnExec
       pid <- withCString (C.unpack guixProgram) $ \program ->
         withCString "--goonix-graph" $ \argument ->
           B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do
@@ -187,7 +187,7 @@ importGraphReply rootFd store drvPath bytes = do
         _ -> ioError (userError "invalid graph record count")
     _ -> ioError (userError "invalid graph response marker")
   pure $ case result of
-    Left (exception :: SomeException) -> Left (show exception)
+    Left (exception :: SomeException) -> Left (C.unpack (failureText exception))
     Right () -> Right ()
   where
     decimal text = case C.readInteger text of

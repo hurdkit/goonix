@@ -9,6 +9,7 @@ module Goonix.Store.Settings
   , setting
   , settingBool
   , settingInt
+  , deduplicateOnRegistration
   , applySetOptions
   , substituteURLs
   , parseDaemonOptions
@@ -38,10 +39,12 @@ data Settings = Settings
   , buildVerbosity :: !Int
   , logType :: !Int
   , printBuildTrace :: !Bool
+  , clientUser :: !(Maybe (Word32, Word32))
+  -- ^ The user and group of a client on this machine, when the system tells.
   } deriving (Eq, Show)
 
 defaultSettings :: Bool -> Bool -> Settings
-defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False
+defaultSettings isTrusted isRemote = Settings Map.empty isTrusted isRemote False False 1 0 0 False Nothing
 
 setSetting :: ByteString -> ByteString -> Settings -> Settings
 setSetting key value settings = settings { values = Map.insert key value (values settings) }
@@ -59,6 +62,16 @@ settingInt :: ByteString -> Int -> Settings -> Int
 settingInt key fallback settings = case reads (C.unpack (setting key (C.pack (show fallback)) settings)) of
   [(number, "")] -> number
   _ -> fallback
+
+-- | Whether newly registered store paths are deduplicated immediately, as
+-- C++ LocalStore::optimisePath does only when autoOptimiseStore is set.  The
+-- daemon defaults that setting on and --disable-deduplication turns it off;
+-- clients likewise use build-deduplicate.  Whole-store optimisation remains
+-- an explicit operation.
+deduplicateOnRegistration :: Settings -> Bool
+deduplicateOnRegistration settings =
+  settingBool "build-deduplicate" True settings
+    && settingBool "auto-optimise-store" True settings
 
 -- | Apply the fields of wopSetOptions.  The first argument is the word the
 -- client sent as its version in the greeting: its minor version says which

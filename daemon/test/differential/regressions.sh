@@ -6,6 +6,10 @@
 #     (a clean `nix build .#guix-daemon-hs` would otherwise fail to find it).
 #   - dedup-overflow.sh: the dedup temp-path heap overflow canary AND the dedup
 #     link-count parity harness (two C tests compiled against daemon/cbits/files.c).
+#   - restore-zero-write.sh: goonix_restore_node must turn a zero-return
+#     nonempty write into a deterministic EIO (not a stale errno), keep a
+#     negative return's errno and retry EINTR.  One C test compiled against
+#     daemon/cbits/files.c.
 #   - delete-hardlink.sh: deleteTree must not chmod the file it unlinks.  A
 #     deduplicated store file is hard-linked into .links (one inode, several
 #     paths); the GC deleting one link while a build execs another must not strip
@@ -18,6 +22,12 @@
 #   - socket-idle.sh: an idle client (sends nothing) must not freeze the daemon's
 #     other threads; readSocket must wait through the IO manager, not a raw
 #     blocking fdRead.  Compiles the daemon's Socket.hs; runs +RTS -A1m -N.
+#   - closed-connection.sh: a closed connection must not be used again under the
+#     number its descriptor had, and closing it must not wait for a client which
+#     does not read.  Compiles the daemon's Socket.hs.
+#   - hook-reader.sh: the reader of a build hook's output must not read what has
+#     the descriptor's number after the hook is stopped.  Compiles the daemon's
+#     Offload.hs; runs +RTS -N1.
 #   - offload-eof.sh: a hook that closes its output before replying must make
 #     requestOffload raise a storeError within a bounded time, not spin flooding
 #     newlines (receiveLine throws at EOF, as C++ readLine).  FAILS pre-fix.
@@ -35,6 +45,9 @@
 #     waited for the helper with its input open, so only a garbage collection
 #     ended the wait: FAILS pre-fix (the request does not return), PASSES after.
 #     Compiles the daemon sources.
+#   - dedup-settings.sh: registration-time deduplication honours
+#     build-deduplicate (compiles Writing/Files against a temp store; FAILS
+#     when identical files are linked despite the setting being off).
 #   - gate-file-slot.sh: after a rebuild, a CXX run of daemon/test/gate-file.sh
 #     followed by an HS run must test the Haskell daemon just built.  The CXX
 #     run put the Haskell daemon back from a slot only HS runs filled: FAILS
@@ -51,6 +64,12 @@
 set -uo pipefail
 root=${1:-$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)}
 here="$root/daemon/test/differential"
+# A run of one test file (daemon/test/gate-file.sh) reaches this through
+# check-local.
+if test -n "${GOONIX_ONE_TEST_FILE-}"; then
+  echo "SKIP: regressions (one test file is run; $here/regressions.sh runs them)"
+  exit 0
+fi
 rc=0
 run() { # name script...
   local name=$1; shift
@@ -65,6 +84,7 @@ run() { # name script...
 run cabal-modules bash "$here/cabal-modules.sh" "$root"
 run builder-fd-hygiene bash "$root/daemon/test/builder-fd-hygiene.sh" "$root"
 run dedup-overflow bash "$here/dedup-overflow.sh" "$root/daemon/cbits/files.c"
+run restore-zero-write bash "$here/restore-zero-write.sh" "$root/daemon/cbits/files.c"
 run delete-hardlink bash "$here/delete-hardlink.sh" "$root"
 run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
 # These probes compile daemon modules that import the generated Goonix.Config.
@@ -72,17 +92,37 @@ run gate-file-slot bash "$here/gate-file-slot.sh" "$root"
 if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run sqlite-contention bash "$here/sqlite-contention.sh" "$root"
   run socket-idle bash "$here/socket-idle.sh" "$root"
+  run closed-connection bash "$here/closed-connection.sh" "$root"
+  run hook-reader bash "$here/hook-reader.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
   run wanted-outputs bash "$root/daemon/test/wanted-outputs.sh"
+  run log-lines bash "$root/daemon/test/log-lines.sh"
   run failed-build-cleanup bash "$root/daemon/test/failed-build-cleanup.sh"
+  run sandbox-synthetic-gid bash "$root/daemon/test/sandbox-synthetic-gid.sh"
+  run fixed-output-mismatch bash "$root/daemon/test/fixed-output-mismatch.sh"
+  run fixed-output-plain bash "$root/daemon/test/fixed-output-plain.sh"
+  run ca-temporary bash "$root/daemon/test/ca-temporary.sh"
+  run gc-trash bash "$root/daemon/test/gc-trash.sh"
+  run derivation-read bash "$root/daemon/test/derivation-read.sh"
+  run derivation-inputs bash "$root/daemon/test/derivation-inputs.sh"
+  run links-directory bash "$root/daemon/test/links-directory.sh"
+  run dangling-output bash "$root/daemon/test/dangling-output.sh"
+  run import-unsigned bash "$here/import-unsigned.sh"
+  run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
   run offload-idle bash "$here/offload-idle.sh" "$root"
   run offload-eof bash "$here/offload-eof.sh" "$root"
   run offload-flood bash "$here/offload-flood.sh" "$root"
+  run offload-hooks bash "$root/daemon/test/offload-hooks.sh"
   run authenticate-busy bash "$here/authenticate-busy.sh" "$root"
   run daemon-options-parse bash "$here/daemon-options-parse.sh" "$root"
+  run dedup-settings bash "$root/daemon/test/dedup-settings.sh" "$root"
+  run platform-contract bash "$root/daemon/test/platform-contract.sh" "$root"
+  run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
+  run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
+  run build-log-close bash "$root/daemon/test/build-log-close.sh"
 else
   echo 'SKIP: Haskell compile regressions (configured without the Haskell daemon; generated Goonix.Config.hs is absent)'
 fi

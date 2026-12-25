@@ -10,7 +10,8 @@
           (expected-status (string->number expected-status))
           (s (open-connection (getenv "GUIX_DAEMON_SOCKET"))))
      (set-build-options s #:use-substitutes? #f #:print-build-trace #t
-                        #:offload? (not (string=? name "no-offload")))
+                        #:offload? (not (string=? name "no-offload"))
+                        #:max-build-jobs (and (string-prefix? "no-jobs" name) 0))
      (let* ((make-drv (lambda (suffix)
                         (let ((script (add-text-to-store s (string-append "builder-" name suffix ".sh")
                                         "printf local > $out\nprintf local >> \"$HS5_ROOT/local-builds\"\n"
@@ -32,6 +33,10 @@
                     (format #f "wrong status: expected ~s got ~s: ~s"
                             expected-status (store-protocol-error-status c)
                             (store-protocol-error-message c)))
+                  (assert (or (not (string-prefix? "no-jobs" name))
+                              (string-contains (store-protocol-error-message c)
+                                               "unable to start any build"))
+                    (format #f "unclear refusal: ~s" (store-protocol-error-message c)))
                   (assert (not (any (lambda (out) (valid-path? s out)) outs))
                     "failed helper produced valid output")
                   (format #t "~a status=~s no-local-output=~s\n" name
@@ -43,7 +48,7 @@
            "accepted output is not registered")
          (assert (every (lambda (out)
                           (string=? (call-with-input-file out get-string-all)
-                            (if (member name '("accept" "accept-twice" "postpone"))
+                            (if (member name '("accept" "accept-twice" "postpone" "no-jobs"))
                               "produced by helper\n" "local")))
                    outs)
            "wrong output contents")

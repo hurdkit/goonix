@@ -2,6 +2,9 @@
 #define _GNU_SOURCE
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <stdint.h>
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
@@ -10,6 +13,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <stdio.h>
+#include <dirent.h>
+#include <time.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #ifdef __has_include
@@ -25,16 +30,28 @@
 /* C++ closeMostFDs (nix/libutil/util.cc).  Builders may be spawned by
    different Haskell threads while another build owns its log pipe.  An
    unrelated inherited writer prevents EOF after this builder is reaped. */
-static void close_builder_fds(void)
+/* KEEP, when it is not -1, stays open.  MAX_FD is sysconf(_SC_OPEN_MAX), for a
+   caller between fork and exec, where sysconf is not to be called. */
+static void close_builder_fds_but(int keep, long max_fd)
 {
 #ifdef __linux__
 #ifdef SYS_close_range
-  if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
+  if (keep < 0) {
+    if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
+  } else if ((keep == 3 ||
+              syscall(SYS_close_range, 3U, (unsigned)keep - 1, 0) == 0) &&
+             syscall(SYS_close_range, (unsigned)keep + 1, ~0U, 0) == 0)
+    return;
 #endif
 #endif
+  for (long fd = STDERR_FILENO + 1; fd < max_fd; fd++)
+    if (fd != keep) close((int)fd);
+}
+
+static long builder_max_fd(void)
+{
   long max_fd = sysconf(_SC_OPEN_MAX);
-  if (max_fd < 0) max_fd = 1024;
-  for (long fd = STDERR_FILENO + 1; fd < max_fd; fd++) close((int)fd);
+  return max_fd < 0 ? 1024 : max_fd;
 }
 
 /* Write a short diagnostic without stdio allocation or a Haskell callback.
@@ -102,37 +119,143 @@ static void builder_signals(void)
   sigprocmask(SIG_SETMASK, &builder_mask, NULL);
 }
 
+/* Read /proc/PID/stat into BUFFER, of SIZE bytes; -1 when it cannot be. */
+static int read_process_stat(const char *pid, char *buffer, size_t size)
+{
+  char path[288];
+  snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t length = 0;
+  while (length < size - 1) {
+    ssize_t n = read(fd, buffer + length, size - 1 - length);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    length += n;
+  }
+  close(fd);
+  buffer[length] = '\0';
+  return length > 0 ? 0 : -1;
+}
+
+#ifdef __linux__
+/* Does process PID have UID as its real, effective or saved user id? */
+static int process_of_user(const char *pid, uid_t uid)
+{
+  char path[288], line[256];
+  snprintf(path, sizeof(path), "/proc/%s/status", pid);
+  FILE *status = fopen(path, "re");
+  if (status == NULL) return 0;
+  int found = 0;
+  unsigned real, effective, saved;
+  while (fgets(line, sizeof(line), status) != NULL)
+    if (sscanf(line, "Uid: %u %u %u", &real, &effective, &saved) == 3) {
+      found = real == uid || effective == uid || saved == uid;
+      break;
+    }
+  fclose(status);
+  return found;
+}
+#endif
+
+/* The number of processes that have not ended among those of user UID, or,
+   when UID is 0, of process group GROUP; -1 when /proc cannot be listed.  IDS,
+   of IDS_LEN bytes, gets their ids, as far as it holds them. */
+static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
+{
+  DIR *proc = opendir("/proc");
+  if (proc == NULL) return -1;
+  int found = 0;
+  size_t used = 0;
+  struct dirent *entry;
+  char buffer[4096];
+  if (ids_len > 0) ids[0] = '\0';
+  while ((entry = readdir(proc)) != NULL) {
+    char *end;
+    long pid = strtol(entry->d_name, &end, 10);
+    if (end == entry->d_name || *end != '\0' || pid <= 1) continue;
+    if (read_process_stat(entry->d_name, buffer, sizeof(buffer)) < 0)
+      continue;
+    /* PID (NAME) STATE PPID PGRP and, fifteen fields on, the number of
+       threads, where NAME may hold anything.  State Z is that of the first
+       thread: a process has ended only when no other of its threads runs. */
+    char *after = strrchr(buffer, ')');
+    char state;
+    long parent, its_group, threads = 1;
+    if (after == NULL
+        || sscanf(after + 1,
+                  " %c %ld %ld %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s"
+                  " %*s %*s %ld",
+                  &state, &parent, &its_group, &threads) < 3
+        || state == 'X' || (state == 'Z' && threads <= 1))
+      continue;
+#ifdef __linux__
+    if (!(uid == 0 ? its_group == group : process_of_user(entry->d_name, uid)))
+      continue;
+#else
+    if (!(uid == 0 && its_group == group))
+      continue;
+#endif
+    found++;
+    if (used + 24 < ids_len)
+      used += snprintf(ids + used, ids_len - used, "%s%ld",
+                       used ? ", " : "", pid);
+  }
+  closedir(proc);
+  return found;
+}
+
+/* Pause before processes that should be gone are looked for again, briefly in
+   the first second.  0 when SECONDS have passed since SINCE. */
+static int pause_within(const struct timespec *since, int seconds)
+{
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return 0;
+  long elapsed = (now.tv_sec - since->tv_sec) * 1000
+    + (now.tv_nsec - since->tv_nsec) / (1000 * 1000);
+  if (elapsed >= seconds * 1000L) return 0;
+  struct timespec pause = { 0, (elapsed < 1000 ? 10 : 100) * 1000 * 1000 };
+  nanosleep(&pause, NULL);
+  return 1;
+}
+
 /* Equivalent to the C++ daemon's killUser: the short-lived child changes to
    the leased uid so kill(-1, SIGKILL) affects only that uid's processes.  On
    Linux kill(-1, sig) does NOT signal the calling process (man 2 kill NOTES;
    kernel/signal.c kill_something_info skips same_thread_group(p, current)), so
    the child survives the sweep and _exit(0); it is not "including itself".
-   On failure, fills diag (a caller buffer of diag_len bytes) with the failing
-   step and the errno, exit status or signal, so killUser can report the cause
-   in the C++ form (nix/libutil/util.cc killUser / statusToString) instead of a
-   generic message.  The child exits 127 when setuid fails, 126 when kill fails
-   with an errno other than ESRCH/EINTR; the parent distinguishes those, a
-   signal death, a waitpid failure and a fork failure. */
-int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
+   On GNU/Hurd, kill(-1, SIGKILL) does not sweep the uid's processes, so --
+   as in C++ killUser -- the child kills itself and death by SIGKILL is its
+   success; what a build leaves there is ended by cbits/hurd.c instead.
+   The child exits 127 when setuid fails, 126 when kill fails with an errno
+   other than ESRCH/EINTR.  Returns 0; 1 when a signal ended the child, which
+   a process of that user can send it, so that it is to be tried again; -1
+   with the reason in DIAG, in the C++ form (nix/libutil/util.cc killUser /
+   statusToString), for those, a waitpid failure and a fork failure. */
+static int signal_user(uid_t uid, char *diag, size_t diag_len)
 {
-  if (diag && diag_len > 0) diag[0] = '\0';
-  if (uid == 0) {
-    if (diag) snprintf(diag, diag_len, "refusing to kill processes for uid 0");
-    errno = EPERM;
-    return -1;
-  }
+  long max_fd = builder_max_fd();
   pid_t child = fork();
   if (child < 0) {
     if (diag) snprintf(diag, diag_len, "fork: %s", strerror(errno));
     return -1;
   }
   if (child == 0) {
+    close_builder_fds_but(-1, max_fd);
     if (setuid(uid) < 0) _exit(127);
+#if defined(__GNU__)
+    /* C++ killUser on the Hurd: a mass kill by pid -1 does not work there,
+       so the child kills itself; the parent accepts SIGKILL death below. */
+    if (kill(getpid(), SIGKILL) == 0) _exit(0);
+    if (errno == ESRCH) _exit(0);
+    _exit(126);
+#else
     while (kill(-1, SIGKILL) < 0) {
       if (errno == ESRCH) _exit(0);
       if (errno != EINTR) _exit(126);
     }
     _exit(0);
+#endif
   }
   int status;
   while (waitpid(child, &status, 0) < 0) {
@@ -142,26 +265,100 @@ int goonix_kill_user(uid_t uid, char *diag, size_t diag_len)
     }
   }
   if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
+#if defined(__GNU__)
+  /* The child killed itself, as C++ killUser expects on the Hurd. */
+  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) return 0;
+#endif
+  if (WIFSIGNALED(status)) {
+    int sig = WTERMSIG(status);
+    if (diag) snprintf(diag, diag_len, "failed due to signal %d (%s)", sig,
+                       strsignal(sig));
+    return 1;
+  }
   if (diag) {
-    if (WIFEXITED(status)) {
-      int code = WEXITSTATUS(status);
-      if (code == 127)
-        snprintf(diag, diag_len, "setting uid %u: failed with exit code 127 (setuid)",
-                 (unsigned)uid);
-      else if (code == 126)
-        snprintf(diag, diag_len, "cannot kill processes for uid %u: failed with exit code 126 (kill)",
-                 (unsigned)uid);
-      else
-        snprintf(diag, diag_len, "failed with exit code %d", code);
-    } else if (WIFSIGNALED(status)) {
-      int sig = WTERMSIG(status);
-      snprintf(diag, diag_len, "failed due to signal %d (%s)", sig, strsignal(sig));
-    } else {
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (code == 127)
+      snprintf(diag, diag_len, "setting uid %u: failed with exit code 127 (setuid)",
+               (unsigned)uid);
+    else if (code == 126)
+      snprintf(diag, diag_len, "cannot kill processes for uid %u: failed with exit code 126 (kill)",
+               (unsigned)uid);
+    else if (code >= 0)
+      snprintf(diag, diag_len, "failed with exit code %d", code);
+    else
       snprintf(diag, diag_len, "died abnormally");
-    }
   }
   errno = EIO;
   return -1;
+}
+
+/* As the C++ daemon's killUser, end every process of the leased build user
+   UID, and wait up to SECONDS until they are gone.  Never those of root or of
+   the user the daemon runs as.  1 with their ids in DIAG, of DIAG_LEN bytes,
+   when some are left, to be called again; -1 with the reason there. */
+int goonix_kill_user(uid_t uid, int seconds, char *diag, size_t diag_len)
+{
+  if (diag && diag_len > 0) diag[0] = '\0';
+  if (uid == 0 || uid == getuid() || uid == geteuid()) {
+    if (diag) snprintf(diag, diag_len, "refusing to kill processes for uid %u",
+                       (unsigned)uid);
+    errno = EPERM;
+    return -1;
+  }
+  struct timespec since;
+  char ids[256] = "";
+  if (clock_gettime(CLOCK_MONOTONIC, &since) < 0) return -1;
+  do {
+    int signalled = signal_user(uid, diag, diag_len);
+    if (signalled < 0) return -1;
+    /* Without /proc nothing tells when they are gone. */
+    if (live_processes(uid, 0, ids, sizeof(ids)) <= 0 && signalled == 0)
+      return 0;
+  } while (pause_within(&since, seconds));
+  if (diag && ids[0] != '\0') snprintf(diag, diag_len, "%s", ids);
+  errno = EBUSY;
+  return 1;
+}
+
+/* End what is left of process group GROUP, which a builder running as the
+   daemon's own user led, and wait up to SECONDS until it is gone.  Results as
+   those of goonix_kill_user. */
+int goonix_end_group(pid_t group, int seconds, char *diag, size_t diag_len)
+{
+  if (diag && diag_len > 0) diag[0] = '\0';
+  if (group <= 1 || group == getpgrp()) {
+    if (diag) snprintf(diag, diag_len, "refusing to kill process group %d", (int)group);
+    errno = EPERM;
+    return -1;
+  }
+  struct timespec since;
+  char ids[256] = "";
+  if (clock_gettime(CLOCK_MONOTONIC, &since) < 0) return -1;
+  do {
+    int found = live_processes(0, group, ids, sizeof(ids));
+    /* An empty group is left alone: its number may be another's next. */
+    if (found == 0) return 0;
+    if (kill(-group, SIGKILL) < 0) {
+      if (errno == ESRCH) return 0;
+      if (diag) snprintf(diag, diag_len, "kill: %s", strerror(errno));
+      return -1;
+    }
+    if (found < 0) return 0;
+  } while (pause_within(&since, seconds));
+  if (diag) snprintf(diag, diag_len, "%s", ids);
+  errno = EBUSY;
+  return 1;
+}
+
+/* 1 when the child PID has ended, 0 while it runs; it stays to be reaped, so
+   that its number, and its group's, are nobody else's.  -1 on an error. */
+int goonix_has_ended(pid_t pid)
+{
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | WNOHANG) < 0)
+    if (errno != EINTR) return -1;
+  return info.si_pid != 0;
 }
 
 /* Observe a child's exit without reaping it.  The graph-helper reaper marks
@@ -210,38 +407,199 @@ int goonix_map_kvm_gid(pid_t target, gid_t daemon_gid, gid_t primary_guest,
 
 int goonix_waitid_nowait(pid_t pid)
 {
+#if defined(__GNU__)
+  /* GNU/Hurd has no waitid(WNOWAIT).  There is no non-reaping way to observe
+     the exit, and a WNOHANG waitpid here would reap the child out from
+     under the caller's locked getProcessStatus (and stall its reaped
+     handshake).  So return at once: the caller's locked waitpid then does
+     the observing and the reaping in one step, with the same guarantee
+     that the killer cannot signal a reaped pid meanwhile. */
+  (void)pid;
+  return 0;
+#else
   siginfo_t info;
   while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0) {
     if (errno != EINTR) return -1;
   }
   return 0;
+#endif
 }
 
-int goonix_spawn_sandbox(const char *program, const char *plan,
-                        int log_fd, gid_t host_kvm_gid, int *pid_out)
+/* C++ buildDone: whether the file system of PATH has less than LIMIT bytes
+   free for the builds; false when that cannot be told. */
+int goonix_less_free_than(const char *path, uint64_t limit)
 {
-  int pid = fork();
-  if (pid < 0) return -1;
-  if (pid == 0) {
-    /* Do not run Haskell between fork and exec.  Only this tiny C shim runs.
-       This value belongs to the sandbox's parent map writer, not the builder
-       environment: the plan parser reads it before replacing the environment. */
-    if (host_kvm_gid != (gid_t)-1) {
-      char text[64];
-      int n = snprintf(text, sizeof(text), "%u", (unsigned)host_kvm_gid);
-      if (n <= 0 || n >= (int)sizeof(text)) _exit(127);
-      if (setenv("GOONIX_HOST_KVM_GID", text, 1) < 0) _exit(127);
-    }
-    if (setpgid(0, 0) < 0) _exit(127);
-    if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
-      _exit(127);
-    close_builder_fds();
-    builder_signals();
-    execl(program, program, plan, (char *)NULL);
-    _exit(127);
+  struct statvfs st;
+  if (statvfs(path, &st) != 0) return 0;
+  return (uint64_t)st.f_bavail * st.f_bsize < limit;
+}
+
+/* A child is set up between fork and exec, where only async-signal-safe
+   functions may be called.  What fails there goes to the parent as the step
+   and the error number, over a pipe that a successful exec closes, and the
+   parent words it as C++ runChildSetup does (nix/libutil/spawn.cc). */
+enum spawn_step {
+  step_setsid, step_stdout, step_stderr, step_chdir, step_groups, step_gid,
+  step_uid, step_lstat, step_exec, step_relative, step_outside
+};
+
+struct spawn_failure { int step; int error; };
+
+static void fail_child(int report, int step)
+{
+  struct spawn_failure failure;
+  failure.step = step;
+  failure.error = errno;
+  while (write(report, &failure, sizeof(failure)) < 0 && errno == EINTR) { }
+  _exit(1);
+}
+
+/* The parent's end: whether the child reported a failure, in which case
+   MESSAGE holds C++'s line for it. */
+static int read_child_failure(int report, const char *program,
+                              const char *work_dir, char *message,
+                              size_t size, int *step)
+{
+  struct spawn_failure failure;
+  ssize_t count;
+  do count = read(report, &failure, sizeof(failure));
+  while (count < 0 && errno == EINTR);
+  close(report);
+  if (count != (ssize_t)sizeof(failure)) return 0;
+
+  const char *phase = "exec", *what = "", *operand = NULL, *after = "";
+  int system_error = 1;
+  switch (failure.step) {
+  case step_setsid: phase = "setsid"; what = "creating a new session"; break;
+  case step_stdout:
+    phase = "earlyIOSetup"; what = "cannot dup2 log fd into stdout fd"; break;
+  case step_stderr:
+    phase = "earlyIOSetup"; what = "cannot dup2 log fd into stderr fd"; break;
+  case step_chdir:
+    phase = "chdir"; what = "changing into"; operand = work_dir; break;
+  case step_groups:
+    phase = "setIDs"; what = "cannot set supplementary groups"; break;
+  case step_gid: phase = "setIDs"; what = "setgid failed"; break;
+  case step_uid: phase = "setIDs"; what = "setuid failed"; break;
+  case step_lstat: what = "getting status of"; operand = program; break;
+  case step_exec: what = "executing"; operand = program; break;
+  case step_relative:
+    what = "not an absolute path:"; operand = program; system_error = 0; break;
+  case step_outside:
+    what = "derivation builder"; operand = program;
+    after = " is outside the store"; system_error = 0; break;
   }
-  *pid_out = pid;
+  snprintf(message, size,
+    "while setting up the child process: in phase %s: %s%s%s%s%s%s%s\n",
+    phase, what, operand ? " `" : "", operand ? operand : "",
+    operand ? "'" : "", after, system_error ? ": " : "",
+    system_error ? strerror(failure.error) : "");
+  *step = failure.step;
+  return 1;
+}
+
+/* Also in the parent, so that the child has its group when the spawn returns,
+   whichever of the two runs first.  EACCES says that the child has run another
+   program, after it did this itself. */
+static void group_of_its_own(pid_t child)
+{
+  (void)setpgid(child, child);
+}
+
+/* End the builder PID, a child of this process, and its process group. */
+int goonix_kill_builder(pid_t pid)
+{
+  if (pid <= 1) {
+    errno = EPERM;
+    return -1;
+  }
+  if (kill(-pid, SIGKILL) == 0) return 0;
+  if (errno != ESRCH) return -1;
+  /* No group: the child itself, while it is not reaped and its number is
+     still its own. */
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | WNOHANG) < 0)
+    return 0;
+  if (kill(pid, SIGKILL) < 0 && errno != ESRCH) return -1;
   return 0;
+}
+
+/* Start the sandbox helper.  0: it runs; 1: it could not be started, and
+   MESSAGE says why; -1: no child. */
+int goonix_spawn_sandbox(const char *program, const char *plan,
+                        int log_fd, gid_t host_kvm_gid, int *pid_out,
+                        char *message, size_t message_size)
+{
+  extern char **environ;
+  static const char variable[] = "GOONIX_HOST_KVM_GID=";
+  char kvm[sizeof(variable) + 24];
+  char **envp = environ, **copy = NULL;
+  /* This value belongs to the sandbox's parent map writer, not the builder
+     environment: the plan parser reads it before replacing the environment.
+     The environment is made here, not in the child. */
+  if (host_kvm_gid != (gid_t)-1) {
+    size_t count = 0, kept = 0;
+    while (environ[count]) count++;
+    copy = malloc((count + 2) * sizeof(*copy));
+    if (!copy) return -1;
+    for (size_t i = 0; i < count; i++)
+      if (strncmp(environ[i], variable, sizeof(variable) - 1) != 0)
+        copy[kept++] = environ[i];
+    snprintf(kvm, sizeof(kvm), "%s%u", variable, (unsigned)host_kvm_gid);
+    copy[kept++] = kvm;
+    copy[kept] = NULL;
+    envp = copy;
+  }
+  char *const argv[] = { (char *)program, (char *)plan, NULL };
+  long max_fd = builder_max_fd();
+  int report[2];
+  message[0] = '\0';
+  if (pipe2(report, O_CLOEXEC) < 0) { free(copy); return -1; }
+  int pid = fork();
+  if (pid < 0) {
+    close(report[0]);
+    close(report[1]);
+    free(copy);
+    return -1;
+  }
+  if (pid == 0) {
+    /* Do not run Haskell between fork and exec.  Only this tiny C shim runs. */
+    if (setpgid(0, 0) < 0) fail_child(report[1], step_setsid);
+    if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
+    if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
+    close_builder_fds_but(report[1], max_fd);
+    builder_signals();
+    execve(program, argv, envp);
+    fail_child(report[1], step_exec);
+  }
+  close(report[1]);
+  free(copy);
+  group_of_its_own(pid);
+  *pid_out = pid;
+  int step;
+  if (!read_child_failure(report[0], program, NULL, message, message_size,
+                          &step))
+    return 0;
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+  return 1;
+}
+
+/* The last of the actions for a program that the daemon starts: it is to have
+   the standard three descriptors, descriptor 4 where KEEPS_4 says that one is
+   made for it, and nothing else, marked close-on-exec or not.  Libraries and
+   the runtime make descriptors without the mark. */
+static int close_the_others(posix_spawn_file_actions_t *actions, int keeps_4)
+{
+  int result = 0;
+  if (keeps_4) {
+    /* Descriptor 3 by itself: opened first, as the Hurd does not close one
+       that is not open. */
+    if ((result = posix_spawn_file_actions_adddup2(actions, STDIN_FILENO, 3)) != 0 ||
+        (result = posix_spawn_file_actions_addclose(actions, 3)) != 0)
+      return result;
+  }
+  return posix_spawn_file_actions_addclosefrom_np(actions, keeps_4 ? 5 : 3);
 }
 
 int goonix_spawn_helper(const char *program, const char *argument,
@@ -255,9 +613,7 @@ int goonix_spawn_helper(const char *program, const char *argument,
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDERR_FILENO)) != 0 ||
       (reply_fd >= 0 && (result = posix_spawn_file_actions_adddup2(&actions, reply_fd, 4)) != 0) ||
-      (result = posix_spawn_file_actions_addclose(&actions, input_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, output_fd)) != 0 ||
-      (reply_fd >= 0 && (result = posix_spawn_file_actions_addclose(&actions, reply_fd)) != 0)) {
+      (result = close_the_others(&actions, reply_fd >= 0)) != 0) {
     posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
@@ -302,10 +658,14 @@ int goonix_spawn_offload(const char *program, int input_fd, int output_fd,
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDERR_FILENO)) != 0 ||
       (result = posix_spawn_file_actions_adddup2(&actions, builder_fd, 4)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, input_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, output_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addclose(&actions, builder_fd)) != 0 ||
-      (result = posix_spawn_file_actions_addchdir_np(&actions, "/")) != 0) {
+      (result = close_the_others(&actions, 1)) != 0
+#if !defined(__GNU__)
+      /* glibc only: the offload child starts in "/" on Linux; on the Hurd
+         posix_spawn has no addchdir, and the inherited directory is fine
+         (the helper takes absolute paths). */
+      || (result = posix_spawn_file_actions_addchdir_np(&actions, "/")) != 0
+#endif
+      ) {
     posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
@@ -337,19 +697,28 @@ int goonix_spawn_offload(const char *program, int input_fd, int output_fd,
 int goonix_spawn_discover(const char *program, int *pid_out)
 {
   /* --discover is a fire-and-forget helper started before serving clients. */
+  posix_spawn_file_actions_t actions;
   posix_spawnattr_t attributes;
-  int result = posix_spawnattr_init(&attributes);
+  int result = posix_spawn_file_actions_init(&actions);
   if (result != 0) { errno = result; return -1; }
+  if ((result = close_the_others(&actions, 0)) != 0 ||
+      (result = posix_spawnattr_init(&attributes)) != 0) {
+    posix_spawn_file_actions_destroy(&actions);
+    errno = result;
+    return -1;
+  }
   if ((result = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP)) != 0 ||
       (result = posix_spawnattr_setpgroup(&attributes, 0)) != 0) {
     posix_spawnattr_destroy(&attributes);
+    posix_spawn_file_actions_destroy(&actions);
     errno = result;
     return -1;
   }
   char *const argv[] = {(char *)program, (char *)"discover", NULL};
   pid_t pid;
-  result = posix_spawn(&pid, program, NULL, &attributes, argv, environ);
+  result = posix_spawn(&pid, program, &actions, &attributes, argv, environ);
   posix_spawnattr_destroy(&attributes);
+  posix_spawn_file_actions_destroy(&actions);
   if (result != 0) { errno = result; return -1; }
   *pid_out = (int)pid;
   return 0;
@@ -366,6 +735,7 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
                            int output_fd, uid_t build_uid, gid_t build_gid,
                            int *pid_out)
 {
+  long max_fd = builder_max_fd();
   int nullfd = open("/dev/null", O_RDWR);
   if (nullfd < 0) return -1;
   pid_t pid = fork();
@@ -377,8 +747,7 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
         dup2(output_fd, STDOUT_FILENO) < 0 ||
         dup2(output_fd, STDERR_FILENO) < 0)
       _exit(2);
-    if (nullfd > STDERR_FILENO) close(nullfd);
-    if (output_fd > STDERR_FILENO) close(output_fd);
+    close_builder_fds_but(-1, max_fd);
     if (geteuid() == 0) {
       if (build_uid == (uid_t)-1 || build_gid == (gid_t)-1 || build_uid == 0)
         _exit(2);
@@ -412,30 +781,92 @@ int goonix_spawn_deep_scan(const char *helper, const char *tree,
    setgroups, then setgid, then setuid, each verified.  Only this tiny C shim
    runs between fork and exec; no Haskell (threaded RTS).  When drop_ids is 0
    (no build user, unprivileged daemon) the child keeps the daemon's identity,
-   as C++ does when build-users-group is empty. */
-int goonix_spawn_builtin(const char *program, char *const argv[],
-                         char *const envp[], const char *work_dir,
+   as C++ does when build-users-group is empty.
+
+   0: the child runs, or it could not execute the program and MESSAGE holds the
+   line for its log, after which it exits with status 1 as a C++ child whose
+   exec phase failed does.  1: it failed before exec and MESSAGE says why.
+   -1: no child.
+
+   STORE is the store directory for a derivation's builder, NULL for the
+   program of a builtin one.  As in C++ execBuilderOrBuiltin, a builder's name
+   is canonicalised, the result must be in the store, and that is what is
+   executed. */
+int goonix_spawn_builtin(const char *program, const char *store,
+                         char *const argv[], char *const envp[],
+                         const char *work_dir,
                          int log_fd, int drop_ids,
                          uid_t uid, gid_t gid, const gid_t *groups, int ngroups,
-                         int *pid_out)
+                         int *pid_out, char *message, size_t message_size)
 {
+  long max_fd = builder_max_fd();
+  int report[2];
+  message[0] = '\0';
+  /* Decided here, as realpath is not for the child; the child reports it at
+     the point where C++ would. */
+  char *canonical = NULL;
+  int refusal = -1, refusal_error = 0;
+  if (store) {
+    size_t length = strlen(store);
+    if (program[0] != '/')
+      refusal = step_relative;
+    else if (!(canonical = realpath(program, NULL))) {
+      refusal = step_lstat;
+      refusal_error = errno;
+    } else if (strncmp(canonical, store, length) != 0 ||
+               canonical[length] != '/' || canonical[length + 1] == '\0')
+      refusal = step_outside;
+  }
+  if (pipe2(report, O_CLOEXEC) < 0) {
+    free(canonical);
+    return -1;
+  }
   pid_t pid = fork();
-  if (pid < 0) return -1;
+  if (pid < 0) {
+    close(report[0]);
+    close(report[1]);
+    free(canonical);
+    return -1;
+  }
   if (pid == 0) {
-    if (setpgid(0, 0) < 0) _exit(127);
-    if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0)
-      _exit(127);
-    close_builder_fds();
-    if (work_dir && chdir(work_dir) < 0) _exit(127);
+    struct stat status;
+    if (setpgid(0, 0) < 0) fail_child(report[1], step_setsid);
+    if (dup2(log_fd, STDOUT_FILENO) < 0) fail_child(report[1], step_stdout);
+    if (dup2(log_fd, STDERR_FILENO) < 0) fail_child(report[1], step_stderr);
+    close_builder_fds_but(report[1], max_fd);
+    if (work_dir && chdir(work_dir) < 0) fail_child(report[1], step_chdir);
     if (drop_ids) {
-      if (setgroups((size_t)ngroups, groups) < 0) _exit(126);
-      if (setgid(gid) < 0 || getgid() != gid || getegid() != gid) _exit(126);
-      if (setuid(uid) < 0 || getuid() != uid || geteuid() != uid) _exit(126);
+      if (setgroups((size_t)ngroups, groups) < 0)
+        fail_child(report[1], step_groups);
+      if (setgid(gid) < 0 || getgid() != gid || getegid() != gid)
+        fail_child(report[1], step_gid);
+      if (setuid(uid) < 0 || getuid() != uid || geteuid() != uid)
+        fail_child(report[1], step_uid);
     }
     builder_signals();
-    execve(program, argv, envp);
-    _exit(127);
+    if (refusal >= 0) {
+      errno = refusal_error;
+      fail_child(report[1], refusal);
+    }
+    const char *executable = canonical ? canonical : program;
+    /* C++ canonicalises the builder before it executes it, and so words a
+       builder that is not there. */
+    if (stat(executable, &status) < 0) fail_child(report[1], step_lstat);
+    execve(executable, argv, envp);
+    fail_child(report[1], step_exec);
   }
+  close(report[1]);
+  group_of_its_own(pid);
   *pid_out = (int)pid;
-  return 0;
+  int step;
+  /* C++ names the canonical file where it has one. */
+  int failed = read_child_failure(report[0], canonical ? canonical : program,
+                                  work_dir, message, message_size, &step);
+  free(canonical);
+  if (!failed) return 0;
+  if (step == step_lstat || step == step_exec || step == step_relative ||
+      step == step_outside)
+    return 0;
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+  return 1;
 }

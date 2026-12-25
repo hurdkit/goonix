@@ -25,7 +25,12 @@ module Goonix.Build.Shared
   , GoalResult (..)
   , withGoal
   , acquireSlot
+  , acquireLocalBuildSlot
+  , acquireSubstituterSlot
+  , withSlot
+  , withDownloadSlot
   , releaseSlot
+  , noBuildSlots
   , runningJobs
   , goalWorkers
   ) where
@@ -33,11 +38,12 @@ module Goonix.Build.Shared
 import Control.Concurrent (forkIOWithUnmask, killThread, ThreadId)
 import Control.Concurrent.STM
   ( STM, TVar, TMVar, atomically, newTVarIO, newEmptyTMVarIO, newTVar, newEmptyTMVar
-  , readTVar, writeTVar, modifyTVar', retry, putTMVar, readTMVar )
-import Control.Exception (SomeException, throwIO, try, onException, finally, mask_)
+  , readTVar, writeTVar, modifyTVar', retry, throwSTM, putTMVar, readTMVar )
+import Control.Exception (SomeException, throwIO, try, onException, finally, bracket_, mask_)
 import Control.Monad (forM_, when)
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import Goonix.Store.ReadOnly (storeError)
 
 -- | The process-wide shared scheduler state of one daemon.
 data Shared = Shared
@@ -54,6 +60,12 @@ data Shared = Shared
   -- last client left is killed and its goal dropped at once, but it still has
   -- its builder to stop and its build directory to remove; this count is how
   -- a daemon that is stopping knows that work is over.
+  , sharedDownloads :: !(TVar Int)
+  -- ^ Substituters running under the download limit of their own
+  -- (build-separate-download-slots); they count nothing against the job limit.
+  , sharedDownloadLimit :: !(TVar Int)
+  -- ^ The daemon-wide build-max-download-jobs, raised by a client as the job
+  -- limit is.
   }
 
 data Goal = Goal
@@ -72,6 +84,7 @@ data GoalResult = GoalSucceeded | GoalFailed SomeException
 
 newShared :: Int -> IO Shared
 newShared limit = Shared <$> newTVarIO 0 <*> newTVarIO (max 0 limit) <*> newTVarIO Map.empty <*> newTVarIO 0
+  <*> newTVarIO 0 <*> newTVarIO 0
 
 -- | The number of daemon-owned workers still running, cleanup included.
 goalWorkers :: Shared -> STM Int
@@ -93,12 +106,80 @@ runningJobs shared = atomically (readTVar (sharedRunning shared))
 
 -- | Acquire one shared job slot, blocking while the daemon-wide limit is reached.
 acquireSlot :: Shared -> IO ()
-acquireSlot shared = atomically $ do
+acquireSlot shared = acquireSlotBounded shared False
+
+-- | Acquire a slot for a substituter.  As in the C++ daemon
+-- (SubstitutionGoal::tryToRun), a substituter runs even when the limit
+-- is 0: it cannot be distributed elsewhere, so its effective limit is
+-- at least 1.  At any positive limit this is identical to
+-- 'acquireSlot'.
+acquireSubstituterSlot :: Shared -> IO ()
+acquireSubstituterSlot shared = acquireSlotBounded shared True
+
+-- | Acquire a slot for a local builder.  As in the C++ daemon
+-- (DerivationGoal::tryToBuild), a builder that must run here -- its
+-- derivation asks for a local build on a platform this machine can
+-- build, or the mode is not Normal -- is admitted at a zero limit
+-- when nothing else runs (@buildLocally && curBuilds == 0@): it
+-- cannot be distributed elsewhere either.  An ordinary builder at a
+-- zero limit waits, exactly as in C++.
+acquireLocalBuildSlot :: Shared -> Bool -> IO ()
+acquireLocalBuildSlot shared mustBuildLocally =
+  acquireSlotBounded shared mustBuildLocally
+
+-- | The Bool is "admitted at a zero limit when idle" (a substituter,
+-- or a must-build-locally builder); at any positive limit both kinds
+-- wait for @running < limit@.  An ordinary acquire at a zero limit
+-- can never succeed unless a future client raises the limit, so it
+-- fails the job at once with the C++ daemon's error instead of
+-- parking: the C++ worker throws "unable to start any build" when
+-- no goal can progress at a zero limit (build.cc), and parking here
+-- would hang the request behind a job that can never start.
+acquireSlotBounded :: Shared -> Bool -> IO ()
+acquireSlotBounded shared admittedAtZero = atomically $ do
   running <- readTVar (sharedRunning shared)
   limit <- readTVar (sharedLimit shared)
-  if running < limit
+  let effective = if admittedAtZero then max 1 limit else limit
+  if running < effective
     then writeTVar (sharedRunning shared) (running + 1)
-    else retry
+    else if limit == 0 && not admittedAtZero
+      then throwSTM (storeError noBuildSlots)
+      else retry
+
+-- | The C++ worker's message when no goal can go on with no build slots.
+noBuildSlots :: String
+noBuildSlots = "unable to start any build; either increase `--max-jobs' or enable distributed builds"
+
+-- | Run an action holding one daemon-wide slot, exception-safely.
+-- @bracket_@ masks the acquire, so no async exception can land
+-- between the STM commit and the release obligation being
+-- installed; an exception at body entry or during the body runs
+-- the release.  The masked acquire stays cancellable: @mask@
+-- puts the thread in the MaskedInterruptible state, where a
+-- retrying @atomically@ is an interruptible operation, so a
+-- waiter blocked for a slot still dies on @killThread@ (and the
+-- rolled-back transaction took nothing, so no release runs).
+-- Verified empirically (GHC 9.10): cancelled blocked waiter
+-- leaves the count unchanged; interrupted holder returns it to
+-- baseline; acquire/kill races leak nothing.
+withSlot :: Shared -> Bool -> IO a -> IO a
+withSlot shared admittedAtZero action =
+  bracket_ (acquireSlotBounded shared admittedAtZero) (releaseSlot shared) action
+
+-- | Run a substituter under the daemon-wide download limit, for a request whose
+-- build-max-download-jobs is REQUESTED.  Like the job limit it is raised to
+-- what a client asks and never lowered, and one substituter may always run.
+withDownloadSlot :: Shared -> Int -> IO a -> IO a
+withDownloadSlot shared requested action = do
+  atomically $ modifyTVar' (sharedDownloadLimit shared) (max (max 1 requested))
+  bracket_ acquire release action
+  where
+    acquire = atomically $ do
+      running <- readTVar (sharedDownloads shared)
+      limit <- readTVar (sharedDownloadLimit shared)
+      when (running >= limit) retry
+      writeTVar (sharedDownloads shared) (running + 1)
+    release = atomically $ modifyTVar' (sharedDownloads shared) (subtract 1)
 
 releaseSlot :: Shared -> IO ()
 releaseSlot shared = atomically $

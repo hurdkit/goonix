@@ -46,7 +46,7 @@ main = do
           HookAccept -> pure ()
           other -> fail ("helper did not accept: " ++ show other)
         acceptOffload hook [] []
-        _ <- finishOffload hook emit
+        _ <- finishOffload hook emit emit
         pure ())
   e <- getMonotonicTime
   n <- readIORef emitted

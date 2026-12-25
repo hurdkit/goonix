@@ -6,7 +6,7 @@
 set -uo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 here="$root/daemon/test/differential"
-work=/tmp/pr6-root-ci/narprobe
+work=${ROOT_CI_DIR:-/tmp/pr6-root-ci}/narprobe
 uid=$(id -u); gid=$(id -g)
 bash "$here/root-ci-setup.sh" "$root/guix-daemon" narprobe || exit 1
 devinfo=$(cd "$root" && nix develop .#default -c bash -c 'echo "GLP=$GUILE_LOAD_PATH"; echo "GLCP=$GUILE_LOAD_COMPILED_PATH"')

@@ -49,6 +49,20 @@ alive() {
   test "$state" != Z
 }
 failed=
+# The controls of the post-SIGTERM check need no daemon and no store: the
+# fallback rule (only a lost connection falls back, an unexpected exception
+# with a correct registry row still fails) and the hash compare, on a
+# database of this run.  See verify-repair-lock.scm, controls.
+controls_status=0
+"${client[@]}" controls "$dir/controls" > "$dir/controls.log" 2>&1 || controls_status=$?
+sed "s|^|  |" "$dir/controls.log" >> "$dir/client.log"
+grep -E '^  .*: NO$' "$dir/controls.log" || true
+if test "$controls_status" -eq 0 && grep -Fqx 'controls: pass' "$dir/controls.log"; then
+  echo "controls: pass"
+else
+  echo "controls: FAIL (status $controls_status)"
+  failed="$failed controls"
+fi
 for name in ${VERIFY_REPAIR_LOCK_CASES:-alone rebuilt unreferred idle concurrent collector sigterm}; do
   status=0
   rm -f "$dir/gate/term" "$dir/gate/termed"

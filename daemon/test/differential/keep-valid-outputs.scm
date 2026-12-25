@@ -187,12 +187,23 @@ if test -n \"$fail\" && test \"$n\" -ge 2; then exit 1; fi
      (lib-unchanged)
      (expect "out is unchanged" (equal? (contents out) out-before)))
     ;; A check of a derivation that is not deterministic fails and changes
-    ;; nothing.
+    ;; nothing.  C++ registerOutputs throws a plain Error at the first output
+    ;; that differs, here lib: the request ends with it and status 1, not as
+    ;; a failed build.
     ("e-check-differs"
-     (let ((result (build (build-mode check))))
+     (let* ((other (connect gate))
+            (result (guard (c ((store-protocol-error? c)
+                               (list (store-protocol-error-status c)
+                                     (store-protocol-error-message c))))
+                      (build-derivations other (list drv) (build-mode check))
+                      #t)))
+       (close-connection other)
+       (format #t "  check: ~a~%" result)
        (expect "the check fails as not deterministic"
-               (and (string? result)
-                    (string-contains result "may not be deterministic")))
+               (equal? result
+                       (list 1 (format #f "derivation `~a' may not be \
+deterministic: output `~a' differs"
+                                       (derivation-file-name drv) lib))))
        (lib-unchanged)
        (expect "out is unchanged" (equal? (contents out) out-before))))
     ;; A repair of a damaged output puts it right.

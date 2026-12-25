@@ -9,6 +9,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <dirent.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE (1 << 1)
+#endif
+#endif
 
 int goonix_restore_node(const char *path, int kind, int executable,
                         const unsigned char *data, uint64_t length) {
@@ -19,7 +27,9 @@ int goonix_restore_node(const char *path, int kind, int executable,
     while (done < length) {
       ssize_t n = write(fd, data + done, length - done);
       if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) { int saved = errno; close(fd); errno = saved; return -1; }
+      if (n < 0) { int saved = errno; close(fd); errno = saved; return -1; }
+      /* No progress on a nonempty write.  Only negative returns set errno. */
+      if (n == 0) { close(fd); errno = EIO; return -1; }
       done += n;
     }
     if (close(fd) < 0) return -1;
@@ -71,18 +81,25 @@ int goonix_lock_exclusive(const char *path) {
 }
 
 int goonix_unlock_delete(int fd, const char *path) {
-  unlink(path);
-  ssize_t ignored = write(fd, "d", 1);
-  (void)ignored;
+  /* Mark only a file which is gone: a mark on one which stays under its name
+   * would send every later holder looking for a replacement, for ever. */
+  if (unlink(path) == 0 || errno == ENOENT) {
+    ssize_t ignored = write(fd, "d", 1);
+    (void)ignored;
+  }
   return close(fd);
 }
 
 /* A deleted lock file is marked by its last holder. While we waited for its
- * lock, another process may have opened the replacement at the same name. */
-int goonix_lock_stale(int fd) {
-  struct stat st;
-  if (fstat(fd, &st) < 0) return -1;
-  return st.st_size != 0;
+ * lock, another process may have opened the replacement at the same name.  A
+ * marked file which is still under its name was not removed, as an earlier
+ * daemon could leave it, and is the current one. */
+int goonix_lock_stale(int fd, const char *path) {
+  struct stat held, named;
+  if (fstat(fd, &held) < 0) return -1;
+  if (held.st_size == 0) return 0;
+  if (stat(path, &named) < 0) return 1;
+  return held.st_dev != named.st_dev || held.st_ino != named.st_ino;
 }
 
 int goonix_make_symlink(const char *target, const char *link) {
@@ -91,6 +108,20 @@ int goonix_make_symlink(const char *target, const char *link) {
 
 int goonix_rename(const char *from, const char *to) {
   return rename(from, to);
+}
+
+/* Exchange the names of the items at A and B, so that each is there
+   throughout.  0 when done, 1 when this system cannot, -1 on error.  */
+int goonix_exchange(const char *a, const char *b) {
+#if defined(__linux__) && defined(SYS_renameat2)
+  if (syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, RENAME_EXCHANGE) == 0)
+    return 0;
+  return errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP ? 1 : -1;
+#else
+  (void) a;
+  (void) b;
+  return 1;
+#endif
 }
 
 /* goonix: CA rewrite restores mtime=1, atime unchanged (C++ rewriteTree's
@@ -191,7 +222,9 @@ int goonix_dedup_link(const char *path, const char *link_path,
       if (errno == ENOSPC) {
         /* ext4 directory index full: skip dedup for this file, as C++ does
            (printMsg lvlInfo + return), instead of failing the registration. */
-        fprintf(stderr, "cannot link `%s' to `%s': %s\n",
+        /* dprintf, for one write: fprintf on the unbuffered stderr writes
+           a long line in pieces.  */
+        dprintf(STDERR_FILENO, "cannot link `%s' to `%s': %s\n",
                 link_path, path, strerror(ENOSPC));
         result = 1;
         break;
@@ -246,14 +279,533 @@ int goonix_dedup_link(const char *path, const char *link_path,
   return result;
 }
 
-int goonix_remove_tree(const char *path) {
-  /* The Haskell caller supplies an already validated direct store path. */
+/* Walking a tree as C++ _deletePathAt does it (nix/libutil/util.cc): every
+   name is looked up in an open directory, no symbolic link is followed, and
+   what is changed is what was opened.  Only one directory is open at a time,
+   however deep the tree is: it is reached from the one above by name and left
+   by "..", which has to lead back where it came from.  */
+
+#if defined(__GNU__)
+/* In hurd.c: 0 when no translator is set or running on NAME, one name in the
+   directory DIRFD, else -1 with errno EPERM; nothing is started by asking.
+   Even lstat starts a passive translator, so this comes before anything else
+   that looks at a node.  */
+int goonix_hurd_plain_node(int dirfd, const char *name);
+/* Not O_NOFOLLOW: with it the C library answers for links and translated
+   nodes itself, and lets some of the latter through.  */
+#define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOLINK | O_NOTRANS | O_CLOEXEC)
+#define NODE_FLAGS (O_NOLINK | O_NOTRANS | O_CLOEXEC)
+#define READ_FLAGS (O_RDONLY | O_NOLINK | O_NOTRANS | O_NONBLOCK | O_CLOEXEC)
+/* 1: NAME has no translator, or is not there; 0: it has one; -1: cannot
+   tell.  */
+static int plain_node(int at, const char *name) {
+  if (goonix_hurd_plain_node(at, name) == 0 || errno == ENOENT) return 1;
+  return errno == EPERM ? 0 : -1;
+}
+#else
+#define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#define NODE_FLAGS (O_PATH | O_NOFOLLOW | O_CLOEXEC)
+#define READ_FLAGS (O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+#define plain_node(at, name) 1
+#endif
+
+/* plain_node for the last name of PATH.  */
+static int plain_path(const char *path) {
+#if defined(__GNU__)
+  const char *slash = strrchr(path, '/');
+  if (slash == NULL) return plain_node(AT_FDCWD, path);
+  char *parent = strndup(path, slash == path ? 1 : slash - path);
+  if (parent == NULL) return -1;
+  int fd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  free(parent);
+  if (fd < 0) return errno == ENOENT ? 1 : -1;
+  int plain = plain_node(fd, slash + 1);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return plain;
+#else
+  (void) path;
+  return 1;
+#endif
+}
+
+/* What a walk does: remove the tree, change what is in it, or copy it.  */
+struct walk {
+  int removing, copying;
+  uint64_t threshold, *freed;   /* removing: the sizes to add up */
+  int mounted;                  /* removing: a file system was left */
+  int builder_known;            /* changing and copying: the builder's files */
+  uid_t builder;
+  int owning;                   /* changing: owners, or else modes */
+  uid_t owner;
+  gid_t group;
+  int to;                       /* copying: the directory to copy into */
+  int refused;                  /* copying: why, a code of copy_output */
+  char *which;                  /* copying: the file refused, WHICH_LEN bytes */
+  size_t which_len;
+};
+
+/* Open NAME in AT with FLAGS.  A node that its owner may not read is given the
+   mode MODE first, for a daemon that is not root.  */
+static int open_readable(int at, const char *name, int flags, mode_t mode) {
+  int fd = openat(at, name, flags);
+  if (fd >= 0 || errno != EACCES) return fd;
+#if defined(__linux__) && defined(O_PATH)
+  int node = openat(at, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  if (node < 0) return -1;
+  char self[64];
+  snprintf(self, sizeof self, "/proc/self/fd/%d", node);
+  int changed = chmod(self, mode);
+  close(node);
+  if (changed < 0) return -1;
+#else
+  if (fchmodat(at, name, mode, AT_SYMLINK_NOFOLLOW) < 0) return -1;
+#endif
+  return openat(at, name, flags);
+}
+
+static int open_directory(int at, const char *name) {
+  return open_readable(at, name, DIRECTORY_FLAGS, 0700);
+}
+
+/* Take the set-id and write-by-others bits from the node FD, or give it to
+   the new owner.  */
+static int change_node(const struct walk *walk, int fd) {
   struct stat st;
-  if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
-  if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
-    if (chmod(path, st.st_mode | S_IWUSR) < 0 && !S_ISLNK(st.st_mode)) return -1;
-    return unlink(path);
+  if (fstat(fd, &st) < 0) return -1;
+  if (!S_ISDIR(st.st_mode) && st.st_nlink > 1
+      && !(walk->builder_known && st.st_uid == walk->builder))
+    return 0;                   /* it is somebody's file elsewhere too */
+  if (walk->owning) {
+#if defined(__linux__)
+    return fchownat(fd, "", walk->owner, walk->group, AT_EMPTY_PATH);
+#else
+    return fchown(fd, walk->owner, walk->group);
+#endif
   }
-  errno = ENOTSUP;
+  if (S_ISLNK(st.st_mode) || (st.st_mode & 07777) == (st.st_mode & 01775))
+    return 0;
+#if defined(__linux__)
+  char self[64];
+  snprintf(self, sizeof self, "/proc/self/fd/%d", fd);
+  return chmod(self, st.st_mode & 01775);
+#else
+  return fchmod(fd, st.st_mode & 01775);
+#endif
+}
+
+/* Refuse to copy NAME, for the reason CODE.  */
+static int refuse(struct walk *walk, int code, const char *name) {
+  walk->refused = code;
+  if (walk->which_len > 0)
+    snprintf(walk->which, walk->which_len, "%s", name);
+  errno = EINVAL;
   return -1;
+}
+
+/* Give the new node FD the daemon as owner, MODE, and the time of the store
+   (C++ canonicalisePathMetaData).  */
+static int finish_node(int fd, mode_t mode, time_t accessed) {
+  struct timespec times[2] = { { accessed, 0 }, { 1, 0 } };
+  if (fchown(fd, geteuid(), getegid()) < 0) return -1;
+  if (fchmod(fd, mode) < 0) return -1;
+  return futimens(fd, times);
+}
+
+/* Copy the bytes of FROM between AT and END to the same place in TO. */
+static int copy_range(int from, int to, off_t at, off_t end) {
+  char buffer[1 << 16];
+  while (at < end) {
+    size_t wanted = end - at < (off_t) sizeof buffer
+      ? (size_t) (end - at) : sizeof buffer;
+    ssize_t n = pread(from, buffer, wanted, at);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return (int) n;
+    for (ssize_t done = 0; done < n;) {
+      ssize_t written = pwrite(to, buffer + done, n - done, at + done);
+      if (written < 0 && errno != EINTR) return -1;
+      if (written > 0) done += written;
+    }
+    at += n;
+  }
+  return 0;
+}
+
+/* Copy the SIZE bytes of FROM to TO, which is empty.  The holes of FROM are
+   left as holes, where the system tells where they are. */
+static int copy_bytes(int from, int to, off_t size) {
+#if defined(SEEK_DATA) && defined(SEEK_HOLE)
+  off_t at = 0;
+  while (at < size) {
+    off_t data = lseek(from, at, SEEK_DATA);
+    if (data < 0 && errno == ENXIO) break;  /* a hole up to the end */
+    if (data < 0 && at == 0 && (errno == EINVAL || errno == EOPNOTSUPP))
+      return copy_range(from, to, 0, size);
+    if (data < 0) return -1;
+    off_t hole = lseek(from, data, SEEK_HOLE);
+    if (hole < 0 || copy_range(from, to, data, hole < size ? hole : size) < 0)
+      return -1;
+    at = hole;
+  }
+  return ftruncate(to, size);
+#else
+  return copy_range(from, to, 0, size);
+#endif
+}
+
+/* Make AS in the directory TO a copy of NAME in AT, which is not a directory
+   and of which lstat says ST.  */
+static int copy_entry(struct walk *walk, int at, const char *name, int to,
+                      const char *as, const struct stat *st) {
+  if (!S_ISREG(st->st_mode) && !S_ISLNK(st->st_mode))
+    return refuse(walk, 2, name);
+  if (walk->builder_known && st->st_uid != walk->builder)
+    return refuse(walk, 3, name);
+  if (S_ISLNK(st->st_mode)) {
+    struct timespec times[2] = { { st->st_atime, 0 }, { 1, 0 } };
+    char *target = malloc((size_t) st->st_size + 2);
+    if (target == NULL) return -1;
+    ssize_t length = readlinkat(at, name, target, (size_t) st->st_size + 1);
+    int result = -1;
+    if (length >= 0) {
+      target[length] = '\0';
+      if (symlinkat(target, to, as) == 0
+          && fchownat(to, as, geteuid(), getegid(), AT_SYMLINK_NOFOLLOW) == 0
+          && utimensat(to, as, times, AT_SYMLINK_NOFOLLOW) == 0)
+        result = 0;
+    }
+    int saved = errno;
+    free(target);
+    errno = saved;
+    return result;
+  }
+  /* The mode is that of before the file is made readable, and what is added
+     to it for that leaves the others, which another name of the file shows. */
+  int in = open_readable(at, name, READ_FLAGS, (st->st_mode & 07777) | 0400);
+  if (in < 0) return -1;
+  struct stat opened;
+  int result = -1, out = -1;
+  if (fstat(in, &opened) < 0) goto out;
+  if (!S_ISREG(opened.st_mode)) { refuse(walk, 2, name); goto out; }
+  if (walk->builder_known && opened.st_uid != walk->builder) {
+    refuse(walk, 3, name);
+    goto out;
+  }
+  out = openat(to, as, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+               0600);
+  if (out < 0 || copy_bytes(in, out, opened.st_size) < 0) goto out;
+  result = finish_node(out, 0444 | ((st->st_mode & S_IXUSR) ? 0111 : 0),
+                       opened.st_atime);
+out:;
+  int saved = errno;
+  close(in);
+  if (out >= 0) close(out);
+  errno = saved;
+  return result;
+}
+
+/* Copying, go down from the directory to copy into to a new one, NAME, for
+   the builder's directory FD.  */
+static int enter_copy(struct walk *walk, int fd, const char *name) {
+  struct stat st;
+  if (fstat(fd, &st) < 0) return -1;
+  if (walk->builder_known && st.st_uid != walk->builder)
+    return refuse(walk, 3, name);
+  if (mkdirat(walk->to, name, 0700) < 0) return -1;
+  int to = openat(walk->to, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (to < 0) return -1;
+  close(walk->to);
+  walk->to = to;
+  return 0;
+}
+
+/* The directory FD and all below it have been walked.  */
+static int leave_directory(struct walk *walk, int fd) {
+  struct stat st;
+  if (walk->removing) return 0;
+  if (!walk->copying) return change_node(walk, fd);
+  if (fstat(fd, &st) < 0) return -1;
+  return finish_node(walk->to, 0555, st.st_atime);
+}
+
+/* NAME, which is not a directory, in the directory AT.  Removing, it is
+   unlinked, and its size counted when it has at most as many links as the
+   threshold.  */
+static int visit_entry(struct walk *walk, int at, const char *name,
+                       const struct stat *st) {
+  if (walk->copying) return copy_entry(walk, at, name, walk->to, name, st);
+  if (walk->removing) {
+    if ((uint64_t) st->st_nlink <= walk->threshold) *walk->freed += st->st_size;
+    return unlinkat(at, name, 0) < 0 && errno != ENOENT ? -1 : 0;
+  }
+  int fd = openat(at, name, NODE_FLAGS);
+  if (fd < 0) return -1;
+  int result = change_node(walk, fd);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return result;
+}
+
+struct level {
+  dev_t dev;
+  ino_t ino;
+  char **names;                 /* the directories in it not yet walked */
+  size_t count, next;
+};
+
+static void free_level(struct level *level) {
+  for (size_t i = level->next; i < level->count; i++) free(level->names[i]);
+  free(level->names);
+  level->names = NULL;
+  level->count = level->next = 0;
+}
+
+/* Visit what is in the directory FD but its directories, and remember the
+   names of those in LEVEL.  All names are read before the first is visited: a
+   directory read while entries go from it can pass some over.  */
+static int walk_level(struct walk *walk, int fd, struct level *level) {
+  struct stat st;
+  level->names = NULL;
+  level->count = level->next = 0;
+  if (fstat(fd, &st) < 0) return -1;
+  if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+  level->dev = st.st_dev;
+  level->ino = st.st_ino;
+  /* Entries leave a directory that its owner may write.  */
+  if (walk->removing && (st.st_mode & S_IRWXU) != S_IRWXU
+      && fchmod(fd, (st.st_mode & 07777) | S_IRWXU) < 0)
+    return -1;
+  int copy = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (copy < 0) return -1;
+  DIR *dir = fdopendir(copy);
+  if (dir == NULL) { int saved = errno; close(copy); errno = saved; return -1; }
+  size_t room = 0;
+  struct dirent *entry;
+  int result = 0;
+  while (result == 0 && (errno = 0, entry = readdir(dir)) != NULL) {
+    const char *name = entry->d_name;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+    if (level->count == room) {
+      room = room ? 2 * room : 8;
+      char **names = realloc(level->names, room * sizeof *names);
+      if (names == NULL) { result = -1; break; }
+      level->names = names;
+    }
+    if ((level->names[level->count] = strdup(name)) == NULL) result = -1;
+    else level->count++;
+  }
+  if (result == 0 && errno != 0) result = -1;
+  int saved = errno;
+  closedir(dir);
+  errno = saved;
+  size_t kept = 0;
+  for (size_t i = 0; i < level->count; i++) {
+    char *name = level->names[i];
+    int plain = result == 0 ? plain_node(fd, name) : 1;
+    if (plain < 0)
+      result = -1;
+    else if (plain == 0) {
+      /* A node with a translator is not looked at: removing, it goes, and it
+         is not copied.  */
+      if (walk->copying)
+        result = refuse(walk, 4, name);
+      else if (walk->removing && unlinkat(fd, name, 0) < 0
+               && unlinkat(fd, name, AT_REMOVEDIR) < 0)
+        result = -1;
+    } else if (result == 0) {
+      if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
+        result = errno == ENOENT ? 0 : -1;
+      else if (S_ISDIR(st.st_mode) && walk->removing && st.st_dev != level->dev)
+        walk->mounted = 1;      /* another file system: left as it is */
+      else if (S_ISDIR(st.st_mode)) {
+        level->names[kept++] = name;
+        continue;
+      } else
+        result = visit_entry(walk, fd, name, &st);
+    }
+    saved = errno;
+    free(name);
+    errno = saved;
+  }
+  level->count = kept;
+  return result;
+}
+
+/* Walk the directory PATH, what is in a directory before it.  */
+static int walk_directory(struct walk *walk, const char *path) {
+  struct stat st;
+  int fd = open_directory(AT_FDCWD, path);
+  if (fd < 0) return -1;
+  struct level *levels = NULL;
+  size_t depth = 0, room = 0;
+  int result = -1;
+  for (;;) {
+    /* FD is a directory not yet listed: make it the next level.  */
+    if (depth == room) {
+      room = room ? 2 * room : 32;
+      struct level *grown = realloc(levels, room * sizeof *levels);
+      if (grown == NULL) goto out;
+      levels = grown;
+    }
+    if (walk_level(walk, fd, &levels[depth]) < 0) {
+      free_level(&levels[depth]);
+      goto out;
+    }
+    depth++;
+    /* Go up while there is nothing left to go down into.  */
+    while (levels[depth - 1].next == levels[depth - 1].count) {
+      free_level(&levels[--depth]);
+      if (depth == 0) {
+        if (walk->removing && walk->mounted)
+          errno = EBUSY;        /* what holds the file system stays */
+        else
+          result = walk->removing ? rmdir(path) : leave_directory(walk, fd);
+        goto out;
+      }
+      struct level *above = &levels[depth - 1];
+      int up = openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      if (up < 0) goto out;
+      int left = leave_directory(walk, fd);
+      int saved = errno;
+      close(fd);
+      fd = up;
+      errno = saved;
+      if (left < 0 || fstat(fd, &st) < 0) goto out;
+      if (walk->copying) {
+        /* The copy is the daemon's alone: its ".." is where it came from.  */
+        int to = openat(walk->to, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (to < 0) goto out;
+        close(walk->to);
+        walk->to = to;
+      }
+      if (st.st_dev != above->dev || st.st_ino != above->ino) {
+        errno = ELOOP;
+        goto out;
+      }
+      char *name = above->names[above->next];
+      if (walk->removing && unlinkat(fd, name, AT_REMOVEDIR) < 0
+          && !(walk->mounted && (errno == ENOTEMPTY || errno == EEXIST)))
+        goto out;
+      above->next++;
+      free(name);
+    }
+    struct level *level = &levels[depth - 1];
+    int down = open_directory(fd, level->names[level->next]);
+    if (down < 0) goto out;
+    close(fd);
+    fd = down;
+    if (walk->copying && enter_copy(walk, fd, level->names[level->next]) < 0)
+      goto out;
+  }
+out:;
+  int saved = errno;
+  while (depth > 0) free_level(&levels[--depth]);
+  free(levels);
+  close(fd);
+  errno = saved;
+  return result;
+}
+
+/* Make at DESTINATION, which is not there, a copy of what a build left at
+   SOURCE, as new files that are as the store keeps them (C++
+   canonicalisePathMetaData): mode 0444 or 0555, the daemon's, dated 1.  Every
+   file has to be BUILDER's (-1: anybody's), of a type the store holds and, on
+   the Hurd, without a translator.  0; 1 when nothing is at SOURCE; 2, 3 or 4
+   for a file of another type, of another owner or with a translator, with its
+   name in WHICH, of LENGTH bytes; 5 when others can write SOURCE or it is not
+   BUILDER's; -1 on an error.  What was copied before a file was refused stays
+   at DESTINATION.  */
+int goonix_copy_output(const char *source, const char *destination,
+                       int builder, char *which, size_t length) {
+  struct walk walk = { .copying = 1, .builder_known = builder != -1,
+                       .builder = (uid_t) builder, .to = -1,
+                       .which = which, .which_len = length };
+  struct stat st;
+  int result;
+  if (length > 0) which[0] = '\0';
+  int plain = plain_path(source);
+  if (plain < 0) return -1;
+  if (plain == 0) {
+    refuse(&walk, 4, source);
+    return walk.refused;
+  }
+  if (lstat(source, &st) < 0) return errno == ENOENT ? 1 : -1;
+  if ((!S_ISLNK(st.st_mode) && (st.st_mode & (S_IWGRP | S_IWOTH)))
+      || (walk.builder_known && st.st_uid != walk.builder))
+    return 5;
+  if (S_ISDIR(st.st_mode)) {
+    if (mkdir(destination, 0700) < 0) return -1;
+    walk.to = open(destination, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (walk.to < 0) return -1;
+    result = walk_directory(&walk, source);
+    int saved = errno;
+    close(walk.to);
+    errno = saved;
+  } else
+    result = copy_entry(&walk, AT_FDCWD, source, AT_FDCWD, destination, &st);
+  return result == 0 ? 0 : walk.refused ? walk.refused : -1;
+}
+
+/* Let the daemon write the directory PATH, which is not a link, so that it
+   can be moved to another directory. */
+int goonix_make_writable(const char *path) {
+  int fd = open(path, DIRECTORY_FLAGS);
+  if (fd < 0) return -1;
+  struct stat st;
+  int result = fstat(fd, &st) < 0 ? -1
+    : fchmod(fd, (st.st_mode & 07777) | S_IWUSR);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return result;
+}
+
+/* What is at PATH: 0 nothing, 1 a directory, 2 something else, a node with a
+   translator among them; -1 when that cannot be told.  */
+int goonix_node_kind(const char *path) {
+  struct stat st;
+  int plain = plain_path(path);
+  if (plain < 0) return -1;
+  if (plain == 0) return 2;
+  if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
+  return S_ISDIR(st.st_mode) ? 1 : 2;
+}
+
+/* Remove what is at PATH; nothing there is no error.  Add to FREED the size of
+   every file, directories apart, that had at most THRESHOLD links.  */
+int goonix_delete_tree(const char *path, uint64_t threshold, uint64_t *freed) {
+  struct walk walk = { .removing = 1, .threshold = threshold, .freed = freed };
+  struct stat st;
+  int plain = plain_path(path);
+  if (plain < 0) return -1;
+  if (plain == 0)
+    return unlink(path) < 0 && rmdir(path) < 0 ? -1 : 0;
+  if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
+  if (!S_ISDIR(st.st_mode))
+    return visit_entry(&walk, AT_FDCWD, path, &st);
+  return walk_directory(&walk, path);
+}
+
+/* The directory PATH as C++ deleteTmpDir keeps one: with OWNING, give what is
+   in it to OWNER and GROUP, else take the set-id and write-by-others bits from
+   it.  A file with a name elsewhere too that is not BUILDER's (-1: nobody's)
+   stays as it is.  */
+int goonix_keep_tree(const char *path, int builder, int owning,
+                     uid_t owner, gid_t group) {
+  struct walk walk = { .builder_known = builder != -1,
+                       .builder = (uid_t) builder, .owning = owning,
+                       .owner = owner, .group = group };
+  int plain = plain_path(path);
+  if (plain < 0) return -1;
+  if (plain == 0) { errno = EPERM; return -1; }
+  return walk_directory(&walk, path);
+}
+
+/* A pipe whose ends are close-on-exec from their birth.  One that is marked
+   afterwards is kept by a program which another thread starts in between. */
+int goonix_pipe(int fds[2])
+{
+  return pipe2(fds, O_CLOEXEC);
 }
