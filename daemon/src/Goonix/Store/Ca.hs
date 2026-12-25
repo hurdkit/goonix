@@ -32,6 +32,7 @@ module Goonix.Store.Ca
   , contentDomain
   ) where
 
+import Control.Monad (unless)
 import Data.Bits ((.&.), shiftR)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -39,7 +40,7 @@ import qualified Data.ByteString.Char8 as C
 import Data.List (sort)
 import Data.Word (Word64)
 import Goonix.Store.Files (directoryEntries)
-import Goonix.Store.Hash (Hash (..), HashAlgorithm (..), sha256, hashDigest)
+import Goonix.Store.Hash (Hash (..), HashAlgorithm (..), sha256, hashDigest, newHashSink, updateHashSink, finishHashSink)
 import Goonix.Store.Open (withFileForReading)
 import Goonix.Store.Path (makeStorePath, storePathToName)
 import System.Posix.ByteString (RawFilePath)
@@ -220,11 +221,17 @@ hashTree path depth
       status <- Files.getSymbolicLinkStatus path
       if Files.isRegularFile status
         then do
+          -- In pieces, as C++ reads it; the length framed is the file's.
           let executable = if Files.fileMode status .&. 0o100 /= 0 then 1 else 0
-              header = treeDomain <> B.pack [1, executable]
-          contents <- withFileForReading path B.hGetContents
-          let framed = header <> put64 (fromIntegral (B.length contents)) <> contents
-          pure (Hash SHA256 (sha256 framed))
+          sink <- newHashSink SHA256
+          updateHashSink sink (treeDomain <> B.pack [1, executable]
+            <> put64 (fromIntegral (Files.fileSize status)))
+          withFileForReading path $ \handle ->
+            let loop = do
+                  chunk <- B.hGetSome handle (128 * 1024)
+                  unless (B.null chunk) (updateHashSink sink chunk >> loop)
+            in loop
+          finishHashSink sink
         else if Files.isSymbolicLink status
           then do
             target <- Files.readSymbolicLink path
@@ -239,7 +246,8 @@ hashTree path depth
   where
     entryEncoding dir name = do
       child <- hashTree (dir <> "/" <> name) (depth + 1)
-      pure (putBytes name <> putBytes (printHash child))
+      -- Now: left for later, every child keeps what its hash is made of.
+      pure $! putBytes name <> putBytes (printHash child)
 
 -- | Lowercase base-16 of a hash (C++ printHash).
 printHash :: Hash -> ByteString

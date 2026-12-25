@@ -34,7 +34,7 @@ clear_away() { # DIRECTORY
 }
 
 # A case and its bound in MiB.
-cases='resolved:192'
+cases='resolved:192 ca-file:192 ca-tree:192'
 
 clear_away "$work"
 mkdir -p "$work"
