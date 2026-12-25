@@ -201,7 +201,7 @@ lineProperties = do
   -- One who may not take the slot keeps its place, and the next one gets it.
   shared2 <- newShared 1
   allowed <- newTVarIO False
-  taken <- newTVarIO []
+  taken <- newTVarIO ([] :: [String])
   let place name may = Place (length name, 0) BuildPool False $ do
         yes <- may
         when yes $ modifyTVar' taken (name :)
