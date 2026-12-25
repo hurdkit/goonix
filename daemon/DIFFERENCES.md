@@ -327,6 +327,19 @@ take its place.  The C++ daemon renames a finished output out of the chroot,
 and makes a directory writable for that; this daemon copies outputs out of the
 sandbox.
 
+## Every output is copied into the store
+
+The C++ daemon canonicalises a finished output where it is and moves it into
+the store; a fixed output it first replaces by a copy of itself
+(CVE-2024-27297).  This daemon copies every output, by descriptor, into new
+files of its own, with the sandbox and without it.  What the store holds is
+then the daemon's own, whatever still has the builder's files open or
+mapped, and no mode, owner or time is set by a name in a tree which the
+builder made.  That rests neither on build users nor on a sandbox or
+namespaces, which the Hurd does not have.  The cost is one write of the
+output.  A file with two names in an output becomes two files, as a copy or
+a substitute of the item has them.
+
 ## Embedded builder-file names: a trailing slash is refused earlier
 
 `materialiseGoonixFiles` rejects the same NAMES as C++ on all 21 probed cases,
