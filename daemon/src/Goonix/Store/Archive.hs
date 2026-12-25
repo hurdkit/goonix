@@ -317,12 +317,15 @@ registerImported settings store addRoot nar tree magic path references deriver s
         deduplicateTree (storeDirectory store) path
       registerPath store path narHash (fromIntegral (B.length nar)) references deriver
 
+-- | C++ importPath, for an archive without a signature: the path follows from
+-- what the item holds.  A text or flat item is a file without execute
+-- permission there (isPlainFile).
 contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
 contentAddressed store path narBytes nar references =
   let name = storePathToName (storeDirectory store) path
       recursive = null references && Right path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
       flat = case nar of
-        Regular _ contents ->
+        Regular False contents ->
           Right path == makeTextPath (storeDirectory store) name contents references
             || (null references && Right path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
         _ -> False

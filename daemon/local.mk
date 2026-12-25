@@ -197,6 +197,7 @@ EXTRA_DIST += \
   daemon/test/differential/socket-idle.sh daemon/test/differential/socket-idle.hs \
   daemon/test/differential/closed-connection.sh daemon/test/differential/closed-connection.hs \
   daemon/test/differential/hook-reader.sh daemon/test/differential/hook-reader.hs \
+  daemon/test/differential/import-unsigned.sh daemon/test/differential/import-unsigned.scm \
   daemon/test/differential/child-wait.sh daemon/test/differential/child-wait.hs \
   daemon/test/differential/authenticate-busy.sh daemon/test/differential/authenticate-busy.hs \
   daemon/test/differential/stop-drain.sh daemon/test/differential/stop-drain.scm \
