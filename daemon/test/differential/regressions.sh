@@ -113,6 +113,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run check-outputs bash "$root/daemon/test/check-outputs.sh"
   run request-errors bash "$root/daemon/test/request-errors.sh"
   run accept-backlog bash "$root/daemon/test/accept-backlog.sh"
+  run accept-errors bash "$root/daemon/test/accept-errors.sh"
   run client-profile bash "$root/daemon/test/client-profile.sh"
   run schema-version bash "$root/daemon/test/schema-version.sh"
   run homeless-shelter bash "$root/daemon/test/homeless-shelter.sh"

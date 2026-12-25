@@ -194,9 +194,11 @@ openDatabase flags path = do
     else do
       lock <- newTVarIO Nothing
       let db = Database handle lock
-      check db =<< c_busy_timeout handle 60000
-      execute db "pragma foreign_keys = on;" []
-      execute db "pragma main.journal_mode = wal;" []
+      -- A connection which cannot be set up is closed again: the database's
+      -- log is opened only here, which can fail for want of a descriptor.
+      (do check db =<< c_busy_timeout handle 60000
+          execute db "pragma foreign_keys = on;" []
+          execute db "pragma main.journal_mode = wal;" []) `onException` c_close handle
       pure db
 
 withDatabaseLock :: Database -> IO a -> IO a

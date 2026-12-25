@@ -27,7 +27,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Goonix.Build.Wait (waitProcessStatusNonBlocking)
 import Goonix.Store.ReadOnly (storeError)
-import Goonix.Store.Files (createPipeCloseOnExec)
+import Goonix.Store.Files (createThreePipesCloseOnExec)
 import System.IO (Handle, hClose, hFlush)
 import System.IO.Error (isEOFError)
 import System.Posix.IO.ByteString (closeFd, fdToHandle, setFdOption, FdOption (NonBlockingRead), fdRead)
@@ -87,9 +87,7 @@ startOffloadHook program system silent trace timeout =
     pure (Hook input outputRead builder pid stopped)
   where
     makePipes = do
-      (inputRead, inputWrite) <- createPipeCloseOnExec
-      (outputRead, outputWrite) <- createPipeCloseOnExec
-      (builderRead, builderWrite) <- createPipeCloseOnExec
+      ((inputRead, inputWrite), (outputRead, outputWrite), (builderRead, builderWrite)) <- createThreePipesCloseOnExec
       pure (inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite)
     closePipes (inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite) =
       forM_ [inputRead, inputWrite, outputRead, outputWrite, builderRead, builderWrite] $ \fd ->

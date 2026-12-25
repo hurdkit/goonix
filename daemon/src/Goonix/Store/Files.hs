@@ -7,6 +7,7 @@ module Goonix.Store.Files
   ( restoreNar
   , canonicaliseTree
   , createPipeCloseOnExec
+  , createThreePipesCloseOnExec
   , withPathLock
   , withGCLock
   , withGCReadLock
@@ -49,7 +50,7 @@ module Goonix.Store.Files
   , nodeKind
   ) where
 
-import Control.Exception (IOException, bracket, bracket_, finally, mask, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (IOException, bracket, bracket_, finally, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
 import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, modifyMVar_, modifyMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, retry, throwSTM, writeTVar)
@@ -58,6 +59,7 @@ import qualified Data.Set as Set
 import Control.Monad (foldM, forM_, unless, when)
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -95,6 +97,15 @@ createPipeCloseOnExec = allocaArray 2 $ \fds -> do
   readEnd <- peekElemOff fds 0
   writeEnd <- peekElemOff fds 1
   pure (Fd readEnd, Fd writeEnd)
+
+-- | The three pipes of a helper, or none: what is made is closed where a later
+-- one cannot be.
+createThreePipesCloseOnExec :: IO ((Fd, Fd), (Fd, Fd), (Fd, Fd))
+createThreePipesCloseOnExec = mask_ $ do
+  first@(a, b) <- createPipeCloseOnExec
+  second@(c, d) <- createPipeCloseOnExec `onException` mapM_ closeFd [a, b]
+  third <- createPipeCloseOnExec `onException` mapM_ closeFd [a, b, c, d]
+  pure (first, second, third)
 
 foreign import ccall unsafe "goonix_restore_node"
   c_restore_node :: CString -> CInt -> CInt -> Ptr () -> Word64 -> IO CInt
@@ -570,36 +581,41 @@ withTemporaryRootsExcept requester directory action = do
   -- process's connections during the action arrive through the STM
   -- announcements (appendTempRoot announces every root), which the
   -- collector re-reads before each deletion.
-  (roots, locks) <- withMVar tempRootLock $ \() -> do
-    own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
-    let retained = case requester of
-          Nothing -> own
-          Just fd -> Map.filter ((/= fd) . rootDescriptor) own
-    readRoots [] own retained
-  bracket_ (pure ()) (mapM_ closeFd locks) (action roots)
+  -- The files which stay locked, closed however this ends: also when a later
+  -- one cannot be opened.
+  locks <- newIORef []
+  flip finally (readIORef locks >>= mapM_ closeFd) $ do
+    roots <- withMVar tempRootLock $ \() -> do
+      own <- withMVar tempRoot $ pure . Map.filterWithKey (\path _ -> (directory <> "/") `B.isPrefixOf` path)
+      let retained = case requester of
+            Nothing -> own
+            Just fd -> Map.filter ((/= fd) . rootDescriptor) own
+      readRoots locks own retained
+    action roots
   where
     readRoots locks own retained = do
       entries <- directoryEntries directory
       let external = [file | file <- entries, not (Map.member (directory <> "/" <> file) own)]
-      foldM readOne (concatMap rootPaths (Map.elems retained), locks) external
-    readOne (roots, locks) file = do
+      foldM (readOne locks) (concatMap rootPaths (Map.elems retained)) external
+    readOne locks roots file = mask_ $ do
       let path = directory <> "/" <> file
       fd <- withCStringBytes path (\p -> c_lock_shared p 0)
       if fd < 0 then do
         Errno errno <- getErrno
-        if Errno errno == eNOENT then pure (roots, locks)
-          else ioError (userError "cannot open temporary roots file")
+        if Errno errno == eNOENT then pure roots
+          else errnoIO "cannot open temporary roots file"
       else do
         result <- c_lock_nonblocking fd 1
         if result == 0 then do
-          Files.removeLink path `catchMissing` pure ()
-          _ <- fdWrite (Fd fd) "d"
-          closeFd (Fd fd)
-          pure (roots, locks)
+          flip finally (closeFd (Fd fd)) $ do
+            Files.removeLink path `catchMissing` pure ()
+            _ <- fdWrite (Fd fd) "d"
+            pure roots
         else do
+          modifyIORef' locks (Fd fd :)
           readLock (Fd fd)
           temporary <- readTemporaryRootFile (Fd fd)
-          pure (roots ++ temporary, Fd fd : locks)
+          pure (roots ++ temporary)
 
 readTemporaryRootFile :: Fd -> IO [ByteString]
 readTemporaryRootFile (Fd fd) = filter (not . B.null) . B.split 0 . B.concat . reverse <$> readChunks 0 []

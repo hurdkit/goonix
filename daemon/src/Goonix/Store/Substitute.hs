@@ -11,7 +11,7 @@ module Goonix.Store.Substitute
   , packSettings
   ) where
 
-import Control.Exception (SomeException, bracket, catch, throwIO, finally)
+import Control.Exception (SomeException, bracket, catch, finally, onException, throwIO)
 import System.IO.Error (isEOFError)
 import Control.Concurrent.STM (atomically, orElse)
 import Control.Monad (unless)
@@ -24,7 +24,7 @@ import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.ReadOnly (StoreError (..), storeError, storePathStrictIn)
 import Goonix.Store.Config (ServerConfig (..))
-import Goonix.Store.Files (createPipeCloseOnExec)
+import Goonix.Store.Files (createThreePipesCloseOnExec)
 import Goonix.Store.Settings
 import System.IO (Handle, hClose, hFlush)
 import System.Posix.IO.ByteString (closeFd, fdToHandle, fdRead)
@@ -61,14 +61,13 @@ withAgent :: ServerConfig -> Settings -> ByteString -> (ByteString -> IO ()) -> 
 withAgent config settings argument emit action = bracket start stop action
   where
     start = do
-      (inputRead, inputWrite) <- createPipeCloseOnExec
-      (logRead, logWrite) <- createPipeCloseOnExec
-      (replyRead, replyWrite) <- createPipeCloseOnExec
-      pid <- withCString (C.unpack (configGuixProgram config)) $ \program ->
-        withCString (C.unpack argument) $ \argument' ->
-          B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do
-            result <- c_spawn_helper program argument' (fdNumber inputRead) (fdNumber logWrite) (fdNumber replyWrite) options pidPointer
-            if result < 0 then throwIO (storeError "cannot spawn substitute helper") else fromIntegral <$> peek pidPointer
+      ((inputRead, inputWrite), (logRead, logWrite), (replyRead, replyWrite)) <- createThreePipesCloseOnExec
+      pid <- flip onException (mapM_ closeFd [inputRead, inputWrite, logRead, logWrite, replyRead, replyWrite]) $
+        withCString (C.unpack (configGuixProgram config)) $ \program ->
+          withCString (C.unpack argument) $ \argument' ->
+            B.useAsCString (packSettings settings) $ \options -> alloca $ \pidPointer -> do
+              result <- c_spawn_helper program argument' (fdNumber inputRead) (fdNumber logWrite) (fdNumber replyWrite) options pidPointer
+              if result < 0 then throwIO (storeError "cannot spawn substitute helper") else fromIntegral <$> peek pidPointer
       closeFd inputRead
       closeFd logWrite
       closeFd replyWrite

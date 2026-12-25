@@ -12,7 +12,7 @@ module Goonix.Store.DeepScan
   , readDiagnostic
   ) where
 
-import Control.Exception (SomeException, bracket, catch, evaluate, throwIO, try)
+import Control.Exception (SomeException, bracket, catch, evaluate, onException, throwIO, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
@@ -81,7 +81,7 @@ runDeepScanHelper settings tree tokens buildUser = do
   -- The child inherits writeFd (dup2 to stdout/stderr); the parent closes its
   -- copy right after the spawn so EOF arrives when the child exits.
   bracket (fdToHandle readFd) hClose $ \readHandle -> do
-    pid <- spawn helper tree tokens writeFd buildUid buildGid
+    pid <- spawn helper tree tokens writeFd buildUid buildGid `onException` closeFd writeFd
     closeFd writeFd
     diagnostic <- readDiagnostic readHandle timeoutSeconds pid
     status <- waitFor pid
