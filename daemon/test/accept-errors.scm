@@ -1,6 +1,8 @@
 ;; The clients of accept-errors.sh.
-(use-modules ((guix build syscalls) #:select (fcntl-flock))
-             (guix store) (guix tests)
+(use-modules ((guix utils) #:select (%current-system))
+             ((guix build syscalls) #:select (fcntl-flock))
+             (guix store) (guix derivations) (guix tests)
+             (gnu packages bootstrap)
              (ice-9 format)
              (ice-9 ftw)
              (ice-9 threads)
@@ -11,9 +13,11 @@
 ;; A write on a connection which the daemon closed is an error, not the end of
 ;; this process.
 (sigaction SIGPIPE SIG_IGN)
+(%graft? #f)
 
 (define socket (getenv "GUIX_DAEMON_SOCKET"))
 (define fixture (getenv "ACCEPT_FIXTURE"))
+(define (file name) (string-append fixture "/signal/" name))
 (define limit (string->number (getenv "ACCEPT_LIMIT")))
 (define daemon
   (call-with-input-file (string-append fixture "/daemon.pid") read))
@@ -64,6 +68,73 @@
     (set-cdr! client #t)
     (false-if-exception (close-connection (cdr (car client))))))
 
+;; A build which runs until the file `go' is there.
+(define build-outcome #f)
+
+(define (start-build)
+  (let* ((connection (connect))
+         (store (cdr connection)))
+    (set-build-options store #:use-substitutes? #f #:offload? #f)
+    (let* ((shell (add-to-store store "bash" #t "sha256"
+                                (search-bootstrap-binary "bash"
+                                                         (%current-system))))
+           (script (add-text-to-store
+                    store "waits.sh"
+                    ;; With builtins only: the builder has no other program.
+                    (string-append
+                     "echo > " (file "started") "\n"
+                     "while ! test -e " (file "go") "; do\n"
+                     "  read -t 0.05 _ <> " (file "tick") " || true\n"
+                     "done\n"
+                     "echo done > $out\n")))
+           (drv (derivation store "waits" shell (list "-e" script)
+                            #:sources (list shell script))))
+      (call-with-new-thread
+       (lambda ()
+         (set! build-outcome
+               (catch #t
+                 (lambda ()
+                   (guard (c ((store-protocol-error? c)
+                              (store-protocol-error-message c)))
+                     (build-derivations store (list drv))
+                     'built))
+                 (lambda (key . args) key)))
+         (false-if-exception (close-connection store)))))))
+
+;;; More clients than the limit leaves room for, which stay.
+(start-build)
+(expect "the build has begun" (await (lambda () (file-exists? (file "started"))) 60))
+
+(define clients (map (lambda (i) (start-client)) (iota 24)))
+(await (lambda () (any car clients)) 60)
+(sleep 3)
+(format #t "  served ~a, refused ~a, cut off ~a, waiting ~a~%"
+        (count (lambda (c) (is 'served c)) clients)
+        (count (lambda (c) (is 'refused c)) clients)
+        (count (lambda (c) (is 'gone c)) clients)
+        (count (lambda (c) (not (car c))) clients))
+(expect "some clients are served" (any (lambda (c) (is 'served c)) clients))
+(expect "some clients wait" (any (lambda (c) (not (car c))) clients))
+(expect "no client is cut off or refused"
+        (not (any (lambda (c) (or (is 'gone c) (is 'refused c))) clients)))
+
+;; The build ends while they are there.
+(call-with-output-file (file "go") (const #t))
+(await (lambda () build-outcome) 60)
+(format #t "  the build: ~s~%" build-outcome)
+(expect "a build ends well meanwhile" (eq? 'built build-outcome))
+
+;; Those who were served leave, and the others have their turn.
+(let loop ((rounds 200))
+  (for-each leave clients)
+  (unless (or (zero? rounds) (every car clients))
+    (usleep 200000)
+    (loop (- rounds 1))))
+(for-each leave clients)
+(expect "every client which waited is served once others leave"
+        (every (lambda (c) (is 'served c)) clients))
+
+;;; The limit changes while the daemon runs.
 (define (descriptors)
   (map string->number
        (scandir (format #f "/proc/~a/fd" daemon) string->number)))

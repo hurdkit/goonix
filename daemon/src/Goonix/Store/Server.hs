@@ -22,7 +22,7 @@ module Goonix.Store.Server
   ) where
 
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
-import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
+import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTVar)
 import Control.Exception (Exception (displayException), Handler (..), IOException, SomeAsyncException, SomeException, bracket, bracket_, catch, catches, finally, fromException, handle, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
@@ -65,7 +65,8 @@ import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
-import System.Posix.IO (closeFd)
+import System.Posix.IO (closeFd, dup, stdError)
+import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit), getResourceLimit, softLimit)
 import qualified System.Posix.Directory.ByteString as Directory
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.User (getUserEntryForID, getUserEntryForName, userID, userName, getGroupEntryForName, groupID)
@@ -244,12 +245,17 @@ serveListener config lifecycle listener = do
   -- request, but the shared limit bounds the whole process.
   shared <- newShared (settingInt "build-max-jobs" 1 (configDefaultSettings config))
   let sharedConfig = config { configBuildUsers = users, configSharedScheduler = Just shared }
-  -- Whether the failure to take a client has been said and still holds.
+  -- Whether it has been said that clients have to wait, and still holds.
   failing <- newIORef False
+  (room, limit) <- clientRoom
   let stopping = readTVar (lifecycleStopping lifecycle) >>= check
       sayFailure failure = logLine (C.pack ("guix-daemon: " ++ failure))
+      sayFull = sayFailure (show room ++ " clients are served, as many as the limit of "
+        ++ show limit ++ " open files leaves room for: the next ones wait")
+      hasRoom = readTVar (lifecycleSessions lifecycle) >>= check . (< room) . Map.size
       accept = do
-        next <- acceptSocketUnless failing sayFailure stopping listener
+        free <- waitForRoom failing sayFull hasRoom stopping listener
+        next <- if free then acceptSocketUnless failing sayFailure stopping listener else pure Nothing
         case next of
           Nothing -> pure ()
           Just client -> do
@@ -268,6 +274,39 @@ serveListener config lifecycle listener = do
   -- gone.  The socket file stays, as it does there.
   closeSocket listener
   drainSessions lifecycle shared
+
+-- | How many clients at once leave descriptors for their work, and the limit
+-- of open files which this comes from.  A client takes four while it only
+-- waits: its socket, its temporary roots, the database and the database's log.
+-- An eighth of the limit, at least 24, stays for what builds, substitutions
+-- and collections open.
+clientRoom :: IO (Int, Integer)
+clientRoom = do
+  limits <- getResourceLimit ResourceOpenFiles
+  -- The lowest number which is free: how many are open now.
+  taken <- bracket (dup stdError) closeFd (pure . toInteger)
+  pure $ case softLimit limits of
+    ResourceLimit limit ->
+      (fromInteger (max 1 ((limit - taken - max 24 (limit `quot` 8)) `quot` 4)), limit)
+    _ -> (maxBound, 0)
+
+-- | Wait until there is room for another client; False when the daemon is to
+-- stop instead.  A C++ daemon has a process for each client, and this one has
+-- one limit of open files for all: a client which would take the descriptors
+-- of the others' work waits.  That one waits is said once, until nobody does.
+waitForRoom :: IORef Bool -> IO () -> STM () -> STM () -> Socket -> IO Bool
+waitForRoom said sayFull hasRoom stopping listener = do
+  free <- atomically ((True <$ hasRoom) `orElse` pure False)
+  if free then pure True else do
+    (arrival, forget) <- awaitClient listener
+    first <- atomically ((Just False <$ stopping) `orElse` (Just True <$ hasRoom)
+                          `orElse` (Nothing <$ arrival)) `finally` forget
+    case first of
+      Just room -> pure room
+      Nothing -> do
+        told <- readIORef said
+        unless told $ sayFull >> writeIORef said True
+        atomically ((False <$ stopping) `orElse` (True <$ hasRoom))
 
 -- | How long a session without work is kept once the daemon was asked to
 -- stop, counted from the end of its last work, before or after the request.

@@ -13,6 +13,7 @@ module Goonix.Store.Socket
   , listenTcp
   , acceptSocket
   , acceptSocketUnless
+  , awaitClient
   , fromFd
   , clientFromFd
   , closeSocket
@@ -176,6 +177,10 @@ acceptSocketUnless failing say stop (Socket fd@(Fd raw) _) = do
       stopped <- atomically ((True <$ stop) `orElse` (False <$ (readTVar waited >>= check)))
       if stopped then pure Nothing else next
     noClientWaiting = -2
+
+-- | When a client waits on a listening socket, and how to give the wait up.
+awaitClient :: Socket -> IO (STM (), IO ())
+awaitClient (Socket fd _) = threadWaitReadSTM fd
 
 fromFd :: Fd -> Socket
 fromFd fd = Socket fd Nothing

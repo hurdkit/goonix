@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Regression: a daemon which runs short of descriptors serves on.  A client it
+# Regression: a daemon which runs short of descriptors serves on.  Of more
+# clients than its limit leaves room for, the others wait, a build runs to its
+# end meanwhile, and each is served as those before it leave.  A client it
 # cannot take waits and is served later, one whose session cannot open its
 # files is told so, and what a failed request has opened is closed again.  The
 # clients are in accept-errors.scm.
 #
 # Usage: accept-errors.sh [DAEMON] [FIXTURE]
-# Runs DAEMON (default the daemon of this tree) with a low limit of open files,
-# which it changes while the daemon runs: this needs prlimit and /proc.
+# Runs DAEMON (default the daemon of this tree) with a low limit of open files.
+# The cases which change that limit while it runs need prlimit and /proc.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
@@ -19,6 +21,7 @@ pid= scope=
 cleanup() {
   status=$?
   trap - EXIT
+  touch "$fixture/signal/go" 2>/dev/null || true
   if test -n "$pid"; then goonix_stop_capped "$pid" "$scope"; fi
   return "$status"
 }
@@ -27,7 +30,8 @@ trap cleanup EXIT
 if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -rf "$fixture"; fi
 mkdir -p "$(dirname "$fixture")"
 "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
-mkdir -p "$fixture/etc" "$fixture/cache"
+mkdir -p "$fixture/etc" "$fixture/cache" "$fixture/signal"
+mkfifo "$fixture/signal/tick"
 export NIX_STORE_DIR="$fixture/store" GUIX_DATABASE_DIRECTORY="$fixture/db"
 export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/socket"
 export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
@@ -56,6 +60,13 @@ if test "$said" -eq "$expected"; then
   echo "PASS the failure to accept is said $expected time(s)"
 else
   echo "FAIL the failure to accept is said $said time(s), not $expected"; status=1
+fi
+# That clients have to wait is said, and not again for each of them.
+full=$(grep -c 'the next ones wait' "$fixture/daemon.log" || true)
+if test "$full" -ge 1 && test "$full" -le 4; then
+  echo "PASS the daemon says that clients wait"
+else
+  echo "FAIL the daemon says $full times that clients wait"; status=1
 fi
 if test "$status" -ne 0; then tail -20 "$fixture/daemon.log" >&2; fi
 exit "$status"
