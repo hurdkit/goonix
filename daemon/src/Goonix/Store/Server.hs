@@ -23,7 +23,7 @@ module Goonix.Store.Server
 
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo)
 import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar)
-import Control.Exception (Exception (displayException), IOException, SomeException, bracket, bracket_, catch, finally, fromException, throwIO, toException, try)
+import Control.Exception (Exception (displayException), Handler (..), IOException, SomeException, bracket, bracket_, catch, catches, finally, fromException, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.Either (isRight)
@@ -65,12 +65,13 @@ import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
 import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock)
 import System.Posix.IO (closeFd)
+import qualified System.Posix.Directory.ByteString as Directory
 import qualified System.Posix.Files.ByteString as Files
-import System.Posix.User (getUserEntryForID, userName, getGroupEntryForName, groupID)
+import System.Posix.User (getUserEntryForID, getUserEntryForName, userID, userName, getGroupEntryForName, groupID)
 import System.Posix.Process (getProcessID)
-import System.Posix.Types (Fd (..))
+import System.Posix.Types (Fd (..), UserID)
 import System.Posix.User (getEffectiveUserID, getRealUserID)
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Timeout (timeout)
 
 -- | What the accept loops and the connections of one daemon process share so
@@ -420,6 +421,58 @@ initialiseState config = do
   Files.setFileMode (state <> "/profiles/per-user") 0o755
   Files.setFileMode (state <> "/profiles/per-user/" <> C.pack (userName user)) 0o755
 
+-- | The profile directory of a user, STATE/profiles/per-user/NAME, as C++
+-- LocalStore::createUser: it is given its mode and owner only where it is made
+-- here, and one whose owner cannot be set is removed again, with a message.
+createUserProfile :: ByteString -> ByteString -> UserID -> IO (Maybe ByteString)
+createUserProfile state name owner = do
+  let directory = state <> "/profiles/per-user/" <> name
+  absent <- (Files.getSymbolicLinkStatus directory >> pure False) `catch` \failure ->
+    if isDoesNotExistError failure then pure True else throwIO failure
+  made <- if not absent then pure False else do
+    mkdirParents (state <> "/profiles/per-user")
+    (Directory.createDirectory directory 0o777 >> pure True) `catch` \failure ->
+      if isAlreadyExistsError failure then pure False else throwIO failure
+  status <- Files.getFileStatus directory
+  unless (Files.isDirectory status) $
+    throwIO (storeError ("`" ++ C.unpack directory ++ "' is not a directory"))
+  if not made then pure Nothing else do
+    Files.setFileMode directory 0o755
+    (Files.setOwnerAndGroup directory owner (-1) >> pure Nothing) `catch` \failure -> do
+      Directory.removeDirectory directory
+      pure (Just ("failed to change owner of directory '" <> directory <> "' to "
+        <> C.pack (show owner) <> ": " <> C.pack (ioe_description failure)))
+
+-- | What is said of a user without an entry.  As in C++, whatever the lookup
+-- reports is taken for that: a name service which fails must not keep its
+-- users from the daemon.
+userNotFound :: ByteString -> IOException -> ByteString
+userNotFound who failure = who <> " not found"
+  <> if isDoesNotExistError failure then "" else ": " <> C.pack (ioe_description failure)
+
+-- | The profile directory of a client with the user id UID, made before the
+-- greeting ends (C++ processConnection), and what the client is told of it.
+-- An error of the system is passed on only where the daemon is not root and
+-- the user is not its own.
+createClientProfile :: ByteString -> UserID -> IO (Maybe ByteString)
+createClientProfile state uid = do
+  found <- try (getUserEntryForID uid)
+  case found of
+    Left failure -> pure (Just (userNotFound ("user with UID " <> C.pack (show uid)) failure))
+    Right entry -> do
+      daemonUid <- getRealUserID
+      createUserProfile state (C.pack (userName entry)) uid `catch` \(failure :: IOException) ->
+        if daemonUid == 0 || uid == daemonUid then pure Nothing else throwIO failure
+
+-- | As 'createClientProfile', for a client without credentials, which names
+-- its user in its options (nix-daemon.cc, "user-name").
+createNamedProfile :: ByteString -> ByteString -> IO ()
+createNamedProfile state name = do
+  found <- try (getUserEntryForName (C.unpack name))
+  case found of
+    Left failure -> logLine (userNotFound ("user name " <> name) failure)
+    Right entry -> createUserProfile state (C.pack (userName entry)) (userID entry) >>= mapM_ logLine
+
 activationSockets :: IO [Socket]
 activationSockets = do
   listenPid <- getEnv "LISTEN_PID"
@@ -553,6 +606,11 @@ greet client = do
 refuseClient :: Socket -> StoreError -> IO ()
 refuseClient client (StoreError message _) = do
   clientVersion <- greet client
+  tellRefusal client clientVersion message
+
+-- | Send MESSAGE as the refusal of a greeted client.
+tellRefusal :: Socket -> Word32 -> ByteString -> IO ()
+tellRefusal client clientVersion message =
   writeSocket client (encodeInt stderrError <> encodeString message
     <> if clientVersion .&. 0xff >= 8 then encodeInt 1 else B.empty)
 
@@ -561,10 +619,24 @@ refuseClient client (StoreError message _) = do
 handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO Bool
 handleConnection config session store client settingsRef rootFd rootPath = do
   clientVersion <- greet client
-  startup <- try (writeFrame client stderrLast)
-  case startup of
-    Left exception -> throwIO (exception :: IOException)
-    Right () -> loop clientVersion
+  -- The client's profile directory, made before the greeting ends.
+  user <- clientUser <$> readIORef settingsRef
+  made <- (Right <$> maybe (pure Nothing) (createClientProfile (configStateDirectory config) . fromIntegral . fst) user)
+    `catches`
+      [ Handler (\(StoreError message _) -> pure (Left message))
+      , Handler (\(failure :: IOException) -> pure (Left (failureText (toException failure))))
+      ]
+  case made of
+    Left message -> do
+      logLine ("guix-daemon: " <> message)
+      tellRefusal client clientVersion message
+      pure False
+    Right note -> do
+      mapM_ (\message -> writeSocket client (encodeInt stderrNext <> encodeString (message <> "\n"))) note
+      startup <- try (writeFrame client stderrLast)
+      case startup of
+        Left exception -> throwIO (exception :: IOException)
+        Right () -> loop clientVersion
   where
     loop clientVersion = do
       next <- try (readIntSocket client)
@@ -619,7 +691,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     fields <- readSetOptions client clientVersion
     case applySetOptions clientVersion fields settings of
       Left message -> beforeWork (throwIO (StoreError (C.pack message) 1))
-      Right updated -> writeIORef settingsRef updated
+      Right updated -> do
+        mapM_ (beforeWork . createNamedProfile (configStateDirectory config)) (namedUser updated)
+        writeIORef settingsRef updated { namedUser = Nothing }
     writeFrame client stderrLast
   7 -> do
     name <- readStringSocket client
