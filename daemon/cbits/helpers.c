@@ -119,7 +119,15 @@ static void builder_signals(void)
   sigprocmask(SIG_SETMASK, &builder_mask, NULL);
 }
 
-/* Read /proc/PID/stat into BUFFER, of SIZE bytes; -1 when it cannot be. */
+/* Whether ERROR says that descriptors or memory are short, and so nothing
+   about what was looked for. */
+static int short_of_means(int error)
+{
+  return error == EMFILE || error == ENFILE || error == ENOMEM;
+}
+
+/* Read /proc/PID/stat into BUFFER, of SIZE bytes; -1 when it cannot be, with
+   errno 0 when there is nothing to read. */
 static int read_process_stat(const char *pid, char *buffer, size_t size)
 {
   char path[288];
@@ -135,17 +143,20 @@ static int read_process_stat(const char *pid, char *buffer, size_t size)
   }
   close(fd);
   buffer[length] = '\0';
-  return length > 0 ? 0 : -1;
+  if (length > 0) return 0;
+  errno = 0;
+  return -1;
 }
 
 #ifdef __linux__
-/* Does process PID have UID as its real, effective or saved user id? */
+/* Does process PID have UID as its real, effective or saved user id?  -1 when
+   that cannot be told for want of descriptors or memory. */
 static int process_of_user(const char *pid, uid_t uid)
 {
   char path[288], line[256];
   snprintf(path, sizeof(path), "/proc/%s/status", pid);
   FILE *status = fopen(path, "re");
-  if (status == NULL) return 0;
+  if (status == NULL) return short_of_means(errno) ? -1 : 0;
   int found = 0;
   unsigned real, effective, saved;
   while (fgets(line, sizeof(line), status) != NULL)
@@ -158,13 +169,25 @@ static int process_of_user(const char *pid, uid_t uid)
 }
 #endif
 
+/* What live_processes gives when it cannot look for want of descriptors or
+   memory: one process may be left, so that nothing is taken to be gone. */
+static int cannot_look(DIR *proc, int error, char *ids, size_t ids_len)
+{
+  if (proc != NULL) closedir(proc);
+  if (ids_len > 0)
+    snprintf(ids, ids_len, "cannot be looked for: %s", strerror(error));
+  errno = error;
+  return 1;
+}
+
 /* The number of processes that have not ended among those of user UID, or,
-   when UID is 0, of process group GROUP; -1 when /proc cannot be listed.  IDS,
-   of IDS_LEN bytes, gets their ids, as far as it holds them. */
+   when UID is 0, of process group GROUP; -1 when there is no /proc to list.
+   IDS, of IDS_LEN bytes, gets their ids, as far as it holds them. */
 static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
 {
   DIR *proc = opendir("/proc");
-  if (proc == NULL) return -1;
+  if (proc == NULL)
+    return short_of_means(errno) ? cannot_look(NULL, errno, ids, ids_len) : -1;
   int found = 0;
   size_t used = 0;
   struct dirent *entry;
@@ -174,8 +197,11 @@ static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
     char *end;
     long pid = strtol(entry->d_name, &end, 10);
     if (end == entry->d_name || *end != '\0' || pid <= 1) continue;
-    if (read_process_stat(entry->d_name, buffer, sizeof(buffer)) < 0)
+    if (read_process_stat(entry->d_name, buffer, sizeof(buffer)) < 0) {
+      if (short_of_means(errno))
+        return cannot_look(proc, errno, ids, ids_len);
       continue;
+    }
     /* PID (NAME) STATE PPID PGRP and, fifteen fields on, the number of
        threads, where NAME may hold anything.  State Z is that of the first
        thread: a process has ended only when no other of its threads runs. */
@@ -190,8 +216,9 @@ static int live_processes(uid_t uid, pid_t group, char *ids, size_t ids_len)
         || state == 'X' || (state == 'Z' && threads <= 1))
       continue;
 #ifdef __linux__
-    if (!(uid == 0 ? its_group == group : process_of_user(entry->d_name, uid)))
-      continue;
+    int its = uid == 0 ? its_group == group : process_of_user(entry->d_name, uid);
+    if (its < 0) return cannot_look(proc, errno, ids, ids_len);
+    if (!its) continue;
 #else
     if (!(uid == 0 && its_group == group))
       continue;
