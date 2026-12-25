@@ -195,7 +195,7 @@ Cabal project of daemon/ takes its dependencies from the installed GHC
           ((_ . rest) (loop rest seen result)))))
 
     (define goonix-version-check
-      ;; What the laptop runs as guix-daemon: the Haskell daemon, with the
+      ;; What a system runs as guix-daemon: the Haskell daemon, with the
       ;; helpers it starts, and a 'guix' that runs.
       (computed-file
        "goonix-haskell-daemon-check"

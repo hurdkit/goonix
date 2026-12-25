@@ -503,8 +503,8 @@ static void checkSiblingAlreadyFinal(const Path & root)
 
 /* goonix: the SAME sibling present both as its token and as its final path.
 
-   Reviewer, 2026-11-22, on 356945478fc: that fix selected per SIBLING, not per
-   occurrence, so the mixed case was expected to fail the inverse check again.
+   On 356945478fc that fix selected per SIBLING, not per occurrence, so the
+   mixed case was expected to fail the inverse check again.
    MEASURED: it does not.  On 356945478fc this fixture printed refused=0.
 
    The reason is that scanForReferences cannot see a reserved name at all

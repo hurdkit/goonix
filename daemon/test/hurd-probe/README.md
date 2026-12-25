@@ -30,7 +30,7 @@ Or `bash gate.sh [GHC]`. It prints one `PASS <label>` line per facility and
 
 ## Status
 
-- **Host (Linux):** builds and runs `ALL PASS` (2026-11-21, GHC 9.10.3). This
+- **Host (Linux):** builds and runs `ALL PASS` (GHC 9.10.3). This
   validates the probe's logic only.
 - **Guest (Hurd):** the gate. It cannot run yet because no GHC targeting
   `x86_64-pc-gnu` exists; see STATUS.md "HS-9: Hurd guest — compiler probe (E4)"

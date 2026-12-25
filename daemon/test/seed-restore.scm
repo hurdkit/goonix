@@ -5,7 +5,8 @@
   (match (command-line)
     ((_ directory) directory)
     (_ (string-append (getenv "HOME") "/.cache/goonix-test-seed"))))
-(define store (open-connection (getenv "GUIX_DAEMON_SOCKET")))
+;; The daemon of GUIX_DAEMON_SOCKET, or else that of the state directory.
+(define store (open-connection))
 (call-with-input-file (string-append seed "/index.tsv")
   (lambda (port)
     (let loop ((restored 0))

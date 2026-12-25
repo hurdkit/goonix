@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# goonix: substitute-log-drain regression (reviewer, 2026-11-22, zergling2 stall).
+# goonix: substitute-log-drain regression: a daemon stalled on this.
 #
 # The daemon spawns `guix substitute --query' with separate reply (fd 4) and log
 # (stdout+stderr) pipes.  A helper that writes more than the pipe buffer (>64 KiB)

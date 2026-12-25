@@ -889,7 +889,7 @@ NarSize: 1234\nNarHash: sha256:~a\nReferences: \nSystem: ~a\nDeriver: ~a\n"
                                #:addressing #f))))))))
 
 (test-group "an explicit #:addressing #f keeps each policy's own default"
-  ;; Reviewer, 2026-11-22, on 46fc1ed2e41: the no-override guard was applied
+  ;; At 46fc1ed2e41 the no-override guard was applied
   ;; to EVERY policy, so under 'content and 'full a gexp lowered with
   ;; #:addressing #f became input-addressed where it had been content.
   ;; Measured both ways with .scratch/addr-false-probe.scm:
@@ -938,7 +938,7 @@ NarSize: 1234\nNarHash: sha256:~a\nReferences: \nSystem: ~a\nDeriver: ~a\n"
        (run-with-store store
          (gexp->derivation "ca-policy-addr-decoy" #~(mkdir #$output)
                            #:local-build? #:addressing)))))
-  ;; Reviewer, 2026-11-22, on 57c18c13496: the decoy above puts the
+  ;; At 57c18c13496 the decoy above puts the
   ;; value-position keyword at the END of the list, where (pair? (cdr rest))
   ;; is false, so it survives a strip-keyword that still steps one element at
   ;; a time.  With another pair AFTER it the corruption shows: strip-keyword

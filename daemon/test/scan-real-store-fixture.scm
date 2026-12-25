@@ -9,7 +9,7 @@
 ;;;
 ;;; Each item carries 12 files (the group's per-item cap), so the group compares
 ;;; 5 * 12 = 60 files and runs 2 * 60 = 120 real-file assertions, identically on
-;;; z2 and on the laptop, on the Haskell and the C++ daemon.  The files embed
+;;; every host, on the Haskell and the C++ daemon.  The files embed
 ;;; every reference kind the scanner distinguishes — the whole hash, its 25
 ;;; eight-byte windows, the UTF-16LE encoding, overlapping and truncated hashes,
 ;;; and arbitrary filler — so the sweep/single-pass agreement is exercised on

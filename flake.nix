@@ -179,8 +179,8 @@
           # age/openssh for the build; socat and git are FIXTURE tools the
           # root-ci gate needs (root-ci-part.sh runs `socat TCP-LISTEN' for
           # builtin:download and `git daemon' for builtin:git-download).
-          # Without them here the gate depends on the host PATH: on zergling2
-          # socat was absent, the HTTP fixture never started, and the builder's
+          # Without them here the gate depends on the host PATH: on a host
+          # without socat the HTTP fixture never started, and the builder's
           # "Connection refused" read as a daemon FAIL.
           packages = [ pkgs.age pkgs.openssh pkgs.socat pkgs.git ];
 

@@ -39,6 +39,8 @@ if test -e "$work"; then
   fi
 fi
 mkdir -p "$work"
+# Saved downloads to seed the fresh store with; the part script reads this.
+export GOONIX_TEST_SEED=${GOONIX_TEST_SEED:-${XDG_CACHE_HOME:-$HOME/.cache}/goonix-test-seed}
 
 # The six deep-scan cases that the packaging gap broke (tests/ca-build.scm).
 deep_cases=(

@@ -3,7 +3,7 @@
 # be listed in daemon/guix-daemon.cabal exposed-modules, so a clean cabal/package
 # build (nix build .#guix-daemon-hs, haskellProjects) finds it.  The worktree
 # `ghc --make -i daemon/src` build hides omissions (it searches the source tree);
-# the cabal build does not.  Zergling2 hit this: Goonix.Store.GuixProgram was
+# the cabal build does not.  This happened: Goonix.Store.GuixProgram was
 # tracked and imported by Archive/Engine but absent from exposed-modules, so
 # `nix build .#guix-daemon-hs` failed "Could not find module Goonix.Store.GuixProgram".
 #

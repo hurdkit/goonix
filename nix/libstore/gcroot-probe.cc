@@ -138,7 +138,7 @@ int main(int argc, char ** argv)
     /* 6. Neither side may touch a FOREIGN stale temp, and neither may leave a
           temp of its own.  With per-call temp names on both sides the planted
           .tmp-goonix survives untouched in BOTH, so the counts match with no
-          exclusion (reviewer, 2026-11-23).  Reported as two properties so a
+          exclusion.  Reported as two properties so a
           failure says which one broke. */
     {
         Path autoDir = settings.nixStateDir + "/gcroots/auto";

@@ -76,19 +76,27 @@ kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 trap - EXIT
 export GUIX_DAEMON_SOCKET="$fixture/var/activated-test-socket"
-rm -f "$GUIX_DAEMON_SOCKET"
+rm -f "$GUIX_DAEMON_SOCKET" "$out/activation.out"
+activation_fails() {
+  echo "socket activation: FAIL ($1)" >&2
+  cat "$out/activation.log" >&2
+  test ! -f "$out/activation.out" || cat "$out/activation.out" >&2
+  exit 1
+}
 "$activation" "$GUIX_DAEMON_SOCKET" "$daemon" "$NIX_STORE_DIR" "$GUIX_DATABASE_PATH" > "$out/activation.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 for i in $(seq 1 600); do
   test -S "$GUIX_DAEMON_SOCKET" && break
-  kill -0 "$pid"
+  kill -0 "$pid" 2>/dev/null || break
   sleep .05
 done
-test -S "$GUIX_DAEMON_SOCKET"
-kill -0 "$pid"
-"$root/pre-inst-env" guix gc --references "$(cat "$fixture/query-path")" > "$out/activation.out"
-grep -qxF "$(cat "$fixture/query-path")" "$out/activation.out"
+test -S "$GUIX_DAEMON_SOCKET" || activation_fails 'no socket'
+kill -0 "$pid" 2>/dev/null || activation_fails 'the daemon ended'
+"$root/pre-inst-env" guix gc --references "$query" > "$out/activation.out" ||
+  activation_fails 'the query failed'
+grep -qxF "$query" "$out/activation.out" ||
+  activation_fails "the answer does not name $query"
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 trap - EXIT

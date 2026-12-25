@@ -1,10 +1,10 @@
 ;;; goonix: the COMMON ca-scan real-store fixture is fixed and count-stable.
 ;;;
 ;;; tests/ca-scan.scm's real-store group reads GOONIX_SCAN_REAL_STORE and its
-;;; test count varies with the host store (494 names on z2's small store vs
-;;; 12016 on the laptop).  scan-real-store-fixture.scm builds a SMALL FIXED tree
-;;; so the group has the same count everywhere.  This test pins the fixture's
-;;; contract WITHOUT touching tests/ca-scan.scm (the goonix session's file):
+;;; test count varies with the host store (hundreds of names on a small store,
+;;; many thousands on a large one).  scan-real-store-fixture.scm builds a SMALL
+;;; FIXED tree so the group has the same count everywhere.  This test pins the
+;;; fixture's contract WITHOUT touching tests/ca-scan.scm:
 ;;;
 ;;;   1. the generator produces exactly the five selected items (-gcc-, -glibc-,
 ;;;      -icu4c-, -wine-, -mono-), each a 32-char hash prefix;

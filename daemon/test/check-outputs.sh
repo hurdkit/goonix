@@ -2,8 +2,8 @@
 # Regression: --check compares with outputs that are there.  One whose outputs
 # are not all there, after what can be substituted, is refused before anything
 # is built.  A check of a content-addressed derivation compares content
-# addresses: it needs a choice for each content output, and each output with a
-# declared hash.  The cases are in check-outputs.scm.
+# addresses: it needs a choice or a record of a build for each content output,
+# and each output with a declared hash.  The cases are in check-outputs.scm.
 #
 # Usage: check-outputs.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree) with and without the sandbox,

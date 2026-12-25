@@ -66,7 +66,7 @@ client_env() {
 # Seed the fresh store (bootstrap binaries + downloads).  The seed lives
 # at the caller absolute cache path (HOME inside the ns is the scratch).
 client_env "$guile_bin" --no-auto-compile \
-  "$root/daemon/test/seed-restore.scm" "/home/wrath/.cache/goonix-test-seed" \
+  "$root/daemon/test/seed-restore.scm" "${GOONIX_TEST_SEED:?}" \
   > "$ns/seed.log" 2>&1
 echo "SEED_RC_${label}=$? $(tail -1 "$ns/seed.log")"
 mkdir -p "$ns/results"
