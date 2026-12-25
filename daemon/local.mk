@@ -124,6 +124,7 @@ EXTRA_DIST += \
   daemon/test/scheduler/Goonix/Build/Scheduler/Differential.hs \
   daemon/test/runtime-cancellation.hs daemon/test/runtime-cancellation.sh \
   daemon/test/temporary-roots-read.hs daemon/test/temporary-roots-read.sh \
+  daemon/test/path-contents.hs daemon/test/path-contents.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
   daemon/test/wanted-outputs-substituter.scm \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \

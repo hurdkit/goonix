@@ -18,6 +18,8 @@ module Goonix.Store.Writing
 import Control.Exception (IOException, catch, onException, throwIO, try, uninterruptibleMask_)
 import Control.Monad (forM, forM_, unless, when, foldM)
 import Data.IORef (newIORef, modifyIORef', readIORef)
+import Foreign.C.Error (Errno (..), eMFILE, eNFILE, eNOMEM)
+import GHC.IO.Exception (IOException (ioe_errno))
 import Goonix.Failure (logLine)
 import Data.Char (toUpper)
 import Data.ByteString (ByteString)
@@ -174,7 +176,9 @@ registerItems store report items = uninterruptibleMask_ $ do
       <> ", now " <> encodeBase32 after <> ")\n")
 
 -- | C++ LocalStore::pathContentsGood: PATH is valid, is there, and has the
--- registered hash.
+-- registered hash.  What cannot be read counts as damaged, to be repaired; but
+-- a daemon which is out of descriptors or memory has seen nothing of PATH, and
+-- says so, as C++ does.
 pathContentsGood :: Store -> ByteString -> IO Bool
 pathContentsGood store path = do
   valid <- isValidPath store path
@@ -182,9 +186,11 @@ pathContentsGood store path = do
   if not present then pure False else do
     expected <- queryPathHash store path
     actual <- try (hashNar path)
-    pure $ case actual of
-      Left (_ :: IOException) -> False
-      Right hash -> hashDigest hash == expected
+    case actual of
+      Left (failure :: IOException)
+        | ioe_errno failure `elem` [Just number | Errno number <- [eMFILE, eNFILE, eNOMEM]] -> throwIO failure
+        | otherwise -> pure False
+      Right hash -> pure (hashDigest hash == expected)
 
 -- | C++ registerValidPaths: all of ITEMS in one transaction.  A path that is
 -- valid already gets the new hash, size and references.
