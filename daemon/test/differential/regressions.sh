@@ -112,6 +112,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run check-outputs bash "$root/daemon/test/check-outputs.sh"
   run request-errors bash "$root/daemon/test/request-errors.sh"
   run schema-version bash "$root/daemon/test/schema-version.sh"
+  run homeless-shelter bash "$root/daemon/test/homeless-shelter.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"

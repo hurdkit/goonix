@@ -1382,6 +1382,13 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
 #else
       sandboxed = settingBool "build-use-sandbox" True settings && not isBuiltin
 #endif
+  -- C++ startBuilder, without a chroot: HOME has to be a directory which is
+  -- not there, or builds would read what another left in it.  A plain error:
+  -- it ends the request.
+  unless sandboxed $ do
+    present <- pathExists homeDirectory
+    when present $ throwIO (storeError
+      ("directory `" ++ C.unpack homeDirectory ++ "' exists; please remove it"))
   -- C++ DerivationGoal::tryToBuild and startBuilder: a normal build leaves
   -- the outputs that are valid already alone and builds the others.  In the
   -- sandbox the builder writes every output inside it, and only the others
@@ -2407,9 +2414,13 @@ isClosedHandle exception =
 isBrokenPipe :: IOException -> Bool
 isBrokenPipe exception = ioe_errno exception == Just (let Errno code = ePIPE in code)
 
+-- | The builder's HOME, a directory which is not to exist.
+homeDirectory :: ByteString
+homeDirectory = "/homeless-shelter"
+
 builderEnvironment :: Store -> Settings -> RawFilePath -> Derivation -> IO [(String, String)]
 builderEnvironment store settings work drv = do
-  let base = [("PATH", "/path-not-set"), ("HOME", "/homeless-shelter"),
+  let base = [("PATH", "/path-not-set"), ("HOME", C.unpack homeDirectory),
               ("NIX_STORE", C.unpack (storeDirectory store)),
               ("NIX_BUILD_CORES", show (settingInt "build-cores" 0 settings))]
       -- goonix: goonix* and __files/__file:* are daemon metadata, never builder
