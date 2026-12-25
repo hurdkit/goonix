@@ -47,5 +47,15 @@ goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
   "$root/daemon/test/accept-errors.scm" >"$fixture/client.log" 2>&1 || status=1
 grep -E '^(PASS|FAIL|SKIP) |^  ' "$fixture/client.log" || { status=1; tail -30 "$fixture/client.log"; }
 if grep -q '^FAIL ' "$fixture/client.log"; then status=1; fi
+# What the daemon says: once for each time it could take no client, not once
+# for each try, and nothing when none waits.
+said=$(grep -c 'cannot accept a client' "$fixture/daemon.log" || true)
+expected=1
+if grep -q '^SKIP ' "$fixture/client.log"; then expected=0; fi
+if test "$said" -eq "$expected"; then
+  echo "PASS the failure to accept is said $expected time(s)"
+else
+  echo "FAIL the failure to accept is said $said time(s), not $expected"; status=1
+fi
 if test "$status" -ne 0; then tail -20 "$fixture/daemon.log" >&2; fi
 exit "$status"

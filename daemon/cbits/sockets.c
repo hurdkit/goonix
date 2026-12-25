@@ -9,6 +9,7 @@
 #include <netinet/tcp.h>
 #include <netdb.h>
 #include <sys/select.h>
+#include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -150,6 +151,16 @@ int goonix_accept(int fd) {
   }
 }
 
+/* Whether ERROR says that descriptors or memory are short, and no client
+   waits on FD: Linux takes the descriptor before it looks for one, so such an
+   error then concerns nobody. */
+static int short_with_nobody_waiting(int fd, int error) {
+  if (error != EMFILE && error != ENFILE && error != ENOMEM && error != ENOBUFS)
+    return 0;
+  struct pollfd waiting = { fd, POLLIN, 0 };
+  return poll(&waiting, 1, 0) == 0;
+}
+
 /* Accept one client from a non-blocking listening socket.  Returns the
    client, -2 when no connection is waiting (the caller waits for the socket
    in the runtime's I/O manager, where the wait can be given up), -1 on any
@@ -160,6 +171,9 @@ int goonix_accept_ready(int fd) {
     if (client >= 0) return client;
     if (errno == EINTR || errno == ECONNABORTED) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
+    int error = errno;
+    if (short_with_nobody_waiting(fd, error)) return -2;
+    errno = error;
     return -1;
   }
 }
