@@ -691,7 +691,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
         unless good (deleteTree final >> caError ("CA inverse mapping failed for `" ++ C.unpack final ++ "'"))
         (references, nar, size) <- scanAndHash final
         pure (Finalised final references nar size True)
-  exists <- Files.fileExist final
+  exists <- pathExists final
   if not exists
     then finaliseFresh
     else do

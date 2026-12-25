@@ -30,6 +30,7 @@ import Goonix.Store.Files (createPipeCloseOnExec, deleteTreeCounted, makeWritabl
 import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Failure (failureText)
+import Goonix.Store.Open (pathExists)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
 import Goonix.Store.Settings (Settings, settingBool)
@@ -543,12 +544,6 @@ verifyStorePaths checkContents repair report repairPath store paths = do
                         else pure next { verifyErrors = True }
                     else pure next { verifyErrors = True }
 
-    pathExists path = do
-      result <- try (Files.getSymbolicLinkStatus path)
-      case result of
-        Right _ -> pure True
-        Left error' | isDoesNotExistError error' -> pure False
-                    | otherwise -> throwIO (error' :: IOException)
 
     verifyContents path = do
       registered <- isValidPath store path

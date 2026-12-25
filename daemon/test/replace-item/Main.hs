@@ -19,7 +19,8 @@ import System.Exit (die)
 import System.IO (hPutStrLn, stderr)
 import qualified System.Posix.Files.ByteString as Files
 
-import Goonix.Store.Files (besidePath, dropDamagedLinks, exchangePaths, pathPresent, putInPlace)
+import Goonix.Store.Files (besidePath, dropDamagedLinks, exchangePaths, putInPlace)
+import Goonix.Store.Open (pathExists)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Store.Base32 (encodeBase32)
 import Goonix.Store.Hash (hashDigest)
@@ -43,11 +44,11 @@ main = do
   failures <- newIORef (0 :: Int)
   let ok = check failures
       write path text = do
-        present <- pathPresent path
+        present <- pathExists path
         unless (not present) (Files.removeLink path)
         B.writeFile (C.unpack path) text
       content path = do
-        present <- pathPresent path
+        present <- pathExists path
         if present then Just <$> B.readFile (C.unpack path) else pure Nothing
   store <- openStore storeDir (C.unpack (stateDir <> "/db.sqlite")) stateDir
 
@@ -89,8 +90,8 @@ main = do
   replacement <- item fresh []
   registerItems store report [replacement]
   content path >>= ok "the new item is there" . (== Just "new")
-  pathPresent fresh >>= ok "nothing is left beside it" . not
-  pathPresent (besidePath storeDir "replaced" path) >>= ok "nothing is left of the old item" . not
+  pathExists fresh >>= ok "nothing is left beside it" . not
+  pathExists (besidePath storeDir "replaced" path) >>= ok "nothing is left of the old item" . not
   queryReferences store path >>= ok "the new item has its own references only" . null
   pathContentsGood store path >>= ok "the new item is good"
   readIORef reports >>= ok "one report of a different result"
@@ -123,12 +124,12 @@ main = do
   write link big
   Files.setFileMode link 0o444
   dropDamagedLinks storeDir tree
-  pathPresent link >>= ok "a sound link stays"
+  pathExists link >>= ok "a sound link stays"
   Files.setFileMode link 0o644
   B.writeFile (C.unpack link) (B.replicate 10000 99)
   Files.setFileMode link 0o444
   dropDamagedLinks storeDir tree
-  pathPresent link >>= ok "a damaged link is removed" . not
+  pathExists link >>= ok "a damaged link is removed" . not
 
   closeStore store
   count <- readIORef failures

@@ -36,7 +36,7 @@ import Goonix.Store.Files
 import Goonix.Store.Hash
 import Goonix.Store.Nar
 import Goonix.Store.Path
-import Goonix.Store.Open (readPlainFile)
+import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Data.Time.Clock.POSIX (getPOSIXTime)
@@ -178,7 +178,7 @@ registerItems store report items = uninterruptibleMask_ $ do
 pathContentsGood :: Store -> ByteString -> IO Bool
 pathContentsGood store path = do
   valid <- isValidPath store path
-  present <- if valid then pathPresent path else pure False
+  present <- if valid then pathExists path else pure False
   if not present then pure False else do
     expected <- queryPathHash store path
     actual <- try (hashNar path)

@@ -20,6 +20,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import qualified Data.Set as Set
+import Goonix.Store.Open (pathExists)
 import Goonix.Store.Files (deleteTree, directoryEntries)
 import Goonix.Failure (logLine)
 import System.IO.Error (isDoesNotExistError)
@@ -90,7 +91,7 @@ removeStaleSandboxes state = do
       unless (null gone) $ do
         used <- sandboxesInUse
         removable <- filterM (\(name, _) -> do
-          exists <- Files.fileExist (parent <> "/" <> name)
+          exists <- pathExists (parent <> "/" <> name)
           pure (not (exists && Set.member name used))) gone
         -- Say why the start takes its time.
         when (length removable > 10) $

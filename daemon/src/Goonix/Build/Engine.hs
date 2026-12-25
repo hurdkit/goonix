@@ -50,7 +50,7 @@ import Goonix.Store.Files
 import Goonix.Store.Hash
 import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
-import Goonix.Store.Open (readPlainFile)
+import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
 import Goonix.Failure (failureText, logLine)
 import Goonix.Store.ReadOnly
@@ -1247,7 +1247,7 @@ repairBySubstitute config rootFd store settings trace path = do
             digest <- case C.break (== ':') printedHash of
               ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
               _ -> throwIO (storeError "unsupported substitute hash")
-            exists <- pathPresent fetched
+            exists <- pathExists fetched
             if not exists then pure False else do
               (actualHash, _) <- canonicaliseAndHash store fetched
               if hashDigest actualHash /= digest then pure False else do
@@ -1302,7 +1302,7 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
                 digest <- case C.break (== ':') printedHash of
                   ("sha256", encoded) -> either (throwIO . storeError) pure (decodeBase32 (B.drop 1 encoded))
                   _ -> throwIO (storeError "unsupported substitute hash")
-                exists <- Files.fileExist path
+                exists <- pathExists path
                 unless exists $ throwIO (storeError ("substitute did not produce path `" ++ C.unpack path ++ "'"))
                 (actualHash, _) <- canonicaliseAndHash store path
                 when (hashDigest actualHash /= digest) $ do
@@ -1678,7 +1678,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
               -- C++ registerOutputs, rewritesFromTmp: the redirected paths
               -- of the valid outputs back to theirs in what was built.
               unless (null rewrites) $ forM_ outPaths $ \path -> when (path `notElem` valid) $ do
-                exists <- pathPresent (location path)
+                exists <- pathExists (location path)
                 when exists $ rewriteNarPaths (location path)
                   [(temporary, original) | (original, temporary) <- rewrites]
               if isCaResolved
@@ -2175,7 +2175,7 @@ instance Exception PlainError where
 
 checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -> IO ()
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
-  exists <- Files.fileExist temporary
+  exists <- pathExists temporary
   unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'"))
   -- The check build ran with every output redirected, so a builder that
   -- embeds $out (e.g. the bootstrap Guile wrapper) or the path of a sibling
@@ -2413,7 +2413,7 @@ registerBuiltOutputs settings store trace repairing drvPath drv kept beside = do
   scanned <- forM [output | output <- Map.elems (outputs drv), outputPath output `notElem` kept] $ \output -> do
     let path = outputPath output
         built = fromMaybe path (lookup path beside)
-    exists <- Files.fileExist built
+    exists <- pathExists built
     unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
     -- As C++ registerOutputs, a fixed output is checked as the builder left
     -- it, before anything else reads it.
@@ -2498,7 +2498,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
       _ -> pure False
     if alreadyFinalised then pure [] else do
       let built = fromMaybe path (lookup path beside)
-      exists <- Files.fileExist built
+      exists <- pathExists built
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       -- As C++ registerOutputs, a fixed output is checked as the builder left
       -- it, before anything else reads it.
@@ -2541,7 +2541,7 @@ finaliseCaOutput :: Maybe BuildUser -> Settings -> Fd -> Store -> Bool -> ByteSt
 finaliseCaOutput buildUser settings rootFd store repairing drvPath drv allPaths finals output token = do
   let storeDir = storeDirectory store
       name = storePathToName storeDir token
-  exists <- Files.fileExist token
+  exists <- pathExists token
   unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack token ++ "'"))
   _ <- canonicaliseAndHash store token
   -- goonix: deep CA scan (C++ checkDeepOutput) before finalisation, when
@@ -2575,7 +2575,7 @@ checkCaBuiltOutputs buildUser settings rootFd store trace originalPath drvPath d
   forM_ (Map.toList (outputs drv)) $ \(output, out) ->
     when (not (B.null (outputHash out))) $ do
       let path = fromMaybe (outputPath out) (lookup (outputPath out) elsewhere)
-      exists <- Files.fileExist path
+      exists <- pathExists path
       unless exists $ throwIO (storeError ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack path ++ "'"))
       verifyFixedOutput trace out path path
   where

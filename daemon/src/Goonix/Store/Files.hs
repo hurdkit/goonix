@@ -31,7 +31,6 @@ module Goonix.Store.Files
   , putInPlace
   , besidePath
   , takeBack
-  , pathPresent
   , exchangePaths
   , deleteTreeCounted
   , makeWritable
@@ -71,6 +70,7 @@ import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable (peek, peekElemOff, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
+import Goonix.Store.Open (pathExists)
 import Goonix.Store.Nar (Nar (..), hashNar)
 import Goonix.Store.Base32 (encodeBase32)
 import Goonix.Store.Hash (HashAlgorithm (..), hashBytes, hashDigest)
@@ -642,9 +642,6 @@ besidePath store purpose path =
       digest = encodeBase32 (hashBytes SHA256 (purpose <> ":" <> path))
   in prefix <> B.take 32 digest <> name
 
-pathPresent :: RawFilePath -> IO Bool
-pathPresent path = (Files.getSymbolicLinkStatus path >> pure True) `catchMissing` pure False
-
 -- | Put the item at FRESH where PATH is, as C++ replaceValidPath (build.cc),
 -- and return where the item that was at PATH is now, when there was one.
 -- Where the system can exchange two names, PATH is there throughout; else the
@@ -652,7 +649,7 @@ pathPresent path = (Files.getSymbolicLinkStatus path >> pure True) `catchMissing
 -- place.  All three are in one directory, which is writable.
 putInPlace :: RawFilePath -> RawFilePath -> RawFilePath -> IO (Maybe RawFilePath)
 putInPlace fresh path aside = do
-  present <- pathPresent path
+  present <- pathExists path
   if not present then Files.rename fresh path >> pure Nothing else do
     exchanged <- exchangePaths fresh path
     if exchanged then pure (Just fresh) else do
@@ -868,7 +865,7 @@ nodeKind path = withCStringBytes path $ \path' -> do
 removeUnusedLinks :: RawFilePath -> IO Word64
 removeUnusedLinks store = do
   let dir = store <> "/.links"
-  exists <- Files.fileExist dir
+  exists <- pathExists dir
   if not exists then pure 0 else do
     entries <- directoryEntries dir
     foldM step (0 :: Word64) entries

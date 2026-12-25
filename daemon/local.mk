@@ -299,6 +299,7 @@ EXTRA_DIST += \
   daemon/test/derivation-read.sh daemon/test/derivation-read.scm \
   daemon/test/derivation-inputs.sh daemon/test/derivation-inputs.scm \
   daemon/test/links-directory.sh daemon/test/links-directory.scm \
+  daemon/test/dangling-output.sh daemon/test/dangling-output.scm \
   daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
   daemon/test/platform-mismatch-hook.sh \
   daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \
