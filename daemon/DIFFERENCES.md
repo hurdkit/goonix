@@ -363,6 +363,11 @@ directory on the host, which it cannot reach.
 `daemon/test/differential/sandbox-environment.sh` compares what a builder
 sees under both daemons and leaves that field out.
 
+## A derivation is read from a plain file
+
+This daemon reads a derivation only from a plain file, as far as its size when
+opened.  C++ `readFile` takes the same size, and follows a link at the name.
+
 ## The command line
 
 The daemon takes its command line as the C++ daemon's argp does (GNU

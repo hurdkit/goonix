@@ -50,6 +50,7 @@ import Goonix.Store.Files
 import Goonix.Store.Hash
 import Goonix.Store.Nar (dumpNar, hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
+import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
 import Goonix.Failure (failureText, logLine)
 import Goonix.Store.ReadOnly
@@ -290,7 +291,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                 discovered <- readIORef phase
                 if discovered
                   then do
-                    bytes <- B.readFile (C.unpack path)
+                    bytes <- readPlainFile path
                     drv <- either (throwIO . storeError) pure (parseDerivation bytes)
                     if goonixAddressed (Map.lookup "goonixAddressing" (environment drv))
                       then do
@@ -481,16 +482,19 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   -- refused.  Without substitutes and the hook only the must-build-locally case
   -- is left for a derivation, so read the requested ones (the ordinary path
   -- stays untouched) and refuse at once when one of them is not such.
-  -- Derivation reads go through the validated store-path check: a requested
-  -- path outside the store is never opened.
+  -- Only a valid derivation is read: a requested path which is no valid store
+  -- path is not opened.
   allMustBuildLocally <- if maxJobs /= 0 || mode /= Normal
     then pure (mode /= Normal)
     else do
       flags <- forM things $ \thing -> do
         let drvPath = B.takeWhile (/= 33) thing
-        if ".drv" `B.isSuffixOf` drvPath && isStorePathStrict (storeDirectory store) drvPath
+        valid <- if ".drv" `B.isSuffixOf` drvPath && isStorePathStrict (storeDirectory store) drvPath
+          then isValidPath store drvPath
+          else pure False
+        if valid
           then do
-            parsed <- try (B.readFile (C.unpack drvPath)) :: IO (Either IOException B.ByteString)
+            parsed <- try (readPlainFile drvPath) :: IO (Either IOException B.ByteString)
             pure $ case parsed of
               Left _ -> False
               Right bytes -> either (const False) (willBuildLocally settings) (parseDerivation bytes)
@@ -551,7 +555,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
     _ -> pure ()
   stillValid <- isValidPath store drvPath
   unless stillValid $ throwIO (storeError ("cannot build missing derivation `" ++ C.unpack drvPath ++ "'"))
-  bytes <- B.readFile (C.unpack drvPath)
+  bytes <- readPlainFile drvPath
   drv <- either (throwIO . storeError) pure (parseDerivation bytes)
   mapM_ (appendTempRoot rootFd . outputPath) (Map.elems (outputs drv))
   let unknown = Set.difference wanted (Map.keysSet (outputs drv))
@@ -664,7 +668,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
     loadIfValid store path = do
       valid <- isValidPath store path
       if not valid then pure Nothing else do
-        bytes <- B.readFile (C.unpack path)
+        bytes <- readPlainFile path
         pure (either (const Nothing) Just (parseDerivation bytes))
     buildDerivationMissing requestedPaths drvPath drv = do
       failed <- if mode == Normal && settingBool "build-cache-failures" False settings
@@ -807,7 +811,7 @@ daemonOwnedPrepared config userPool settings trace hook mode wanted original drv
 
 buildDerivationNow :: Maybe UserPool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO ()
 buildDerivationNow userPool config rootFd store settings trace hook mode wanted drvPath = do
-  bytes <- B.readFile (C.unpack drvPath)
+  bytes <- readPlainFile drvPath
   drv <- either (throwIO . storeError) pure (parseDerivation bytes)
   -- goonix: an unresolved CA derivation resolves here, after its inputs are
   -- realised (the planning phase returned Need for them).  The resolved
@@ -1154,7 +1158,7 @@ derivationInputPaths store drvPath current = do
   pure (Set.union direct (Set.fromList dependencyOutputs))
   where
     readStoreDerivation path = do
-      bytes <- B.readFile (C.unpack path)
+      bytes <- readPlainFile path
       either (throwIO . storeError) pure (parseDerivation bytes)
 
 -- | The paths a built output of an input-addressed derivation may refer to:
@@ -2677,7 +2681,7 @@ prepareReferenceGraphs store work drv =
         includeDerivationOutputs result item
           | not (".drv" `B.isSuffixOf` item) = pure result
           | otherwise = do
-              bytes <- B.readFile (C.unpack item)
+              bytes <- readPlainFile item
               parsed <- either (throwIO . storeError) pure (parseDerivation bytes)
               expanded <- mapM (referenceClosure store . outputPath) (Map.elems (outputs parsed))
               pure (Set.toAscList (Set.fromList (result ++ concat expanded)))

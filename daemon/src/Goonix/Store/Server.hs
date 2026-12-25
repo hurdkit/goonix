@@ -44,6 +44,7 @@ import Goonix.Store.Database (Value (Bytes))
 import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
 import Goonix.Failure (failureText, logLine)
+import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
@@ -780,6 +781,8 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     drvPath <- readStringSocket client
     output <- readStringSocket client
     checkStorePathStrict store drvPath
+    valid <- isValidPath store drvPath
+    unless valid $ throwIO (storeError ("path `" ++ C.unpack drvPath ++ "' is not valid"))
     drv <- readDerivationFile drvPath
     path <- realisedOutputPath store drvPath drv output
     writeFrame client stderrLast
@@ -808,7 +811,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   _ -> throwIO (InvalidOperation operation)
   where
     readDerivationFile path = do
-      bytes <- B.readFile (C.unpack path)
+      bytes <- readPlainFile path
       either (throwIO . storeError) pure (parseDerivation bytes)
     encodeInfo (path, deriver, references, downloadSize, narSize) = encodeString path
       <> encodeString deriver <> encodeStrings references <> encodeWord64 downloadSize <> encodeWord64 narSize

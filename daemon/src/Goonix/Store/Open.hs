@@ -5,12 +5,15 @@ module Goonix.Store.Open
   ( pathExists
   , withFileForReading
   , withNewFile
+  , readPlainFile
   ) where
 
 import Control.Exception (IOException, bracket, onException, throwIO, try)
 import Control.Monad (unless)
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
-import System.IO (Handle, hClose)
+import System.IO (Handle, hClose, hFileSize)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
@@ -49,3 +52,9 @@ withNewFile path mode action = bracket create (hClose . fst) (uncurry action)
         { creat = Just mode, exclusive = True, nofollow = True, cloexec = True }
       handle <- fdToHandle fd `onException` closeFd fd
       pure (handle, fd)
+
+-- | The bytes of the plain file PATH, as many as it has when it is opened
+-- (C++ readFile, util.cc).
+readPlainFile :: RawFilePath -> IO ByteString
+readPlainFile path = withFileForReading path $ \handle ->
+  hFileSize handle >>= B.hGet handle . fromIntegral

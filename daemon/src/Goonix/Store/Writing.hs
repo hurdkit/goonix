@@ -36,6 +36,7 @@ import Goonix.Store.Files
 import Goonix.Store.Hash
 import Goonix.Store.Nar
 import Goonix.Store.Path
+import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Data.Time.Clock.POSIX (getPOSIXTime)
@@ -221,7 +222,7 @@ registerItem store (Item path built (Hash _ digest) size references deriver) = d
             [Integer identifier, Integer referenceId]
           _ -> throwIO (storeError ("path `" ++ C.unpack reference ++ "' is not valid"))
       when (B.isSuffixOf ".drv" path) $ do
-        bytes <- B.readFile (C.unpack path)
+        bytes <- readPlainFile path
         derivation <- either (throwIO . storeError) pure (parseDerivation bytes)
         -- goonix: address-specific output validation (C++ checkGoonixBatchRegistration,
         -- local-store.cc:996, run after addValidPath with checkOutputs=false): a CA
@@ -252,7 +253,7 @@ registerItem store (Item path built (Hash _ digest) size references deriver) = d
             checkInputAddressedPolicy derivation $ \input -> do
               inputValid <- isValidPath store input
               if not inputValid then pure Nothing else do
-                inputBytes <- B.readFile (C.unpack input)
+                inputBytes <- readPlainFile input
                 pure (either (const Nothing) Just (parseDerivation inputBytes))
         forM_ (Map.elems (outputs derivation)) $ \output ->
           unless (B.null (outputHash output)) $ do
@@ -303,7 +304,7 @@ checkDerivationOutputs store drvPath drv = do
             then pure (Map.insert path
               (Left ("input derivation `" ++ C.unpack path ++ "' is not valid")) acc)
             else do
-              bytes <- B.readFile (C.unpack path)
+              bytes <- readPlainFile path
               case parseDerivation bytes of
                 Left message -> pure (Map.insert path (Left message) acc)
                 Right input -> do
