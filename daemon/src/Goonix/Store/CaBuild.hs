@@ -53,7 +53,7 @@ import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr, minusPtr)
 import System.IO.Unsafe (unsafePerformIO)
-import System.IO (IOMode (..), withBinaryFile, hFlush)
+import System.IO (hFlush)
 import Goonix.Store.Open (pathExists, withFileForReading, withNewFile)
 
 -- | A failure which judges no output: C++ raises a plain Error there.  Where
@@ -180,7 +180,7 @@ checkReserved path bytes = go 0
 -- | Stream a regular file through checkReserved, retaining 32 bytes across
 -- read boundaries (C++ checkReservedFile).
 checkReservedFile :: RawFilePath -> IO ()
-checkReservedFile path = withBinaryFile (C.unpack path) ReadMode $ \handle ->
+checkReservedFile path = withFileForReading path $ \handle ->
   let loop pending = do
         chunk <- B.hGetSome handle (128 * 1024)
         if B.null chunk
@@ -362,7 +362,7 @@ inverseTree path final token siblings = go path 0
           sink <- newHashSink SHA256
           let executable = if Files.fileMode status .&. 0o100 /= 0 then 1 else 0
           updateHashSink sink (treeDomain <> B.pack [1, executable] <> put64 (fromIntegral (Files.fileSize status)))
-          withBinaryFile (C.unpack current) ReadMode $ \handle ->
+          withFileForReading current $ \handle ->
             let keep = maximum (0 : [B.length p - 1 | p <- patterns])
                 -- Emit up to count0, holding back only a match that STRADDLES
                 -- that point.  `combined` already carries `keep` bytes of

@@ -40,6 +40,7 @@ import Data.List (sort)
 import Data.Word (Word64)
 import Goonix.Store.Files (directoryEntries)
 import Goonix.Store.Hash (Hash (..), HashAlgorithm (..), sha256, hashDigest)
+import Goonix.Store.Open (withFileForReading)
 import Goonix.Store.Path (makeStorePath, storePathToName)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
@@ -221,7 +222,7 @@ hashTree path depth
         then do
           let executable = if Files.fileMode status .&. 0o100 /= 0 then 1 else 0
               header = treeDomain <> B.pack [1, executable]
-          contents <- B.readFile (C.unpack path)
+          contents <- withFileForReading path B.hGetContents
           let framed = header <> put64 (fromIntegral (B.length contents)) <> contents
           pure (Hash SHA256 (sha256 framed))
         else if Files.isSymbolicLink status
