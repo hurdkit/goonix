@@ -1,4 +1,5 @@
 {-# LANGUAGE GHC2024 #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | HS-12 shared-scheduler properties (DECISIONS.md point 2, 00-plan.md §7).
 -- One job limit and one goal per derivation across the clients of one daemon.
@@ -8,12 +9,13 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, killThread, threadDelay)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, newMVar, modifyMVar_, readMVar)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, newMVar, modifyMVar_, readMVar, tryPutMVar, withMVar)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
 import Control.Exception (SomeException, throwIO, try, finally, mask, mask_)
-import Control.Monad (forM, forM_, forever, replicateM, unless, void, when)
+import Control.Monad (forM, forM_, forever, replicateM, replicateM_, unless, void, when)
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (newIORef, atomicModifyIORef', readIORef, writeIORef)
+import GHC.Clock (getMonotonicTimeNSec)
 import Goonix.Build.Shared
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 import System.Exit (die)
@@ -47,6 +49,9 @@ main = do
   check "all shared slots released" (finalRunning == 0)
 
   lineProperties
+  turnProperties
+  manyPlacesProperties
+  goalSlotProperties
 
   -- One goal per derivation: two clients ask for the same derivation while the
   -- first is building; the builder runs ONCE and both clients succeed.
@@ -58,10 +63,10 @@ main = do
         takeMVar release   -- hold the goal open so the second client attaches
   firstDone <- newEmptyMVar
   secondDone <- newEmptyMVar
-  _ <- forkIO $ (withGoal shared2 "same.drv" build) >> putMVar firstDone ()
+  _ <- forkIO $ (withGoal shared2 "same.drv" True (pure ()) build) >> putMVar firstDone ()
   -- Let the first client start the goal, then attach a second client.
   threadDelay 20000
-  _ <- forkIO $ (withGoal shared2 "same.drv" build) >> putMVar secondDone ()
+  _ <- forkIO $ (withGoal shared2 "same.drv" True (pure ()) build) >> putMVar secondDone ()
   threadDelay 20000
   -- The second client must be waiting on the first's goal, not building.
   buildCountMid <- readIORef builds
@@ -89,7 +94,7 @@ main = do
   f1 <- newEmptyMVar
   f2 <- newEmptyMVar
   let runFailing out = do
-        r <- try (withGoal shared3 "fail.drv" failing)
+        r <- try (withGoal shared3 "fail.drv" True (pure ()) failing)
         putMVar out (r :: Either SomeException ())
   _ <- forkIO (runFailing f1)
   threadDelay 20000
@@ -106,8 +111,8 @@ main = do
   -- A client arriving after the goal ended re-runs (output valid -> no-op).
   shared4 <- newShared 4
   lateBuilds <- newIORef (0 :: Int)
-  withGoal shared4 "late.drv" (atomicModifyIORef' lateBuilds (\n -> (n + 1, ())))
-  withGoal shared4 "late.drv" (atomicModifyIORef' lateBuilds (\n -> (n + 1, ())))
+  withGoal shared4 "late.drv" True (pure ()) (atomicModifyIORef' lateBuilds (\n -> (n + 1, ())))
+  withGoal shared4 "late.drv" True (pure ()) (atomicModifyIORef' lateBuilds (\n -> (n + 1, ())))
   lateCount <- readIORef lateBuilds
   check "client after goal end re-runs the (valid) build" (lateCount == 2)
 
@@ -127,7 +132,7 @@ main = do
         putMVar started1 ()
         restore (forever (threadDelay 1000000)) `finally`
           (putMVar tearingDown () >> takeMVar teardownRelease)
-      runFirst = mask_ $ withGoal shared5 "cancelled.drv" build1
+      runFirst = mask_ $ withGoal shared5 "cancelled.drv" True (pure ()) build1
       build2 = do
         atomicModifyIORef' secondBuilds (\n -> (n + 1, ()))
         putMVar started2 ()
@@ -140,7 +145,7 @@ main = do
   killThread firstClient
   takeMVar tearingDown
   _ <- forkIO $ do
-    result <- try (withGoal shared5 "cancelled.drv" build2)
+    result <- try (withGoal shared5 "cancelled.drv" True (pure ()) build2)
     putMVar client2Result (result :: Either SomeException ())
   takeMVar started2
   putMVar teardownRelease ()
@@ -197,15 +202,14 @@ lineProperties = do
   shared2 <- newShared 1
   allowed <- newTVarIO False
   taken <- newTVarIO []
-  let place name may = Place BuildPool False $ do
+  let place name may = Place (length name, 0) BuildPool False $ do
         yes <- may
         when yes $ modifyTVar' taken (name :)
         pure yes
   holder2 <- newTicket
   withSlot shared2 holder2 BuildPool False $ atomically $ do
-    _ <- enterLine shared2 (place "older" (readTVar allowed))
-    _ <- enterLine shared2 (place "younger" (pure True))
-    pure ()
+    enterLine shared2 (place "older" (readTVar allowed))
+    enterLine shared2 (place "younger" (pure True))
   atomically (readTVar taken) >>= \t -> check "the next allowed one is served" (t == ["younger"])
   atomically (lineLength shared2) >>= \n -> check "the older one keeps its place" (n == 1)
   atomically $ writeTVar allowed True >> serveLine shared2
@@ -251,9 +255,174 @@ lineProperties = do
     case ninth of
       Left (NoSlotFree DownloadPool _) -> pure ()
       _ -> die "FAIL: eight substituters at once, and no more"
-    raiseDownloadLimit shared5 9
-    download (pure ())
+    withLimits shared5 0 9 $ download (pure ())
+
+  -- A request's limit counts while it runs: who waited is served when it
+  -- comes, and what runs when it goes is left running.
+  shared6 <- newShared 1
+  others <- replicateM 2 newTicket
+  extra <- newTicket
+  turnCame <- newEmptyMVar
+  earlier <- newTicket
+  waitForSlot shared6 earlier BuildPool False
+  _ <- forkIO $ do
+    waitForSlot shared6 (head others) BuildPool False
+    putMVar turnCame ()
+  waitLine shared6 1
+  withLimits shared6 3 0 $ do
+    takeMVar turnCame
+    mapM_ (\ticket -> waitForSlot shared6 ticket BuildPool False) (drop 1 others)
+  runningJobs shared6 >>= \n -> check "what runs outlives the raised limit" (n == 3)
+  dropTicket shared6 earlier
+  mapM_ (dropTicket shared6) (drop 1 others)
+  over <- try (withSlot shared6 extra BuildPool False (pure ()))
+  case over of
+    Left (NoSlotFree BuildPool _) -> pure ()
+    _ -> die "FAIL: the daemon's own limit is back"
+  mapM_ (dropTicket shared6) (take 1 others)
+  runningJobs shared6 >>= \n -> check "all given back" (n == 0)
+
+-- | The clients take turns at the slots.
+turnProperties :: IO ()
+turnProperties = do
+  shared <- newShared 1
+  order <- newTVarIO []
+  first <- atomically (newOwner shared)
+  second <- atomically (newOwner shared)
+  let place owner name = Place (owner, 0) BuildPool False $ do
+        modifyTVar' order (name :)
+        pure True
+  holder <- newTicket
+  withSlot shared holder BuildPool False $ atomically $
+    mapM_ (enterLine shared)
+      [place first "a1", place first "a2", place first "a3", place second "b1"]
+  -- Each in its turn gives the slot back.
+  replicateM_ 3 (atomically (giveSlot shared BuildPool))
+  atomically (readTVar order) >>= \served ->
+    check ("the clients take turns: " ++ show (reverse served))
+      (reverse served == ["a1", "b1", "a2", "a3"])
+  atomically (giveSlot shared BuildPool)
+  runningJobs shared >>= \n -> check "all turns given back" (n == 0)
+
+-- | A client with very many places costs the others nothing: one with twenty
+-- thousand leaves, and the next one enters and is served, in less than ten
+-- times what as many small transactions take.
+manyPlacesProperties :: IO ()
+manyPlacesProperties = do
+  many <- newShared 1
+  counter <- newTVarIO (0 :: Int)
+  reference <- timed (replicateM_ 20000 (atomically (modifyTVar' counter (+ 1))))
+  big <- atomically (newOwner many)
+  other <- atomically (newOwner many)
+  served <- newTVarIO False
+  keeper <- newTicket
+  waitForSlot many keeper BuildPool False
+  replicateM_ 20000 (atomically (enterLine many (Place (big, 0) BuildPool False (pure True))))
+  atomically (lineLength many) >>= \n -> check "all twenty thousand wait" (n == 20000)
+  took <- timed $ do
+    atomically (leaveLine many big)
+    atomically (enterLine many (Place (other, 0) BuildPool False (writeTVar served True >> pure True)))
+    dropTicket many keeper
+    atomically (readTVar served >>= \yes -> unless yes retry)
+  putStrLn ("leaving with 20000 places and serving the next took " ++ show took
+            ++ " s; 20000 small transactions " ++ show reference ++ " s")
+  check "a client with many places leaves at once" (took <= 10 * reference + 0.1)
+  atomically (lineLength many) >>= \n -> check "nobody is left in the line" (n == 0)
   where
-    waitLine shared n = atomically $ do
-      waiting <- lineLength shared
-      unless (waiting == n) retry
+    timed action = do
+      begun <- getMonotonicTimeNSec
+      _ <- action
+      ended <- getMonotonicTimeNSec
+      pure (fromIntegral (ended - begun) / 1e9 :: Double)
+
+-- | A goal which finds no slot has not failed: whoever waits for it waits for
+-- a slot as its starter does, and nothing is built outside a goal.
+goalSlotProperties :: IO ()
+goalSlotProperties = do
+  shared <- newShared 2
+  output <- newMVar ()  -- the output lock
+  built <- newIORef False
+  attempts <- newIORef (0 :: Int)
+  builders <- newIORef (0 :: Int)
+  attached <- newEmptyMVar
+  building <- newEmptyMVar
+  release <- newEmptyMVar
+  let goal ticket = do
+        n <- atomicModifyIORef' attempts (\n -> (n + 1, n))
+        -- The first finds no slot, and one is free when the waiter hears of it.
+        when (n == 0) $ takeMVar attached >> throwIO (NoSlotFree BuildPool False)
+        withMVar output $ \_ -> readIORef built >>= \done -> unless done $
+          withSlot shared ticket BuildPool False $ do
+            atomicModifyIORef' builders (\m -> (m + 1, ()))
+            _ <- tryPutMVar building ()
+            readMVar release
+            writeIORef built True
+      client finished = void . forkIO $ do
+        inLine shared $ \ticket ->
+          withGoal shared "slot.drv" True
+            (dropTicket shared ticket >> void (tryPutMVar attached ())) (goal ticket)
+        putMVar finished ()
+  starterDone <- newEmptyMVar
+  waiterDone <- newEmptyMVar
+  client starterDone
+  threadDelay 100000
+  client waiterDone
+  takeMVar building
+  threadDelay 200000
+  runningJobs shared >>= \n -> check ("no slot is held by one who waits for a lock: " ++ show n) (n == 1)
+  readIORef attempts >>= \n -> check ("one build after the refused one: " ++ show n) (n == 2)
+  putMVar release ()
+  takeMVar starterDone
+  takeMVar waiterDone
+  readIORef builders >>= \n -> check "one builder ran" (n == 1)
+  runningJobs shared >>= \n -> check "no slot is left taken" (n == 0)
+
+  -- A client which may not wait for a slot tries for itself instead.
+  shared2 <- newShared 1
+  refused <- newEmptyMVar
+  attached2 <- newEmptyMVar
+  own <- newIORef (0 :: Int)
+  starter <- newEmptyMVar
+  _ <- forkIO $ do
+    result <- try (withGoal shared2 "slot.drv" True (pure ()) $ do
+                     takeMVar attached2
+                     throwIO (NoSlotFree BuildPool False))
+    putMVar starter (result :: Either NoSlotFree ())
+  threadDelay 100000
+  _ <- forkIO $ do
+    withGoal shared2 "slot.drv" False (putMVar attached2 ())
+      (atomicModifyIORef' own (\n -> (n + 1, ())))
+    putMVar refused ()
+  takeMVar refused
+  takeMVar starter >>= \result -> check "the starter is told of the slot" (either (const True) (const False) result)
+  readIORef own >>= \n -> check "who may not wait tries for itself" (n == 1)
+
+waitLine :: Shared -> Int -> IO ()
+waitLine shared n = atomically $ do
+  waiting <- lineLength shared
+  unless (waiting == n) retry
+
+-- | Wait in the line until the ticket holds a slot of POOL, as the job of a
+-- client with no limit of its own.
+waitForSlot :: Shared -> Ticket -> Pool -> Bool -> IO ()
+waitForSlot shared ticket pool atZero = do
+  dropTicket shared ticket
+  turn <- newTVarIO False
+  mask $ \restore -> do
+    owner <- atomically $ do
+      owner <- newOwner shared
+      awaitSlot shared (owner, 0) ticket pool atZero (writeTVar turn True >> pure True)
+      pure owner
+    restore (atomically (readTVar turn >>= \yes -> unless yes retry))
+      `finally` atomically (leaveLine shared owner)
+
+-- | Run BODY, and again after a wait when it finds no slot, as a job does.
+inLine :: Shared -> (Ticket -> IO a) -> IO a
+inLine shared body = do
+  ticket <- newTicket
+  let attempt = try (body ticket) >>= \case
+        Right result -> pure result
+        Left (NoSlotFree pool atZero) -> do
+          waitForSlot shared ticket pool atZero
+          attempt
+  attempt `finally` dropTicket shared ticket

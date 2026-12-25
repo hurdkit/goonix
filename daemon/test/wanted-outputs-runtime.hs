@@ -29,7 +29,7 @@ completed = do
   phases <- newIORef Map.empty
   let discover name wanted kind = pure JobSpec
         { jobId = name, jobWanted = wanted, jobKind = kind
-        , jobRun = \wanted _ -> do
+        , jobRun = \wanted _ _ -> do
             modifyIORef' calls (++ [(name, wanted)])
             n <- atomicModifyIORef' phases
               (\p -> (Map.insertWith (+) name 1 p, Map.findWithDefault 0 name p))
@@ -55,7 +55,7 @@ held = do
   firstDone <- newEmptyMVar
   let discover name wanted kind = pure JobSpec
         { jobId = name, jobWanted = wanted, jobKind = kind
-        , jobRun = \wanted _ -> do
+        , jobRun = \wanted _ _ -> do
             modifyIORef' calls (++ [(name, wanted)])
             n <- atomicModifyIORef' phases
               (\p -> (Map.insertWith (+) name 1 p, Map.findWithDefault 0 name p))
@@ -84,7 +84,7 @@ widenedFailure = do
   calls <- newIORef []
   let discover name wanted kind = pure JobSpec
         { jobId = name, jobWanted = wanted, jobKind = kind
-        , jobRun = \wanted _ -> do
+        , jobRun = \wanted _ _ -> do
             modifyIORef' calls (++ [(name, wanted)])
             case name of
               "x.drv" -> putMVar started () >> takeMVar requested >> error "widened builder failed"

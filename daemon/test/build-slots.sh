@@ -12,7 +12,7 @@ cleanup() {
   status=$?
   trap - EXIT
   rm -f "$fixture/hold-lock"
-  for name in x y z; do test -e "$fixture/release-$name" || touch "$fixture/release-$name"; done
+  for name in x y z v w; do test -e "$fixture/release-$name" || touch "$fixture/release-$name"; done
   exec 9>&- 2>/dev/null || true
   if test -n "$pid"; then goonix_stop_capped "$pid" "$scope"; fi
   if test "$status" -ne 0; then cp -a "$fixture" "$out/fixture"; fi
@@ -36,7 +36,7 @@ test "${HS_BUILD_SLOTS_SCENARIO:-}" = zero-limit && zero_limit=--max-jobs=0
 # The scenarios which fetch a substitute have one in a directory.
 substitutes=--no-substitutes
 case ${HS_BUILD_SLOTS_SCENARIO:-} in
-  queued-substitute|download-free)
+  queued-substitute|download-free|queue-own-download)
     export GUIX_BINARY_SUBSTITUTE_URL="file://$fixture/substituter-data"
     export GUIX_ALLOW_UNAUTHENTICATED_SUBSTITUTES=yes XDG_CACHE_HOME="$fixture/cache"
     mkdir -p "$fixture/substituter-data" "$fixture/cache"

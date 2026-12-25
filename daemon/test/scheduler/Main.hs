@@ -58,6 +58,20 @@ main = do
   forM_ [0 .. 3] $ \limit -> do
     let state = initialState limit Nothing True
     assert "nonnegative slots" (running state <= limit)
+  -- A queued job takes none of its request's slots, so the next one starts; it
+  -- runs again only when there is room.
+  let pair = either error id
+        (addDependencyJobsWithKinds [("a", BuildJob), ("b", DownloadJob)] (initialState 1 Nothing True))
+      (aRunning, firstStart) = step Tick pair
+      (aQueued, secondStart) = step (AwaitSlot "a") aRunning
+  assert "one job at a time" (firstStart == [Start "a"])
+  assert "a queued job leaves its slot to the next" (secondStart == [Start "b"])
+  assert "no room, no grant" (grant "a" aQueued == Nothing)
+  let (bDone, _) = step (Completed "b") aQueued
+  assert "granted when there is room"
+    (fmap (\state -> (status (jobs state Map.! "a"), running state)) (grant "a" bDone)
+      == Just (Running, 1))
+  assert "only a queued job is granted" (grant "b" bDone == Nothing)
   let lazy = either error id (addJob "top" BuildJob [] (initialState 1 Nothing True))
       (started, starts) = step Tick lazy
       (waiting, waitActions) = step (WaitForDependencies "top" ["input"]) started
@@ -177,7 +191,7 @@ main = do
   caCalls <- newIORef (0 :: Int)
   let discover name _wanted kind = pure JobSpec
         { jobId = name, jobWanted = Set.empty, jobKind = kind
-        , jobRun = \_ _ -> do
+        , jobRun = \_ _ _ -> do
             atomicModifyIORef' calls (\seen -> (seen ++ [name], ()))
             if kind == GraphJob
               then pure Done
@@ -200,7 +214,7 @@ main = do
   missParentCalls <- newIORef (0 :: Int)
   let missDiscover name _wanted kind = pure JobSpec
         { jobId = name, jobWanted = Set.empty, jobKind = kind
-        , jobRun = \_ _ -> do
+        , jobRun = \_ _ _ -> do
             atomicModifyIORef' missCalls (\seen -> (seen ++ [name], ()))
             case kind of
               GraphJob -> pure Done
@@ -227,7 +241,7 @@ main = do
   completedParent <- newIORef (0 :: Int)
   let completedDiscover name _wanted kind = pure JobSpec
         { jobId = name, jobWanted = Set.empty, jobKind = kind
-        , jobRun = \_ _ -> do
+        , jobRun = \_ _ _ -> do
             atomicModifyIORef' completedCalls (\seen -> (seen ++ [name], ()))
             case (name, kind) of
               (_, GraphJob) -> pure Done
@@ -293,7 +307,7 @@ main = do
        atomicModifyIORef' heldDiscoveries (\seen -> (seen ++ [name], ()))
        pure JobSpec
         { jobId = name, jobWanted = Set.empty, jobKind = kind
-        , jobRun = \_ pendingInput -> do
+        , jobRun = \_ pendingInput _ -> do
             atomicModifyIORef' heldCalls (\seen -> (seen ++ [name], ()))
             case (name, kind) of
               (_, GraphJob) -> pure Done
@@ -339,7 +353,7 @@ main = do
         atomicModifyIORef' plainDiscoveries (\seen -> (seen ++ [name], ()))
         pure JobSpec
           { jobId = name, jobWanted = Set.empty, jobKind = kind
-          , jobRun = \_ pendingInput -> do
+          , jobRun = \_ pendingInput _ -> do
               atomicModifyIORef' plainCalls (\seen -> (seen ++ [name], ()))
               case (name, kind) of
                 (_, GraphJob) -> pure Done
@@ -374,7 +388,7 @@ main = do
   -- A derivation job gets no slot from this: the request ends and names it.
   fetched <- newIORef False
   built <- newIORef False
-  let note flag name role = JobSpec name Set.empty role $ \_ _ ->
+  let note flag name role = JobSpec name Set.empty role $ \_ _ _ ->
         writeIORef flag True >> pure Done
   refused <- timeout 3000000 (try (runScheduled 0 Nothing True
     (\name _ _ -> error ("unexpected job discovery: " ++ show name))
@@ -407,7 +421,7 @@ substitutions :: Int -> Maybe Int -> Int -> Int -> IO (Maybe (Int, Int))
 substitutions limit apart count together = do
   counts <- newIORef (0 :: Int, 0 :: Int, 0 :: Int)
   enough <- newEmptyMVar
-  let spec i = JobSpec (C.pack ("source-" ++ show i)) Set.empty DownloadJob $ \_ _ -> do
+  let spec i = JobSpec (C.pack ("source-" ++ show i)) Set.empty DownloadJob $ \_ _ _ -> do
         now <- atomicModifyIORef' counts $ \(active, ran, peak) ->
           ((active + 1, ran + 1, max peak (active + 1)), active + 1)
         when (now >= together) (void (tryPutMVar enough ()))
@@ -429,7 +443,7 @@ sourceRequestWork n = do
       parent = "parent.drv"
       discover name _ kind = pure JobSpec
         { jobId = name, jobWanted = Set.empty, jobKind = kind
-        , jobRun = \_ _ -> if name == parent
+        , jobRun = \_ _ _ -> if name == parent
             then do
               current <- atomicModifyIORef' phase (\p -> (p + 1, p))
               pure $ case current of

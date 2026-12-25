@@ -3,6 +3,12 @@
 {-# LANGUAGE StrictData #-}
 -- | One client request interpreted by the pure scheduler. Jobs discover
 -- dependencies lazily; the model controls slots, starts and blocked failures.
+--
+-- A job which finds none of the daemon's slots free ('NoSlotFree') has started
+-- nothing and ends here; it takes none of the request's slots while it waits in
+-- the daemon's line, and runs again from the start when it has its turn.  The
+-- turn comes from whoever frees the slot, so the scheduler's state is changed
+-- only in transactions.
 module Goonix.Build.Runtime
   ( JobSpec (..)
   , Outcome (..)
@@ -18,7 +24,7 @@ module Goonix.Build.Runtime
 import Control.Applicative ((<|>))
 import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, readMVar)
-import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTQueue, readTVar, retry, tryReadTQueue, writeTQueue, writeTVar)
+import Control.Concurrent.STM (TQueue, TVar, atomically, modifyTVar', newTQueueIO, newTVarIO, readTVar, readTVarIO, retry, throwSTM, tryReadTQueue, writeTQueue, writeTVar)
 import Control.Exception (Exception (displayException), SomeException, fromException, mask, mask_, onException, throwIO, try, toException, finally, uninterruptibleMask_)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
@@ -26,8 +32,8 @@ import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32)
-import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, initialState, jobs, step, work, unfinishedJobs)
-import Goonix.Build.Shared (Shared)
+import Goonix.Build.Scheduler (Action (..), Event (..), Job (..), JobKind (..), Status (..), State, addJob, addDependencyJobsWithKinds, grant, initialState, jobs, step, work, unfinishedJobs)
+import Goonix.Build.Shared (NoSlotFree (..), Shared, Ticket, awaitSlot, dropTicket, leaveLine, newOwner, newTicket, serveLine)
 import Goonix.Failure (failureText)
 import Goonix.Store.ReadOnly (StoreError (..), storeError)
 
@@ -35,7 +41,8 @@ data JobSpec = JobSpec
   { jobId :: !ByteString
   , jobWanted :: !(Set.Set ByteString)
   , jobKind :: !JobKind
-  , jobRun :: !(Set.Set ByteString -> (ByteString -> IO Bool) -> IO (Outcome [Dependency]))
+  , jobRun :: !(Set.Set ByteString -> (ByteString -> IO Bool) -> Ticket -> IO (Outcome [Dependency]))
+  -- ^ The ticket holds the daemon's slot the job waited for, if it did.
   }
 
 data Outcome a = Done | Need a deriving (Eq, Show)
@@ -56,7 +63,7 @@ instance Exception GoalFailure where
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
 data Result = Result !ByteString !(Either SomeException (Outcome [Dependency]))
 
-data RuntimeEvent = Cancelled | Finished | Progress Result | Blocking | Stalled [ByteString]
+data RuntimeEvent = Cancelled | Finished | Granted [ByteString] | Progress Result | Blocking | Stalled [ByteString]
 
 data Runtime = Runtime
   { rtSpecs :: !(TVar (Map.Map ByteString JobSpec))
@@ -76,6 +83,11 @@ data Runtime = Runtime
   , rtReport :: !(ByteString -> Int -> IO ())
   -- ^ A derivation that is not built because that many of its dependencies
   -- failed.
+  , rtOwner :: !Int
+  -- ^ This request's number in the daemon's line.
+  , rtTickets :: !(TVar (Map.Map ByteString Ticket))
+  , rtGranted :: !(TVar [ByteString])
+  -- ^ Queued jobs whose turn has come, to be started again.
   }
 
 -- The callback creates a newly discovered job, or adds its wanted outputs
@@ -105,10 +117,12 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
   runtime <- Runtime <$> newTVarIO Map.empty <*> newTVarIO state <*> newTQueueIO
     <*> newTVarIO Map.empty <*> newTVarIO Map.empty <*> pure keepGoing <*> newTVarIO False <*> pure shared
     <*> newTVarIO Set.empty <*> pure (map jobId initialSpecs) <*> newTVarIO Set.empty <*> pure report
+    <*> maybe (pure 0) (atomically . newOwner) shared
+    <*> newTVarIO Map.empty <*> newTVarIO []
   forM_ initialSpecs (register runtime)
   watcher <- forkIO $ cancel >> atomically (writeTVar (rtCancelled runtime) True)
-  finalState <- dispatch runtime state `onException` uninterruptibleMask_ (cancelActive runtime)
-    `finally` killThread watcher
+  finalState <- dispatch runtime `onException` uninterruptibleMask_ (cancelActive runtime)
+    `finally` (killThread watcher >> uninterruptibleMask_ (leaveShared runtime))
   pure (work finalState)
   where
     add state spec = either (throwIO . storeError) pure (addJob (jobId spec) (jobKind spec) [] state)
@@ -117,36 +131,48 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
       Map.insertWith unionWanted (jobId spec) spec <$> readTVar (rtSpecs runtime)
     unionWanted new old = old { jobWanted = Set.union (jobWanted old) (jobWanted new) }
 
-    dispatch runtime state = do
-      let (next, actions) = step Tick state
-      atomically $ writeTVar (rtState runtime) next
+    -- | Change the state by EVENT.  The request may have room for a queued job
+    -- afterwards, so the daemon's line is served in the same transaction.
+    transition runtime event = do
+      (next, actions) <- step event <$> readTVar (rtState runtime)
+      writeTVar (rtState runtime) next
+      forM_ (rtShared runtime) serveLine
+      pure actions
+
+    dispatch runtime = do
+      actions <- atomically $ transition runtime Tick
       forM_ actions (perform runtime)
-      reportBlocked runtime next
+      readTVarIO (rtState runtime) >>= reportBlocked runtime
       event <- atomically $ do
         stopped <- readTVar (rtCancelled runtime)
         active <- readTVar (rtActive runtime)
+        granted <- readTVar (rtGranted runtime)
+        current <- readTVar (rtState runtime)
         if stopped
           then pure Cancelled
-          else if unfinishedJobs next == 0 && Map.null active
-            then pure Finished
-            else do
-              queued <- tryReadTQueue (rtQueue runtime)
-              case queued of
-                Just result -> pure (Progress result)
-                -- A step blocks only the direct dependants of what failed;
-                -- those of the ones it blocked are for the next step.
-                Nothing | Map.null active, not (null actions) -> pure Blocking
-                Nothing | Map.null active -> pure (Stalled
-                  [name | (name, job) <- Map.toList (jobs next),
-                    status job == Waiting || status job == Running])
-                Nothing -> retry
+          else if not (null granted)
+            then writeTVar (rtGranted runtime) [] >> pure (Granted (reverse granted))
+            else if unfinishedJobs current == 0 && Map.null active
+              then pure Finished
+              else do
+                reported <- tryReadTQueue (rtQueue runtime)
+                case reported of
+                  Just result -> pure (Progress result)
+                  -- A step blocks only the direct dependants of what failed;
+                  -- those of the ones it blocked are for the next step.
+                  Nothing | Map.null active, not (null actions) -> pure Blocking
+                  Nothing | Map.null active, all ((/= Queued) . status) (Map.elems (jobs current)) -> pure (Stalled
+                    [name | (name, job) <- Map.toList (jobs current),
+                      status job == Waiting || status job == Running])
+                  Nothing -> retry
       case event of
         Cancelled -> do
           uninterruptibleMask_ (cancelActive runtime)
           throwIO (storeError "client disconnected during build")
-        Finished -> finish runtime next
-        Progress result -> handleResult runtime next result >>= dispatch runtime
-        Blocking -> dispatch runtime next
+        Finished -> finish runtime =<< readTVarIO (rtState runtime)
+        Granted names -> mapM_ (perform runtime . Start) names >> dispatch runtime
+        Progress result -> handleResult runtime result >> dispatch runtime
+        Blocking -> dispatch runtime
         Stalled waiting -> throwIO (storeError ("build cannot continue; waiting jobs: " <> C.unpack (C.intercalate ", " waiting)))
 
     finish runtime state = do
@@ -158,20 +184,20 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
           Just goals -> requestFailed [name | name <- rtRequested runtime, Map.member name failures] goals
           Nothing -> originalError exception
 
-    handleResult runtime state (Result name result) = do
-      atomically $ writeTVar (rtActive runtime) =<< Map.delete name <$> readTVar (rtActive runtime)
-      let (next, actions) = case result of
-            Left _ -> step (FailedEvent name) state
-            Right Done -> step (Completed name) state
-            Right (Need _) -> (state, [])
+    handleResult runtime (Result name result) = do
+      atomically $ modifyTVar' (rtActive runtime) (Map.delete name)
       case result of
+        Left exception
+          | Just (NoSlotFree pool atZero) <- fromException exception
+          , Just daemon <- rtShared runtime -> queueJob runtime daemon name pool atZero
         Left exception -> do
-          atomically $ writeTVar (rtFailures runtime) =<<
-            Map.insert name exception <$> readTVar (rtFailures runtime)
-          atomically $ writeTVar (rtState runtime) next
+          actions <- atomically $ do
+            modifyTVar' (rtFailures runtime) (Map.insert name exception)
+            transition runtime (FailedEvent name)
           forM_ actions (perform runtime)
           unless (rtKeepGoing runtime) $ uninterruptibleMask_ $ do
             cancelActive runtime
+            next <- readTVarIO (rtState runtime)
             forM_ (fromException exception :: Maybe GoalFailure) $ \_ ->
               reportWaiting runtime next name
             -- Without keep-going C++ ends with the first goal asked for that
@@ -179,33 +205,70 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
             throwIO $ case fromException exception of
               Just goal -> requestFailed [requestedNeeding next (rtRequested runtime) name] [goal]
               Nothing -> originalError exception
-          pure next
         Right Done -> do
-          (next, actions) <- atomically $ do
+          actions <- atomically $ do
             restart <- Set.member name <$> readTVar (rtRestart runtime)
             if restart
               then do
                 modifyTVar' (rtRestart runtime) (Set.delete name)
-                pure (step (RestartCompleted name) state)
-              else pure (next, actions)
-          atomically $ writeTVar (rtState runtime) next
+                transition runtime (RestartCompleted name)
+              else transition runtime (Completed name)
           forM_ actions (perform runtime)
-          pure next
         Right (Need required) -> do
-          withDependencies <- either (throwIO . storeError) pure
-            (addDependencyJobsWithKinds [(path, kind) | (path, _, kind) <- required] state)
           widened <- forM required $ \(dependency, wanted, dependencyKind) -> do
-            known <- Map.member dependency <$> atomically (readTVar (rtSpecs runtime))
+            known <- Map.member dependency <$> readTVarIO (rtSpecs runtime)
             if known
               then widen runtime dependency wanted
               else discover dependency wanted dependencyKind >>= register runtime >> pure False
-          let (next, actions) = step
-                (WaitAndRestart name [path | (path, _, _) <- required]
-                  [dependency | ((dependency, _, _), yes) <- zip required widened, yes])
-                withDependencies
-          atomically $ writeTVar (rtState runtime) next
+          actions <- atomically $ do
+            current <- readTVar (rtState runtime)
+            either (throwSTM . storeError) (writeTVar (rtState runtime))
+              (addDependencyJobsWithKinds [(path, kind) | (path, _, kind) <- required] current)
+            transition runtime (WaitAndRestart name [path | (path, _, _) <- required]
+              [dependency | ((dependency, _, _), yes) <- zip required widened, yes])
           forM_ actions (perform runtime)
-          pure next
+
+    -- The job found no slot free and started nothing: it waits in the daemon's
+    -- line, with no thread and no lock, and takes none of the request's slots.
+    queueJob runtime daemon name pool atZero = do
+      ticket <- ticketOf runtime name
+      actions <- atomically $ do
+        -- It runs again from the start, with all that is wanted of it by then.
+        modifyTVar' (rtRestart runtime) (Set.delete name)
+        actions <- transition runtime (AwaitSlot name)
+        queued <- readTVar (rtState runtime)
+        -- The request's room is counted by kind of job.
+        let owner = (rtOwner runtime, maybe 0 (fromEnum . kind) (Map.lookup name (jobs queued)))
+        awaitSlot daemon owner ticket pool atZero (mayRun runtime name)
+        pure actions
+      forM_ actions (perform runtime)
+
+    -- Its turn has come in the daemon's line: it goes on if the request has
+    -- room, and keeps its place otherwise.
+    mayRun runtime name = do
+      current <- readTVar (rtState runtime)
+      case grant name current of
+        Nothing -> pure False
+        Just next -> do
+          writeTVar (rtState runtime) next
+          modifyTVar' (rtGranted runtime) (name :)
+          pure True
+
+    ticketOf runtime name = do
+      known <- Map.lookup name <$> readTVarIO (rtTickets runtime)
+      case known of
+        Just ticket -> pure ticket
+        Nothing -> do
+          ticket <- newTicket
+          atomically $ modifyTVar' (rtTickets runtime) (Map.insert name ticket)
+          pure ticket
+
+    -- A request which is over leaves the daemon's line, and gives back what
+    -- was handed to jobs which will not run.
+    leaveShared runtime = forM_ (rtShared runtime) $ \daemon -> do
+      atomically $ leaveLine daemon (rtOwner runtime)
+      tickets <- readTVarIO (rtTickets runtime)
+      mapM_ (dropTicket daemon) (Map.elems tickets)
 
     -- A new output selection makes a running goal rerun after this pass, or
     -- reopens a successful goal before its new dependent is allowed to run.
@@ -227,7 +290,7 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
     pendingDerivation runtime path = do
       current <- atomically $ readTVar (rtState runtime)
       pure $ case Map.lookup path (jobs current) of
-        Just job -> kind job == BuildJob && (status job == Waiting || status job == Running)
+        Just job -> kind job == BuildJob && status job `elem` [Waiting, Running, Queued]
         Nothing -> False
 
     -- C++ inputsRealised: with --keep-going a goal waits for all of its
@@ -263,6 +326,7 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
       case Map.lookup name specs of
         Nothing -> throwIO (storeError "scheduler started an unknown job")
         Just spec -> do
+          ticket <- ticketOf runtime name
           (worker, start, done) <- spawnWorker $ do
             -- The daemon-wide build-max-jobs slot is taken where a
             -- builder or substituter actually starts (inside the job
@@ -272,8 +336,10 @@ runScheduledWith report shared slots downloadSlots keepGoing discover initialSpe
             -- daemon's nrLocalBuilds.  The daemon-owned worker of a
             -- shared goal takes the slot inside its own build, so the
             -- count follows the builder even after the client that
-            -- started the goal has gone.
-            result <- try (jobRun spec (jobWanted spec) (pendingDerivation runtime))
+            -- started the goal has gone.  A job which waited in the
+            -- daemon's line brings the slot in its ticket.
+            result <- try (jobRun spec (jobWanted spec) (pendingDerivation runtime) ticket
+              `finally` forM_ (rtShared runtime) (`dropTicket` ticket))
             atomically $ writeTQueue (rtQueue runtime) (Result name result)
           atomically $ do
             active <- readTVar (rtActive runtime)

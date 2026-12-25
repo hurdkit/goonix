@@ -14,6 +14,7 @@ module Goonix.Build.Scheduler
   , addDependencyJobs
   , addDependencyJobsWithKinds
   , step
+  , grant
   ) where
 
 import Data.ByteString (ByteString)
@@ -26,8 +27,10 @@ import Control.Monad (foldM)
 -- slots of their own, downloads take no build slot.
 type JobId = ByteString
 
-data JobKind = BuildJob | DownloadJob | GraphJob deriving (Eq, Ord, Show)
-data Status = Waiting | Running | Succeeded | Failed | Blocked
+data JobKind = BuildJob | DownloadJob | GraphJob deriving (Enum, Eq, Ord, Show)
+-- | A 'Queued' job would start a builder or a substituter and waits for one of
+-- the daemon's slots: it takes none of its request's meanwhile.
+data Status = Waiting | Running | Queued | Succeeded | Failed | Blocked
   deriving (Eq, Ord, Show)
 
 data Job = Job
@@ -62,7 +65,7 @@ data State = State
   , work :: !Integer
   } deriving (Eq, Show)
 
-data Event = Tick | Completed JobId | RestartCompleted JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId] | WaitAndRestart JobId [JobId] [JobId]
+data Event = Tick | Completed JobId | RestartCompleted JobId | FailedEvent JobId | NeedsDependencies JobId [JobId] | WaitForDependencies JobId [JobId] | WaitAndRestart JobId [JobId] [JobId] | AwaitSlot JobId
   deriving (Eq, Show)
 
 data Action = Start JobId | Finish JobId | Fail JobId | ReportFailure JobId
@@ -134,7 +137,34 @@ step event state = case event of
     WaitAndRestart name required reopened ->
       foldl (\current dependency -> restartWanted dependency current)
         (waitFor name required state) reopened
+    AwaitSlot name -> await name state
     Tick -> state
+
+await :: JobId -> State -> State
+await name state = case Map.lookup name (jobs state) of
+  Just job | status job == Running -> note 1 state
+    { jobs = Map.insert name job { status = Queued } (jobs state)
+    , runningJobs = adjustCount (kind job) (-1) (runningJobs state)
+    }
+  _ -> state
+
+-- | Run a 'Queued' job again, if its request has room for it now.
+grant :: JobId -> State -> Maybe State
+grant name state = case Map.lookup name (jobs state) of
+  Just job | status job == Queued, fitsKind state (kind job) -> Just $ note 1 state
+    { jobs = Map.insert name job { status = Running } (jobs state)
+    , runningJobs = adjustCount (kind job) 1 (runningJobs state)
+    }
+  _ -> Nothing
+
+fitsKind :: State -> JobKind -> Bool
+fitsKind state jobKind = case jobKind of
+  GraphJob -> True
+  DownloadJob | separateDownloads state ->
+    runningCount state DownloadJob < maybe 0 id (downloadSlots state)
+  BuildJob | separateDownloads state ->
+    runningCount state BuildJob < slots state
+  _ -> runningCount state BuildJob + runningCount state DownloadJob < slots state
 
 settle :: JobId -> Status -> State -> State
 settle name result state = case Map.lookup name (jobs state) of
@@ -229,14 +259,6 @@ schedule state =
               current
           _ -> normalizeKind (note 1 current)
             { readyJobs = deleteReady jobKind key (readyJobs current) } jobKind
-
-    fitsKind current jobKind = case jobKind of
-      GraphJob -> True
-      DownloadJob | separateDownloads current ->
-        runningCount current DownloadJob < maybe 0 id (downloadSlots current)
-      BuildJob | separateDownloads current ->
-        runningCount current BuildJob < slots current
-      _ -> runningCount current BuildJob + runningCount current DownloadJob < slots current
 
     start current key@(_, name) = case Map.lookup name (jobs current) of
       Just job | status job == Waiting -> current

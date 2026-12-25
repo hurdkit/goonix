@@ -56,7 +56,7 @@ import Goonix.Failure (Rejection (..), failureText, logLine, ownFailure, reject)
 import Goonix.Store.ReadOnly
 import Goonix.Store.References (scanReferences)
 import Goonix.Store.Settings
-import Goonix.Store.Config (ServerConfig, configGuixProgram, configBuildUsers, configSharedScheduler, configStore, configDatabase, configStateDirectory)
+import Goonix.Store.Config (ServerConfig, configGuixProgram, configBuildUsers, configSharedScheduler, configTicket, configStore, configDatabase, configStateDirectory)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import Goonix.Store.Substitute (SubstitutableInfo, substitutableInfos, substitutePath, packSettings)
@@ -96,7 +96,7 @@ import Goonix.Build.Graph (runGraphLookup)
 import Goonix.Build.Scheduler (JobKind (..))
 import Goonix.Build.AtExit (withAtExit)
 import Goonix.Build.Leftovers (planFile, removeSandbox, sandboxName)
-import Goonix.Build.Shared (Pool (..), Shared, dropTicket, inLine, noBuildSlots, raiseDownloadLimit, raiseLimit, withGoal, withSlot)
+import Goonix.Build.Shared (Pool (..), Ticket, dropTicket, newTicket, noBuildSlots, withGoal, withLimits, withSlot)
 import Goonix.Build.Offload
 import Goonix.Build.Wait (waitEndedNonBlocking, waitProcessStatusNonBlocking)
 import Goonix.Build.Users (BuildUser (..), UserPool, beginUser, endProcessGroupSaying, killUser, killUserSaying, loadUserPool, withBuildUser)
@@ -221,7 +221,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   let discover jobMode path wanted role = case role of
         GraphJob -> pure JobSpec
           { jobId = path, jobWanted = wanted, jobKind = GraphJob
-          , jobRun = \_ _ -> do
+          , jobRun = \_ _ _ -> do
               let actualPath = B.take (B.length path - B.length "\0graph") path
               case config of
                 Just serverConfig -> runGraphLookup rootFd store settings (configGuixProgram serverConfig)
@@ -233,14 +233,14 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
           waited <- newIORef Nothing
           pure JobSpec
             { jobId = path, jobWanted = wanted, jobKind = DownloadJob
-            , jobRun = \_ _ -> do
+            , jobRun = \_ _ ticket -> do
               let actualPath = B.takeWhile (/= 0) path
                   finish result = do
                     atomicModifyIORef' substitutions (\seen -> (Map.insert actualPath result seen, ()))
                     pure Done
                   substitute info = case config of
                     Just serverConfig -> do
-                      substituted <- substituteWith serverConfig store settings trace actualPath info
+                      substituted <- substituteWith (withTicket ticket serverConfig) store settings trace actualPath info
                       finish (if substituted then SubstitutionSucceeded else SubstitutionFailed)
                     Nothing -> finish NoSubstituters
               references <- readIORef waited
@@ -287,7 +287,8 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
           lastWanted <- newIORef wanted
           pure JobSpec
             { jobId = path, jobWanted = wanted, jobKind = BuildJob
-            , jobRun = \requested pendingInput -> do
+            , jobRun = \requested pendingInput ticket -> do
+                let jobConfig = withTicket ticket <$> config
                 discovered <- readIORef phase
                 if discovered
                   then do
@@ -339,7 +340,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             appendTempRoot rootFd resolvedPath
                             selected <- selectGoonixOutputs (selectionFor jobMode) store path resolved
                             prepared <- prepareLocalCaBuild (traceOutput trace) rootFd store jobMode path selected
-                            buildPhaseWith requested path prepared resolvedPath
+                            buildPhaseWith jobConfig requested path prepared resolvedPath
                           CaBuild -> do
                             -- C++ resolveGoonixBuild stores the resolved
                             -- derivation before prepareResolvedBuild applies
@@ -363,7 +364,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             -- choices ends, after its inputs.
                             realised <- resolvedBuildRealised store jobMode prepared
                             if realised then pure Done
-                              else buildPhaseWith requested path prepared resolvedPath
+                              else buildPhaseWith jobConfig requested path prepared resolvedPath
                           CaSubstituteInputs -> do
                             -- C++ goonixRealiseInputsFirst clears wantedOutputs
                             -- before adding input waitees.  Do not restart a
@@ -382,7 +383,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                         case goals of
                           OutputsUntried ->
                             buildDerivation outputGoals (discover inputMode) graphRequested
-                              substitutionSettled (topGoal path) config rootFd store settings trace hook
+                              substitutionSettled (topGoal path) jobConfig rootFd store settings trace hook
                               jobMode requested path
                           -- C++ outputsSubstituted: done when the substitution
                           -- goals produced every output.  Otherwise the inputs
@@ -411,24 +412,26 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                             pure (if null invalid then Done
                               else Need [(retryDownloadJobId output, Set.empty, DownloadJob) | output <- invalid])
                           OutputsRetried | null invalid -> pure Done
-                          _ -> buildPhase requested
+                          _ -> buildPhase jobConfig requested
                   else do
                     writeIORef phase True
-                    buildDerivation outputGoals (discover inputMode) graphRequested substitutionSettled (topGoal path) config rootFd store settings trace hook jobMode requested path }
+                    buildDerivation outputGoals (discover inputMode) graphRequested substitutionSettled (topGoal path) jobConfig rootFd store settings trace hook jobMode requested path }
           where
-            buildPhaseWith requested original prepared resolvedPath = do
+            -- Whether a job of this client may wait for a build slot.
+            mayWait = settingInt "build-max-jobs" 1 settings > 0
+            buildPhaseWith jobConfig requested original prepared resolvedPath = do
                     -- HS-12: one goal per derivation across the clients of this
                     -- daemon.  The build runs in a daemon-owned thread that owns
                     -- its temporary roots and store handle and tolerates a gone
                     -- client, so it outlives the client that started it while any
                     -- other client is still interested (and is killed when the
                     -- last leaves).  The output locks still exclude other daemons.
-                    case config >>= configSharedScheduler of
-                      Just shared | jobMode == Normal -> withGoal shared path
-                        (daemonOwnedPrepared config userPool settings trace hook jobMode requested original prepared resolvedPath)
-                      _ -> buildDerivationPrepared userPool config rootFd store settings trace hook jobMode requested original prepared resolvedPath
+                    case jobConfig >>= configSharedScheduler of
+                      Just shared | jobMode == Normal -> withGoal shared path mayWait (dropSlot jobConfig)
+                        (daemonOwnedPrepared jobConfig userPool settings trace hook jobMode requested original prepared resolvedPath)
+                      _ -> buildDerivationPrepared userPool jobConfig rootFd store settings trace hook jobMode requested original prepared resolvedPath
                     pure Done
-            buildPhase requested = do
+            buildPhase jobConfig requested = do
                     -- HS-12: one goal per derivation across the clients of this
                     -- daemon.  The build runs in a daemon-owned thread that owns
                     -- its temporary roots and store handle and tolerates a gone
@@ -442,10 +445,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                     -- and attaching a normal request to a check goal would take
                     -- "success" from a build that writes redirected paths and
                     -- registers nothing.
-                    case config >>= configSharedScheduler of
-                      Just shared | jobMode == Normal -> withGoal shared path
-                        (daemonOwnedBuild config userPool settings trace hook jobMode requested path)
-                      _ -> buildDerivationNow userPool config rootFd store settings trace hook jobMode requested path
+                    case jobConfig >>= configSharedScheduler of
+                      Just shared | jobMode == Normal -> withGoal shared path mayWait (dropSlot jobConfig)
+                        (daemonOwnedBuild jobConfig userPool settings trace hook jobMode requested path)
+                      _ -> buildDerivationNow userPool jobConfig rootFd store settings trace hook jobMode requested path
                     pure Done
             prepareCaGoalDecision substitutionSettled originalPath drv wanted graphRequested inputsRealised = do
               let resolved = resolvedDerivation (Map.lookup "goonixResolved" (environment drv))
@@ -482,10 +485,6 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
         then Just (settingInt "build-max-download-jobs" 1 settings)
         else Nothing
       shared = config >>= configSharedScheduler
-  -- HS-12: this client's build-max-jobs raises the daemon-wide shared limit, so
-  -- the one shared limit is never tighter than a client's request (the C++
-  -- daemon reads the connection's build-max-jobs setting).
-  forM_ shared (\s -> raiseLimit s maxJobs)
   -- With no build slots (--max-jobs=0) the C++ daemon still substitutes, offers
   -- a builder to the build hook, and runs one that must run here
   -- (preferLocalBuild on this platform, or a non-Normal mode); any other is
@@ -524,7 +523,13 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   let dependenciesFailed path count = traceError trace
         ("cannot build derivation `" <> path <> "': " <> C.pack (show count)
          <> " dependencies couldn't be built")
-  runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
+  -- HS-12: while this request runs the daemon-wide limits are at least what it
+  -- asks for, so they are never tighter than a running request (the C++ daemon
+  -- reads the connection's settings).
+  let asked = case shared of
+        Just scheduler -> withLimits scheduler maxJobs (settingInt "build-max-download-jobs" 1 settings)
+        Nothing -> id
+  asked $ runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 
 -- | C++ LocalStore::ensurePath: a valid path is left as it is, any other is
 -- substituted, a derivation file like any other; nothing is built.  A
@@ -875,7 +880,7 @@ buildDerivationPrepared userPool config rootFd store settings trace hook mode wa
   forM_ (Set.toList (inputSrcs drv)) $ \input -> do
     present <- isValidPath store input
     unless present $ throwIO (storeError ("input `" ++ C.unpack input ++ "' is not valid"))
-  buildWithHook (config >>= configSharedScheduler) userPool rootFd store settings trace hook mode original path drv
+  buildWithHook config userPool rootFd store settings trace hook mode original path drv
 
 daemonOwnedPrepared :: Maybe ServerConfig -> Maybe UserPool -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> Derivation -> ByteString -> IO ()
 daemonOwnedPrepared config userPool settings trace hook mode wanted original drv path = case config of
@@ -937,7 +942,7 @@ buildDerivationNow userPool config rootFd store settings trace hook mode wanted 
   forM_ (Set.toList (inputSrcs buildDrv)) $ \input -> do
     present <- isValidPath store input
     unless present $ throwIO (storeError ("input `" ++ C.unpack input ++ "' is not valid"))
-  buildWithHook (config >>= configSharedScheduler) userPool rootFd store settings trace hook mode originalPath buildPath buildDrv
+  buildWithHook config userPool rootFd store settings trace hook mode originalPath buildPath buildDrv
 
 -- | HS-12: a build run by the daemon-owned shared goal.  It owns its temporary
 -- roots and its store handle (the client that started the goal may disconnect,
@@ -978,34 +983,35 @@ tolerantTrace trace = BuildTrace
   where
     swallow action = action `catch` (\(_ :: SomeException) -> pure ())
 
-buildWithHook :: Maybe Shared -> Maybe UserPool -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
-buildWithHook shared userPool rootFd store settings trace pool mode originalPath drvPath drv = do
+buildWithHook :: Maybe ServerConfig -> Maybe UserPool -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
+buildWithHook config userPool rootFd store settings trace pool mode originalPath drvPath drv = do
   -- The shared slot is taken here, where a builder actually starts:
   -- localBuild is reached only after the output locks are held and
   -- the outputs re-checked invalid, so a job that waits on a lock or
   -- finds its outputs already valid never takes one.  Counting
   -- follows the C++ daemon (childStarted counts the running builder
-  -- process).  As C++ tryToBuild, which unlocks before it waits for a
-  -- slot and starts over, a build which finds none leaves the output
-  -- locks and waits holding nothing ('inLine'): the same outputs may
-  -- be substituted or built by another meanwhile.  A daemon-owned
-  -- goal worker reaches this code inside its own build, so it owns the
-  -- slot for as long as its builder runs.  A builder that must run
-  -- here (preferLocalBuild on this platform, or a non-Normal mode)
-  -- is admitted at a zero limit when idle, as in C++; any other is
-  -- refused when the request has no build slots.
+  -- process).  A build which finds none free throws 'NoSlotFree' and
+  -- leaves the output locks, as C++ tryToBuild unlocks before it
+  -- waits for a slot: its job waits in the daemon's line and begins
+  -- again, so the same outputs may be substituted or built by another
+  -- meanwhile.  A daemon-owned goal worker reaches this code inside
+  -- its own build, so it owns the slot for as long as its builder
+  -- runs.  A builder that must run here (preferLocalBuild on this
+  -- platform, or a non-Normal mode) is admitted at a zero limit when
+  -- idle, as in C++; any other is refused when the request has no
+  -- build slots.
   let mustBuildLocally = mode /= Normal || willBuildLocally settings drv
       noSlots = settingInt "build-max-jobs" 1 settings == 0
-      withSlot' ticket action = case shared of
-        Just scheduler | Just held <- ticket -> withSlot scheduler held BuildPool mustBuildLocally action
-        _ -> action
-      -- A slot waited for which this build turns out not to use yet.
-      leaveSlot ticket = forM_ ((,) <$> shared <*> ticket) (uncurry dropTicket)
-      localBuild ticket = do
+      withSlot' action = case config >>= configSharedScheduler of
+        Just scheduler -> do
+          ticket <- maybe newTicket pure (config >>= configTicket)
+          withSlot scheduler ticket BuildPool mustBuildLocally action
+        Nothing -> action
+      localBuild = do
         intact <- if mode == Repair then nothingToRepair store originalPath drv else pure False
         unless intact $ do
           when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
-          withSlot' ticket $ do
+          withSlot' $ do
             runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
             when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
               runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
@@ -1017,23 +1023,24 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
       realisedUnderLocks = do
         recorded <- if mode == Normal then recordedRealisation rootFd store originalPath drv else pure False
         if recorded then pure True else allOutputsValid store drv
-      tryBuild ticket Nothing = withOutputLocks $ do
+      tryBuild Nothing = withOutputLocks $ do
         ready <- realisedUnderLocks
-        if ready && mode == Normal then pure () else localBuild ticket
-      tryBuild ticket (Just currentPool)
+        if ready && mode == Normal then pure () else localBuild
+      tryBuild (Just currentPool)
         | mode /= Normal || willBuildLocally settings drv = withOutputLocks $ do
             ready <- realisedUnderLocks
-            if ready && mode == Normal then pure () else localBuild ticket
+            if ready && mode == Normal then pure () else localBuild
         -- A hook is in the pool only when no goal has it: from taking it to
         -- handing it back after a refusal, a goal holds it alone and stops it
         -- on every other way out.  Stopping one cannot be interrupted, and no
         -- exception comes between these steps but inside `restore`.
         | otherwise = withOutputLocks $ mask $ \restore -> do
             hook <- acquireHook settings currentPool
-            outcome <- restore (offer ticket hook) `onException` stopHook hook
+            outcome <- restore (offer hook) `onException` stopHook hook
             case outcome of
               BuildRemotely -> do
-                leaveSlot ticket
+                -- A slot waited for is not for a build elsewhere.
+                dropSlot config
                 -- The helper exits after one accepted build; unlike
                 -- decline/postpone it must never be offered to another
                 -- derivation.
@@ -1075,8 +1082,8 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
                 -- to it").
                 restore $ do
                   ready <- realisedUnderLocks
-                  if ready && mode == Normal then pure () else localBuild ticket
-      offer ticket hook = do
+                  if ready && mode == Normal then pure () else localBuild
+      offer hook = do
         ready <- realisedUnderLocks
         if ready then pure BuildLocally else do
           -- C++ holds the output locks while offering the job to the hook,
@@ -1087,15 +1094,22 @@ buildWithHook shared userPool rootFd store settings trace pool mode originalPath
             HookDecline -> pure BuildLocally
             HookPostpone -> do
               -- waitForAWhile: keep the same live hook for the next offer.
-              leaveSlot ticket
+              dropSlot config
               threadDelay 5000000
-              offer ticket hook
+              offer hook
             HookAccept -> pure BuildRemotely
-  case shared of
-    Nothing -> tryBuild Nothing pool
-    Just scheduler -> inLine scheduler $ \ticket -> tryBuild (Just ticket) pool
+  tryBuild pool
 
 data HookOutcome = BuildLocally | BuildRemotely
+
+-- | CONFIG for the job which holds TICKET.
+withTicket :: Ticket -> ServerConfig -> ServerConfig
+withTicket ticket config = config { configTicket = Just ticket }
+
+-- | Give back a slot the job waited for, when it turns out not to use it now.
+dropSlot :: Maybe ServerConfig -> IO ()
+dropSlot config = forM_ config $ \server ->
+  forM_ ((,) <$> configSharedScheduler server <*> configTicket server) (uncurry dropTicket)
 
 acquireHook :: Settings -> HookPool -> IO Hook
 acquireHook settings (state, program) = do
@@ -1368,13 +1382,14 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
       -- The daemon's limit on substituters is their own, so that a fetch never
       -- waits for another client's build.  Whether this request's fetches count
       -- among its jobs is the request's scheduler's affair.
-      raiseDownloadLimit scheduler (settingInt "build-max-download-jobs" 1 settings)
-      inLine scheduler $ \ticket ->
-        substitute (withSlot scheduler ticket DownloadPool False)
+      -- A caller which is not a job of its own has no ticket to bring.
+      ticket <- maybe newTicket pure (configTicket config)
+      substitute (withSlot scheduler ticket DownloadPool False)
   where
     -- The slot is taken only past the validity recheck, where the substituter
-    -- actually starts, and released on every exit.  One who finds none leaves
-    -- the output lock and waits holding nothing.
+    -- actually starts, and released on every exit.  One who finds none throws
+    -- 'NoSlotFree' and leaves the output lock: its job waits in the daemon's
+    -- line and begins again.
     substitute holdingSlot =
       traceHolding trace (HeldLock (path <> ".lock")) $ withPathLock path $ do
           validNow <- isValidPath store path
