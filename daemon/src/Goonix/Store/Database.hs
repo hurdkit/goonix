@@ -375,7 +375,9 @@ withStatement database sql = bracket (prepare database sql) closeStatement
 
 bindValues :: Database -> Statement -> [Value] -> IO ()
 bindValues database statement values = do
-  check database =<< c_reset (statementPtr statement)
+  -- What sqlite3_reset returns is the failure of the step before it, which
+  -- was told then; the statement is reset in any case.
+  _ <- c_reset (statementPtr statement)
   check database =<< c_clear_bindings (statementPtr statement)
   mapM_ bind (zip [1..] values)
   where

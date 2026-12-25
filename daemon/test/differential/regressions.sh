@@ -104,6 +104,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run reference-scan bash "$here/reference-scan.sh" "$root"
   run nar-read bash "$here/nar-read.sh" "$root"
   run sqlite-contention bash "$here/sqlite-contention.sh" "$root"
+  run database-busy bash "$root/daemon/test/database-busy.sh" "$root"
   run socket-idle bash "$here/socket-idle.sh" "$root"
   run closed-connection bash "$here/closed-connection.sh" "$root"
   run hook-reader bash "$here/hook-reader.sh" "$root"
