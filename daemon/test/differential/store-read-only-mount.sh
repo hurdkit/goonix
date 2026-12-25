@@ -37,11 +37,15 @@
 # that killing a build user's processes reaches no other job's builders.
 #
 # Usage: store-read-only-mount.sh [DAEMON] [WORK]
-# DAEMON defaults to the daemon of this tree.  WORK (default
-# /tmp/goonix-store-read-only-mount) is removed and created again; the build
-# users must be able to reach it, so it must not be under a home directory
-# that others cannot enter.  For a Haskell daemon outside the tree, set
-# GUIX_SANDBOX to its sandbox helper.
+# DAEMON defaults to the daemon of this tree.  WORK is removed and created
+# again and then kept; without it the test works in a new directory under /tmp,
+# which it removes when every case passed, so that runs do not share one.  The
+# build users must be able to reach WORK, so it must not be under a home
+# directory that others cannot enter.  For a Haskell daemon outside the tree,
+# set GUIX_SANDBOX to its sandbox helper.
+#
+# Where the namespaces cannot be had (GNU/Hurd, no subordinate IDs, user
+# namespaces or their mounts refused) it says SKIP and ends with status 77.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 here=$root/daemon/test/differential
@@ -80,13 +84,19 @@ fetch_bootstrap() { # DAEMON DIRECTORY
   fi
 }
 
+skip() { # REASON
+  echo "SKIP: store-read-only-mount ($1)"
+  exit 77
+}
+
 # --- outside: check what the namespaces need, then enter them ---
 outside() {
   . "$root/daemon/test/lib.sh"
-  local daemon work user uid gid subuid subgid
+  local daemon work user uid gid subuid subgid made= status=0
+  if test "$(uname -s)" = GNU; then
+    skip 'no user and mount namespaces on GNU/Hurd'
+  fi
   daemon=$(readlink -f "${1:-${GOONIX_TEST_DAEMON:-$root/guix-daemon}}")
-  work=${2:-/tmp/goonix-store-read-only-mount}
-  case "$work" in /*) ;; *) work=$PWD/$work ;; esac
   test -x "$daemon" || { echo "cannot run: no daemon at $daemon" >&2; exit 2; }
   test -x "$root/pre-inst-env" || { echo "cannot run: the tree is not built" >&2; exit 2; }
   user=$(id -un) uid=$(id -u) gid=$(id -g)
@@ -97,19 +107,49 @@ outside() {
   }
   subuid=$(range /etc/subuid "$uid") subgid=$(range /etc/subgid "$uid")
   if test -z "$subuid" || test -z "$subgid"; then
-    echo "cannot run: no subordinate ID range of at least 30003 for $user in /etc/subuid and /etc/subgid" >&2
-    exit 2
+    skip "no subordinate ID range of at least 30003 for $user in /etc/subuid and /etc/subgid"
   fi
   if test -d /run/wrappers/bin; then PATH=/run/wrappers/bin:$PATH; fi
   export PATH GUILE_AUTO_COMPILE=0
   GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-600}
   export GOONIX_TEST_TIMEOUT
+  local namespaces=(unshare --user
+    --map-users=0:"$uid":1 --map-users=1:"$subuid"
+    --map-groups=0:"$gid":1 --map-groups=1:"$subgid"
+    --mount)
+  # What the cases below do of this, tried on an empty directory.
+  local probe
+  probe=$(mktemp -d /tmp/goonix-store-read-only-probe.XXXXXX)
+  # shellcheck disable=SC2016
+  if ! "${namespaces[@]}" --pid --fork --mount-proc -- sh -c \
+       'mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" &&
+        unshare --user --map-user=1000 --map-group=1000 -- true' probe "$probe" \
+       > /dev/null 2>&1; then
+    rmdir "$probe"
+    skip 'user namespaces with build users and mounts of their own are not to be had here'
+  fi
+  rmdir "$probe"
+  if test -n "${2:-}"; then
+    work=$2
+    case "$work" in /*) ;; *) work=$PWD/$work ;; esac
+  else
+    made=$(mktemp -d /tmp/goonix-store-read-only-mount.XXXXXX)
+    chmod 755 "$made"
+    work=$made/work
+  fi
   mkdir -p "$work"
   fetch_bootstrap "$daemon" "$work/bootstrap"
-  goonix_run_capped unshare --user \
-    --map-users=0:"$uid":1 --map-users=1:"$subuid" \
-    --map-groups=0:"$gid":1 --map-groups=1:"$subgid" \
-    --mount -- bash "$self" --namespace "$daemon" "$work"
+  goonix_run_capped "${namespaces[@]}" -- bash "$self" --namespace "$daemon" "$work" ||
+    status=$?
+  if test -n "$made"; then
+    if test "$status" -eq 0; then
+      chmod -R u+rwX "$made"
+      rm -rf "$made"
+    else
+      echo "left for inspection: $work" >&2
+    fi
+  fi
+  exit "$status"
 }
 
 # --- root of the user namespace, in its own mount namespace ---

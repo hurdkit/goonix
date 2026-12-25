@@ -48,6 +48,9 @@
 #   - dedup-settings.sh: registration-time deduplication honours
 #     build-deduplicate (compiles Writing/Files against a temp store; FAILS
 #     when identical files are linked despite the setting being off).
+#   - store-read-only-mount.sh: a daemon whose store is a read-only mount
+#     starts and writes to it (compiles nothing; needs user namespaces with
+#     subordinate IDs, and is skipped without).
 #   - gate-file-slot.sh: after a rebuild, a CXX run of daemon/test/gate-file.sh
 #     followed by an HS run must test the Haskell daemon just built.  The CXX
 #     run put the Haskell daemon back from a slot only HS runs filled: FAILS
@@ -72,15 +75,16 @@ if test -n "${GOONIX_ONE_TEST_FILE-}"; then
   exit 0
 fi
 rc=0
-run() { # name script...
-  local name=$1; shift
+run() { # name script...; a script ends with 77 where it cannot run
+  local name=$1 status=0; shift
   echo "=== regression: $name ==="
-  if "$@"; then
-    echo "PASS: $name"
-  else
-    echo "FAIL: $name"
-    rc=1
-  fi
+  "$@" || status=$?
+  case $status in
+    0) echo "PASS: $name" ;;
+    77) echo "SKIP: $name" ;;
+    *) echo "FAIL: $name"
+       rc=1 ;;
+  esac
 }
 run cabal-modules bash "$here/cabal-modules.sh" "$root"
 run builder-fd-hygiene bash "$root/daemon/test/builder-fd-hygiene.sh" "$root"
@@ -150,6 +154,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run daemon-options bash "$here/daemon-options.sh" "$root/.scratch/daemon-options" "$root/guix-daemon"
   run collector-inuse bash "$here/collector-inuse.sh" "$root/guix-daemon"
   run read-only bash "$here/read-only.sh"
+  run store-read-only-mount bash "$here/store-read-only-mount.sh" "$root/guix-daemon"
   run transports bash "$here/transports.sh"
   run optimise-probe bash "$here/fresh-store.sh" "$here/optimise-probe.scm"
 else
