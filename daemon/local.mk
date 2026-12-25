@@ -137,6 +137,15 @@ EXTRA_DIST += \
   daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \
   daemon/test/wanted-outputs-substituter.scm \
+  daemon/test/engine-disconnect.scm daemon/test/engine-disconnect.sh \
+  daemon/test/engine-disconnect-completed.scm daemon/test/engine-disconnect-owner.scm \
+  daemon/test/engine-disconnect-retry.scm daemon/test/engine-disconnect-waiter.scm \
+  daemon/test/engine-downloads.scm daemon/test/engine-downloads.sh \
+  daemon/test/engine-goal-failure.scm daemon/test/engine-goal-failure.sh \
+  daemon/test/engine-goal-mode.scm daemon/test/engine-goal-mode.sh \
+  daemon/test/engine-no-jobs.scm daemon/test/engine-no-jobs.sh \
+  daemon/test/engine-scheduler.scm daemon/test/engine-scheduler.sh \
+  daemon/test/engine-semantics.scm daemon/test/engine-semantics.sh \
   daemon/test/wanted-outputs-runtime.hs daemon/test/wanted-outputs-runtime.sh \
   daemon/test/build-leftovers.scm daemon/test/build-leftovers.sh \
   daemon/test/build-log-close.scm daemon/test/build-log-close.sh \
