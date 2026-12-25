@@ -107,6 +107,7 @@ EXTRA_DIST += \
   daemon/src/Goonix/Store/Settings.hs daemon/src/Goonix/Store/Server.hs \
   daemon/src/Goonix/Store/Config.hs daemon/src/Goonix/Store/Socket.hs \
   daemon/src/Goonix/Store/GuixProgram.hs \
+  daemon/src/Goonix/Store/Open.hs \
   daemon/src/Goonix/Store/Substitute.hs daemon/src/Goonix/Store/Archive.hs daemon/src/Goonix/Build/Engine.hs daemon/src/Goonix/Build/Offload.hs daemon/src/Goonix/Build/Scheduler.hs daemon/src/Goonix/Build/Shared.hs daemon/src/Goonix/Build/Wait.hs daemon/cbits/sockets.c daemon/cbits/files.c daemon/cbits/hurd.c \
   daemon/test/hurd-build-processes.c daemon/test/hurd-build-processes.sh \
   daemon/src/Goonix/Store/Path.hs daemon/src/Goonix/Store/Derivation.hs \
@@ -293,6 +294,7 @@ EXTRA_DIST += \
   daemon/test/sandbox-synthetic-gid.sh daemon/test/sandbox-synthetic-gid.scm \
   daemon/test/fixed-output-mismatch.sh daemon/test/fixed-output-mismatch.scm \
   daemon/test/fixed-output-plain.sh daemon/test/fixed-output-plain.scm \
+  daemon/test/ca-temporary.sh daemon/test/ca-temporary.scm \
   daemon/test/platform-mismatch.sh daemon/test/platform-mismatch.scm \
   daemon/test/platform-mismatch-hook.sh \
   daemon/test/fixed-output-network.sh daemon/test/fixed-output-network.scm \

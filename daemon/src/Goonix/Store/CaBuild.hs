@@ -24,7 +24,7 @@ module Goonix.Store.CaBuild
   , isStorePathStrict
   ) where
 
-import Control.Exception (bracket, catch, throwIO, onException, SomeException)
+import Control.Exception (catch, throwIO, onException, SomeException)
 import Control.Monad (forM, forM_, unless, when, foldM)
 import Data.Bits ((.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -52,7 +52,8 @@ import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr, minusPtr)
 import System.IO.Unsafe (unsafePerformIO)
-import System.IO (IOMode (..), withBinaryFile, openBinaryFile, hClose)
+import System.IO (IOMode (..), withBinaryFile, hFlush)
+import Goonix.Store.Open (pathExists, withFileForReading, withNewFile)
 
 caError :: String -> IO a
 caError message = throwIO (userError message)
@@ -222,7 +223,7 @@ rewriteRegularFile path from to mode = do
   original <- Files.fileMode <$> Files.getSymbolicLinkStatus path
   when (original .&. 0o400 == 0) (Files.setFileMode path ((original .&. 0o7777) .|. 0o400))
   let temporary = path <> ".goonix-rewrite"
-  exists <- Files.fileExist temporary
+  exists <- pathExists temporary
   when exists (caError ("CA temporary file `" ++ C.unpack temporary ++ "' already exists"))
   let keep = B.length from * 4 - 1
       -- The emit point: hold back only a WHOLE match of FROM that straddles it.
@@ -259,10 +260,12 @@ rewriteRegularFile path from to mode = do
       -- failure (cancelled only after the rename succeeds), so a rejected
       -- output does not leave a .goonix-rewrite that poisons the next build.
       removeTemporary = do
-        present <- Files.fileExist temporary
+        present <- pathExists temporary
         when present (Files.removeLink temporary)
-  (bracket (openBinaryFile (C.unpack path) ReadMode) (hClose) $ \input ->
-    bracket (openBinaryFile (C.unpack temporary) WriteMode) (\output -> hClose output) $ \output -> do
+  -- As C++: the temporary is a file which this call creates, and neither it
+  -- nor the original is reached through a link.
+  (withFileForReading path $ \input ->
+    withNewFile temporary 0o600 $ \output descriptor -> do
       let loop pending consumed = do
             chunk <- B.hGetSome input (128 * 1024)
             if B.null chunk
@@ -272,9 +275,10 @@ rewriteRegularFile path from to mode = do
                     count = process combined
                 rewriteChunk combined count consumed >>= B.hPut output
                 loop (B.drop count combined) (consumed + count)
-      loop B.empty 0)
+      loop B.empty 0
+      hFlush output
+      Files.setFdMode descriptor (mode .&. 0o7777))
     `onException` removeTemporary
-  Files.setFileMode temporary mode
   restoreMtime temporary False
   Files.rename temporary path
 
@@ -318,7 +322,7 @@ rewriteTree path from to = go path 0 True
                 when insideOutput (Files.setFileMode parentPath 0o700)
                 (do
                   let replacement = current <> ".goonix-new-link"
-                  replacementExists <- Files.fileExist replacement
+                  replacementExists <- pathExists replacement
                   when replacementExists (caError ("CA temporary symlink `" ++ C.unpack replacement ++ "' already exists"))
                   Files.createSymbolicLink target' replacement
                   Files.rename replacement current

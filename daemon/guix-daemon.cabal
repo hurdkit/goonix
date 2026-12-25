@@ -23,6 +23,7 @@ library
         Goonix.Store.Derivation
         Goonix.Store.Hash
         Goonix.Store.Nar
+        Goonix.Store.Open
         Goonix.Store.Path
         Goonix.Store.ReadOnly
         Goonix.Store.References
