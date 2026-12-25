@@ -25,7 +25,7 @@
 
 (define failures 0)
 
-(define (check what drv mode)
+(define (expect-built what drv mode)
   (let* ((failure #f)
          (output
           (call-with-output-string
@@ -41,9 +41,9 @@
             (or failure "built"))))
 
 (define plain (link-output "plain" 'input))
-(check "a dangling link as an output" plain (build-mode normal))
-(check "the same, checked" plain (build-mode check))
-(check "a dangling link as a content-addressed output"
+(expect-built "a dangling link as an output" plain (build-mode normal))
+(expect-built "the same, checked" plain (build-mode check))
+(expect-built "a dangling link as a content-addressed output"
        (link-output "addressed" 'content) (build-mode normal))
 
 (close-connection store)

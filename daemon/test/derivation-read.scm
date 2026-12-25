@@ -15,19 +15,25 @@
 
 (define failures 0)
 
-;; The request THUNK makes of the daemon is refused.
-(define (check what thunk)
+;; The request THUNK makes of the daemon is refused, naming NAMED, and the
+;; daemon goes on: another client is answered.  A daemon which ends the
+;; connection instead has not refused.
+(define (check what named thunk)
   (let* ((failure #f)
          (answer (guard (c ((store-protocol-error? c)
                             (set! failure (store-protocol-error-message c))
-                            #f))
+                            #f)
+                           (#t 'no-answer))
                    (thunk)))
          (alive? (false-if-exception
                   (let ((other (connect)))
-                    (valid-path? other (%store-prefix))
+                    (valid-path? other
+                                 (string-append
+                                  (%store-prefix)
+                                  "/00000000000000000000000000000000-x"))
                     (close-connection other)
                     #t)))
-         (ok? (and failure alive?)))
+         (ok? (and failure (string-contains failure named) alive? #t)))
     (unless ok?
       (set! failures (+ failures 1)))
     (format #t "~a ~a: ~a~a~%" (if ok? "PASS" "FAIL") what
@@ -45,13 +51,13 @@
   (lambda (port)
     (display (call-with-input-file (derivation-file-name made) get-string-all)
              port)))
-(check "the output of a derivation which is not valid"
+(check "the output of a derivation which is not valid" "made.drv"
        (lambda () (query-realised-output/direct store unregistered "out")))
 
 ;; Last: a daemon which reads this without end does not come back.
 (define endless (string-append fixture "/endless"))
 (symlink "/dev/zero" endless)
-(check "a derivation which names an endless device"
+(check "a derivation which names an endless device" "endless.drv"
        (lambda () (add-to-store store "endless.drv" #t "sha256" endless)))
 
 (false-if-exception (close-connection store))
