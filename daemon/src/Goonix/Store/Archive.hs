@@ -98,6 +98,9 @@ importPaths settings store addRoot input = do
   unless (B.null rest) (throwIO (storeError "trailing archive bytes"))
   pure paths
 
+truncatedArchive :: StoreError
+truncatedArchive = storeError "truncated archive"
+
 -- | Import the items that READMORE gives.  ADDROOT makes a path a temporary
 -- root of the caller's before the store is looked at for it.
 importPathsFrom :: Settings -> Store -> (ByteString -> IO ()) -> IO ByteString -> IO ([ByteString], ByteString)
@@ -111,7 +114,7 @@ importPathsFrom settings store addRoot readMore = do
                   then pure (B.concat (bytes : reverse extra))
                   else do
                     more <- readMore
-                    when (B.null more) (throwIO (storeError "truncated archive"))
+                    when (B.null more) (throwIO truncatedArchive)
                     collect (more : extra) (buffered + B.length more)
           in collect [] (B.length bytes)
       consume count = do
@@ -222,11 +225,16 @@ readString consume integer = do
 
 readNar :: Consume -> ReadString -> IO (ByteString, Nar)
 readNar consume string = do
-  header <- string
-  when (header /= "nix-archive-1") (throwIO (storeError "invalid NAR header"))
+  -- C++ parseDump: whatever is wrong with the first string, this is what it
+  -- says.  The end of the input is not the string's fault.
+  header <- string `catch` \(failure :: StoreError) ->
+    if failure == truncatedArchive then throwIO failure else notAnArchive
+  when (header /= "nix-archive-1") notAnArchive
   (node, tree) <- readNode 256
   pure (encodeString header <> node, tree)
   where
+    notAnArchive :: IO a
+    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
     tagged tag = do
       value <- string
       when (value /= tag) (throwIO (storeError ("invalid NAR tag: " ++ C.unpack value)))

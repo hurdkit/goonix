@@ -58,10 +58,13 @@ encodeNar nar = L.toStrict (Builder.toLazyByteString (str "nix-archive-1" <> nod
 
 decodeNar :: ByteString -> Either String Nar
 decodeNar input = do
-  (version, p) <- takeString input
-  if version /= "nix-archive-1" then Left "not a NAR" else do
-    (nar, rest) <- parseNode 256 p
-    if B.null rest then Right nar else Left "trailing NAR bytes"
+  -- C++ parseDump: whatever is wrong with the first string, this is what it
+  -- says.
+  p <- case takeString input of
+    Right ("nix-archive-1", p) -> Right p
+    _ -> Left "bad archive: input doesn't look like a normalized archive"
+  (nar, rest) <- parseNode 256 p
+  if B.null rest then Right nar else Left "trailing NAR bytes"
   where
     parseNode depth bytes
       | depth <= 0 = Left "nar directory nesting limit reached"
@@ -124,6 +127,8 @@ takeString input = do
 takeInt :: ByteString -> Either String (Int, ByteString)
 takeInt input
   | B.length input < 8 = Left "truncated NAR integer"
+  -- C++ readInt.
+  | B.any (/= 0) (B.take 4 (B.drop 4 input)) = Left "implementation cannot deal with > 32-bit integers"
   | otherwise = Right (fromIntegral (littleWord32 (B.take 4 input)), B.drop 8 input)
 
 takeWord64 :: ByteString -> Either String (Word64, ByteString)

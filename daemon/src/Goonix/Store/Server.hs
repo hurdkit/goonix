@@ -1029,18 +1029,28 @@ readStringSocket :: Socket -> IO ByteString
 readStringSocket client = beforeWork $ do
   size <- fromIntegral <$> readIntSocket client
   when (size > 64 * 1024 * 1024) (throwIO (StoreError "wire string is too large" 1))
-  let padded = size + paddingLength size
-  contents <- readExactly client padded
+  readPadded client size
+
+-- | Read SIZE bytes and their padding, which C++ readPadding takes only as
+-- zeros.
+readPadded :: Socket -> Int -> IO ByteString
+readPadded client size = do
+  contents <- readExactly client (size + paddingLength size)
+  when (B.any (/= 0) (B.drop size contents)) (throwIO (StoreError "non-zero padding" 1))
   pure (B.take size contents)
 
 readNarSocket :: Socket -> IO ByteString
 readNarSocket client = beforeWork $ do
-  version <- readWireStringRaw
+  -- C++ parseDump: whatever is wrong with the first string, its length
+  -- included, this is what it says.
+  version <- readWireStringRaw `catch` \(_ :: StoreError) -> notAnArchive
   when (B.length version < 16 || B.take 8 version /= encodeInt 13 || B.take 13 (B.drop 8 version) /= "nix-archive-1")
-    (throwIO (storeError "invalid NAR header"))
+    notAnArchive
   node <- readNarNode
   pure (version <> node)
   where
+    notAnArchive :: IO a
+    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
     readNarNode = do
       open <- readWireStringRaw
       typeTag <- readWireStringRaw
@@ -1087,9 +1097,10 @@ readNarSocket client = beforeWork $ do
         close <- readWireStringRaw
         rest <- readDirectoryEntries
         pure (tag <> open <> nameTag <> name <> nodeTag <> child <> close <> rest)
+    -- The padding is looked at where the archive is decoded.
     readWireStringRaw = do
       lenBytes <- readExactly client 8
-      let len = either (const 0) fromIntegral (decodeInt lenBytes) :: Int
+      len <- either (\message -> throwIO (StoreError message 1)) (pure . fromIntegral) (decodeInt lenBytes)
       bytes <- readExactly client (len + paddingLength len)
       pure (lenBytes <> bytes)
     wireValue bytes = B.take (either (const 0) fromIntegral (decodeInt (B.take 8 bytes))) (B.drop 8 bytes)
@@ -1101,8 +1112,7 @@ readArchiveChunk client = beforeWork $ do
   len <- case decodeInt lenBytes of
     Left message -> throwIO (StoreError message 1)
     Right value -> pure (fromIntegral value)
-  bytes <- readExactly client (len + paddingLength len)
-  pure (B.take len bytes)
+  readPadded client len
 
 -- | C++ readStorePaths and parseDrvPathWithOutputs (derivations.cc): an item of
 -- a build request is a store path, or a derivation, '!' and the outputs wanted
