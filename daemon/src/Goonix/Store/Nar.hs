@@ -17,9 +17,10 @@ module Goonix.Store.Nar
 import Control.Exception (IOException, bracket, throwIO, try)
 import Data.Bits ((.&.))
 import GHC.IO.Exception (IOErrorType (EOF), ioe_type)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as C
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as L
 import Data.IORef (modifyIORef', newIORef, readIORef)
@@ -232,7 +233,7 @@ dumpNarToHandle path emit = do
               emitString send "contents"
               let size = narFileSize status
               emitWord64 send size
-              sendFileContents p send
+              sendFileContents p size send
               send (B.replicate (padding (fromIntegral size)) 0)
             else throwIO (userError "unsupported file type")
       emitString send ")"
@@ -255,15 +256,23 @@ emitWord64 send n = send (L.toStrict (Builder.toLazyByteString (Builder.word64LE
 encodeInt :: Int -> ByteString
 encodeInt n = L.toStrict (Builder.toLazyByteString (Builder.word32LE (fromIntegral n) <> Builder.word32LE 0))
 
-sendFileContents :: RawFilePath -> (ByteString -> IO ()) -> IO ()
-sendFileContents path send = bracket (openFd path ReadOnly defaultFileFlags) closeFd $ \fd -> do
-  let loop = do
-        result <- try (fdRead fd 1048576)
+-- | The contents of a file of SIZE bytes, as dumpContents of the C++ daemon
+-- sends them: as many bytes as the size which the archive has declared, and a
+-- failure where there are fewer.  A read takes a buffer of what is still to
+-- come, a mebibyte at most: most files of a store are far smaller than that.
+sendFileContents :: RawFilePath -> Word64 -> (ByteString -> IO ()) -> IO ()
+sendFileContents path size send = bracket (openFd path ReadOnly defaultFileFlags) closeFd $ \fd -> do
+  let short = throwIO (userError
+        ("unexpected end-of-file reading `" ++ C.unpack path ++ "'"))
+      loop left = when (left > 0) $ do
+        result <- try (fdRead fd (fromIntegral (min left 1048576)))
         case result of
-          Left e | ioe_type e == EOF -> pure ()
+          Left e | ioe_type e == EOF -> short
                  | otherwise -> throwIO (e :: IOException)
-          Right chunk -> unless (B.null chunk) (send chunk >> loop)
-  loop
+          Right chunk
+            | B.null chunk -> short
+            | otherwise -> send chunk >> loop (left - fromIntegral (B.length chunk))
+  loop size
 
 directoryEntries :: RawFilePath -> IO [RawFilePath]
 directoryEntries path = bracket (openDirStream path) closeDirStream $ \stream -> do

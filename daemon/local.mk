@@ -219,6 +219,7 @@ EXTRA_DIST += \
   daemon/test/differential/builtin-ci.sh daemon/test/differential/builtin-ci.scm \
   daemon/test/differential/regressions.sh \
   daemon/test/differential/reference-scan.sh daemon/test/differential/reference-scan.hs \
+  daemon/test/differential/nar-read.sh daemon/test/differential/nar-read.hs \
   daemon/test/differential/cabal-modules.sh \
   daemon/test/differential/dedup-overflow.sh daemon/test/differential/dedup-overflow-test.c \
   daemon/test/differential/dedup-linkcount-test.c \
