@@ -97,6 +97,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run hook-reader bash "$here/hook-reader.sh" "$root"
   run child-wait bash "$here/child-wait.sh" "$root"
   run runtime-cancellation bash "$root/daemon/test/runtime-cancellation.sh" "$root"
+  run temporary-roots-read bash "$root/daemon/test/temporary-roots-read.sh" "$root"
   run wanted-outputs-runtime bash "$root/daemon/test/wanted-outputs-runtime.sh" "$root"
   run wanted-outputs bash "$root/daemon/test/wanted-outputs.sh"
   run log-lines bash "$root/daemon/test/log-lines.sh"

@@ -619,17 +619,20 @@ withTemporaryRootsExcept requester directory action = do
           pure (roots ++ temporary)
 
 readTemporaryRootFile :: Fd -> IO [ByteString]
-readTemporaryRootFile (Fd fd) = filter (not . B.null) . B.split 0 . B.concat . reverse <$> readChunks 0 []
+readTemporaryRootFile (Fd fd) = allocaBytes size $ \buffer -> do
+  -- A chunk is copied out of the buffer while the buffer is still allocated:
+  -- after that the collector may give its memory to somebody else, and the
+  -- names read would not be those of the file.
+  let readChunks offset acc = do
+        count <- c_read fd buffer (fromIntegral size) offset
+        if count < 0 then errnoIO "cannot read temporary roots file"
+          else if count == 0 then pure (filter (not . B.null) (B.split 0 (B.concat (reverse acc))))
+            else do
+              bytes <- B.packCStringLen (castPtr buffer, count)
+              readChunks (offset + fromIntegral count) (bytes : acc)
+  readChunks 0 []
   where
-    readChunks offset acc = do
-      (buffer, count) <- allocaBytes 65536 $ \buffer -> do
-        count <- c_read fd buffer 65536 offset
-        pure (buffer, count)
-      if count < 0 then errnoIO "cannot read temporary roots file"
-        else if count == 0 then pure acc
-          else do
-            bytes <- B.packCStringLen (castPtr buffer, count)
-            readChunks (offset + fromIntegral count) (bytes : acc)
+    size = 65536 :: Int
 
 appendTempRoot :: Fd -> RawFilePath -> IO ()
 readLock :: Fd -> IO ()
