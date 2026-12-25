@@ -1427,14 +1427,15 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   forM_ (redirected ++ map (besidePath (storeDirectory store) "copy") redirected) $ \path ->
     atExit $ unlessLeft processesLeft $
       withWritableStore (storeDirectory store) (deleteUnregistered store path)
-  forM_ buildUser $ \user ->
-    Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
   -- C++ startBuilder: a derivation it cannot start as asked is rejected for
-  -- good (BuildError, InputRejected).
+  -- good (BuildError, InputRejected).  As there, the reference graphs are
+  -- written before the directory is handed to the build user.
   prepareReferenceGraphs store work drv `catch` \(StoreError message _) -> do
     traceError trace message
     traceFailed trace drvPath ("0 " ++ C.unpack message)
     throwIO (GoalFailure message True False)
+  forM_ buildUser $ \user ->
+    Files.setOwnerAndGroup work (fromIntegral (buildUserUid user)) (fromIntegral (buildUserGid user))
   -- goonix: materialise the embedded builder files (__files) into the build
   -- directory and point $NIX_BUILD_TOP/<name> arguments at the HOST work path
   -- (C++ materialiseGoonixFiles uses tmpDirInSandbox, which equals tmpDir when
