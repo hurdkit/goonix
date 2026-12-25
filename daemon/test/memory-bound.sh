@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The daemon's peak memory does not grow with the size of what it registers.
 # Each case is a registration of 256 MiB by a daemon of its own, whose peak is
-# held against a bound well below what holding the whole of it takes.  The
-# client is memory-bound.scm, which also checks the registered hash and size.
+# held against a bound.  What a build made is read in pieces: a bound well
+# below its size.  What a client uploads the daemon holds once, as the C++ one
+# does: a bound of three times its size.  The client is memory-bound.scm, which
+# also checks the registered hash and size.
 #
 # Usage: memory-bound.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree).
@@ -34,7 +36,7 @@ clear_away() { # DIRECTORY
 }
 
 # A case and its bound in MiB.
-cases='resolved:192 ca-file:192 ca-tree:192'
+cases='resolved:192 ca-file:192 ca-tree:192 upload-file:768 upload-tree:768'
 
 clear_away "$work"
 mkdir -p "$work"

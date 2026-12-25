@@ -31,7 +31,7 @@ import Data.Either (isRight)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef, modifyIORef')
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -1195,64 +1195,83 @@ readPadded client size = do
   when (B.any (/= 0) (B.drop size contents)) (throwIO (StoreError "non-zero padding" 1))
   pure (B.take size contents)
 
+-- | The archive which a client uploads, checked as it is read.  What has been
+-- read is kept in pieces and joined once at the end: joining each node to
+-- those around it copied the archive over and over, a directory's entries each
+-- time with all which follow.
 readNarSocket :: Socket -> IO ByteString
 readNarSocket client = beforeWork $ do
+  pieces <- newIORef []
+  let emit piece = modifyIORef' pieces (piece :)
+      -- The contents of a file, as they come.
+      emitExactly size
+        | size < 0 = throwIO (StoreError "negative read size" 1)
+        | size == 0 = pure ()
+        | otherwise = do
+            chunk <- readSocket client (min size 65536)
+            if B.null chunk then throwIO (userError "unexpected end-of-file")
+              else emit chunk >> emitExactly (size - B.length chunk)
+      readNarNode = do
+        open <- readWireStringRaw
+        typeTag <- readWireStringRaw
+        kind <- readWireStringRaw
+        when (B.take 8 open /= encodeInt 1 || B.take 8 typeTag /= encodeInt 4 || B.take 8 kind /= encodeInt (fromIntegral (B.length (wireValue kind)) :: Word32))
+          (throwIO (storeError "invalid NAR node"))
+        mapM_ emit [open, typeTag, kind]
+        case wireValue kind of
+          "regular" -> do
+            first <- readWireStringRaw
+            tag <- if wireValue first == "executable"
+              then do
+                empty <- readWireStringRaw
+                when (not (B.null (wireValue empty))) (throwIO (storeError "non-empty executable marker"))
+                next <- readWireStringRaw
+                mapM_ emit [first, empty]
+                pure next
+              else pure first
+            when (wireValue tag /= "contents") (throwIO (storeError "invalid NAR contents"))
+            emit tag
+            lenBytes <- readExactly client 8
+            let len = either (const 0) fromIntegral (decodeWord64 lenBytes) :: Int
+            emit lenBytes
+            emitExactly (len + paddingLength len)
+            close <- readWireStringRaw
+            when (wireValue close /= ")") (throwIO (storeError "missing regular close"))
+            emit close
+          "symlink" -> do
+            tag <- readWireStringRaw
+            target <- readWireStringRaw
+            close <- readWireStringRaw
+            when (wireValue tag /= "target" || wireValue close /= ")") (throwIO (storeError "invalid symlink"))
+            mapM_ emit [tag, target, close]
+          "directory" -> readDirectoryEntries
+          _ -> throwIO (storeError "unknown NAR node type")
+      readDirectoryEntries = do
+        tag <- readWireStringRaw
+        emit tag
+        unless (wireValue tag == ")") $ do
+          open <- readWireStringRaw
+          nameTag <- readWireStringRaw
+          name <- readWireStringRaw
+          nodeTag <- readWireStringRaw
+          when (wireValue tag /= "entry" || wireValue open /= "(" || wireValue nameTag /= "name" || wireValue nodeTag /= "node")
+            (throwIO (storeError "invalid directory entry"))
+          mapM_ emit [open, nameTag, name, nodeTag]
+          readNarNode
+          close <- readWireStringRaw
+          emit close
+          readDirectoryEntries
   -- C++ parseDump: whatever is wrong with the first string, its length
   -- included, this is what it says.
   version <- readWireStringRaw `catch` \(_ :: StoreError) -> notAnArchive
   when (B.length version < 16 || B.take 8 version /= encodeInt 13 || B.take 13 (B.drop 8 version) /= "nix-archive-1")
     notAnArchive
-  node <- readNarNode
-  pure (version <> node)
+  emit version
+  readNarNode
+  B.concat . reverse <$> readIORef pieces
   where
     notAnArchive :: IO a
     notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
-    readNarNode = do
-      open <- readWireStringRaw
-      typeTag <- readWireStringRaw
-      kind <- readWireStringRaw
-      when (B.take 8 open /= encodeInt 1 || B.take 8 typeTag /= encodeInt 4 || B.take 8 kind /= encodeInt (fromIntegral (B.length (wireValue kind)) :: Word32))
-        (throwIO (storeError "invalid NAR node"))
-      case wireValue kind of
-        "regular" -> do
-          first <- readWireStringRaw
-          (executable, tag) <- if wireValue first == "executable"
-            then do
-              empty <- readWireStringRaw
-              when (not (B.null (wireValue empty))) (throwIO (storeError "non-empty executable marker"))
-              next <- readWireStringRaw
-              pure (first <> empty, next)
-            else pure (B.empty, first)
-          when (wireValue tag /= "contents") (throwIO (storeError "invalid NAR contents"))
-          lenBytes <- readExactly client 8
-          let len = either (const 0) fromIntegral (decodeWord64 lenBytes) :: Int
-          contents <- readExactly client (len + paddingLength len)
-          close <- readWireStringRaw
-          when (wireValue close /= ")") (throwIO (storeError "missing regular close"))
-          pure (open <> typeTag <> kind <> executable <> tag <> lenBytes <> contents <> close)
-        "symlink" -> do
-          tag <- readWireStringRaw
-          target <- readWireStringRaw
-          close <- readWireStringRaw
-          when (wireValue tag /= "target" || wireValue close /= ")") (throwIO (storeError "invalid symlink"))
-          pure (open <> typeTag <> kind <> tag <> target <> close)
-        "directory" -> do
-          entries <- readDirectoryEntries
-          pure (open <> typeTag <> kind <> entries)
-        _ -> throwIO (storeError "unknown NAR node type")
-    readDirectoryEntries = do
-      tag <- readWireStringRaw
-      if wireValue tag == ")" then pure tag else do
-        open <- readWireStringRaw
-        nameTag <- readWireStringRaw
-        name <- readWireStringRaw
-        nodeTag <- readWireStringRaw
-        when (wireValue tag /= "entry" || wireValue open /= "(" || wireValue nameTag /= "name" || wireValue nodeTag /= "node")
-          (throwIO (storeError "invalid directory entry"))
-        child <- readNarNode
-        close <- readWireStringRaw
-        rest <- readDirectoryEntries
-        pure (tag <> open <> nameTag <> name <> nodeTag <> child <> close <> rest)
     -- The padding is looked at where the archive is decoded.
     readWireStringRaw = do
       lenBytes <- readExactly client 8
