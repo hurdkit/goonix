@@ -12,6 +12,7 @@ module Goonix.Store.Substitute
   ) where
 
 import Control.Exception (SomeException, bracket, catch, throwIO, finally)
+import System.IO.Error (isEOFError)
 import Control.Concurrent.STM (atomically, orElse)
 import Control.Monad (unless)
 import GHC.Conc (threadWaitReadSTM)
@@ -49,6 +50,7 @@ data Agent = Agent
   , agentReplyFd :: !Fd
   , agentLogFd :: !Fd
   , agentPid :: !ProcessID
+  , agentProgram :: !ByteString
   , agentEmit :: !(ByteString -> IO ())
   }
 
@@ -73,7 +75,7 @@ withAgent config settings argument emit action = bracket start stop action
       input <- fdToHandle inputWrite
       output <- fdToHandle replyRead
       logOutput <- fdToHandle logRead
-      pure (Agent input output logOutput replyRead logRead pid emit)
+      pure (Agent input output logOutput replyRead logRead pid (configGuixProgram config) emit)
     stop agent = do
       hClose (agentInput agent) `catchAny` pure ()
       signalProcess sigTERM (agentPid agent) `catchAny` pure ()
@@ -222,17 +224,21 @@ receiveLine agent = go [] False
       replyReady <- waitReplyOrLog logDone
       if not replyReady
         then do
-          bytes <- fdRead logFd 4096
+          bytes <- readSome logFd 4096
           if B.null bytes
             then go acc True
             else agentEmit agent bytes >> go acc False
         else do
-          byte <- fdRead replyFd 1
+          byte <- readSome replyFd 1
           if B.null byte
-            then throwIO (storeError "`guix substitute' died unexpectedly")
+            then throwIO (storeError ("`" ++ C.unpack (agentProgram agent) ++ " substitute' died unexpectedly"))
             else case C.head byte of
               '\n' -> pure (B.concat (reverse acc))
               _ -> go (byte : acc) logDone
+
+    -- fdRead raises at end of file; it does not return an empty read.
+    readSome fd size = fdRead fd size `catch` \exception ->
+      if isEOFError exception then pure B.empty else throwIO exception
 
 readCount :: Agent -> IO Int
 readCount agent = do

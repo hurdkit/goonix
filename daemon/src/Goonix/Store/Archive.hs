@@ -11,7 +11,8 @@ module Goonix.Store.Archive
   , verifySignature
   ) where
 
-import Control.Exception (SomeException, catch, mask, onException, throwIO, try)
+import Control.Exception (IOException, SomeException, catch, mask, onException, throwIO, try)
+import GHC.IO.Exception (IOException (ioe_description))
 import Control.Monad (unless, void, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -348,8 +349,11 @@ signHash hash = do
   let directory = canonPath (maybe (C.pack Config.configurationDirectory) C.pack configured)
       key = C.unpack directory ++ "/signing-key.sec"
       hexHash = encodeBase16 hash
-  status <- getFileStatus key
-  when (fileMode status .&. 0o077 /= 0) (throwIO (storeError "signing key is accessible to others"))
+  -- C++ checkSecrecy, in its words.
+  status <- getFileStatus key `catch` \(exception :: IOException) ->
+    throwIO (storeError ("getting status of `" ++ key ++ "': " ++ ioe_description exception))
+  when (fileMode status .&. 0o077 /= 0) $
+    throwIO (storeError ("file `" ++ key ++ "' should be secret (inaccessible to everybody else)!"))
   authenticate ("sign " ++ show (length key) ++ ":" ++ key ++ " " ++ show (B.length hexHash) ++ ":" ++ C.unpack hexHash)
 verifySignature :: ByteString -> IO ByteString
 verifySignature signature = authenticate ("verify " ++ show (B.length signature) ++ ":" ++ C.unpack signature)
