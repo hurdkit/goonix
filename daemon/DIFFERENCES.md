@@ -207,11 +207,10 @@ unlink a stale socket, bind 0666 under `umask(0111)`, chdir back, listen); see
 Recursive NAR uploads and hash rewriting are streamed instead of retaining a
 whole store item in memory (inventory 9.20).
 
-The optional `build-separate-download-slots` setting gives download jobs their
-own `build-max-download-jobs` limit (inventory 5.2): a download takes no build
-slot then, and the download limit is daemon-wide like the job limit below. It
-is off by default:
-substitutions and builders share `build-max-jobs`, as in the C++ daemon. The
+The optional `build-separate-download-slots` setting makes a request's download
+jobs count against its `build-max-download-jobs` instead of its
+`build-max-jobs` (inventory 5.2). It is off by default: a client's
+substitutions and builds share its `build-max-jobs`, as in the C++ daemon. The
 setting is not enabled in parity comparisons and must not be enabled before
 those comparisons pass and the user asks for it.
 
@@ -224,13 +223,26 @@ build hook, a derivation that need not be built here is refused at once, also
 when its outputs are valid already, where C++ succeeds.
 
 The build scheduler is shared across the clients of one daemon (HS-12;
-DECISIONS.md point 2; inventory 5.1). There is one job limit and one goal per
-derivation across all clients, as in the C++ daemon's single goal loop:
+DECISIONS.md point 2; inventory 5.1). There is one build limit and one goal per
+derivation across all clients. The C++ daemon has neither: it serves each
+connection in a process of its own, whose `build-max-jobs` bounds that client's
+builds and substitutions and no one else's.
 
-- One job limit: a process-wide running-job count bounds all clients together.
-  A client's `build-max-jobs` raises the shared limit (the C++ daemon reads the
-  connection's setting), so the shared limit is never tighter than a client's
-  request. Each request still bounds its own jobs by its `build-max-jobs`.
+- One build limit: the builders of all clients together are bounded by the
+  daemon's `build-max-jobs`, or by the most that a request running now asks
+  for, if that is more. With `build-max-jobs` 1 this means that one user's long
+  build holds up everybody's builds, where C++ runs them side by side. Each
+  request still bounds its own jobs by its `build-max-jobs`.
+- Substituters take nothing of the build limit. They have a daemon-wide limit
+  of their own, eight, or the most that a running request asks for with
+  `build-max-download-jobs`, so a fetch never waits for another client's build.
+  C++ bounds them per client only.
+- Whoever finds a limit reached waits in line. The clients take turns: one
+  which has been given a slot goes behind the others which wait, and each
+  client's jobs go in the order of arrival, so no client waits without end
+  behind another. One whose own request is full is passed over and keeps its
+  place. A job in the line holds no thread, no lock and none of its request's
+  jobs. C++ has no order between clients.
 - One goal per derivation: the first client to reach a derivation's build phase
   starts the build in a daemon-owned worker thread; a later client asking for
   the same derivation attaches to that goal and shares its result instead of
@@ -260,8 +272,9 @@ The lock files stay, for helpers and for other daemons: this sharing is
 in-process only. Two daemon processes on one store still serialize through the
 output locks and the GC lock. The observable build results are unchanged from
 the C++ daemon (tests/guix-build.sh, the engine differential tests, and the
-two-client build test pass identically); the difference is that the job limit
-and goal deduplication are shared across clients rather than per connection.
+two-client build test pass identically); the difference is that the build limit,
+the download limit and goal deduplication are shared across clients rather than
+per connection.
 
 The collector no longer holds the global GC lock against the other threads of
 this process for a whole collection (DECISIONS.md point 3, after parity;
