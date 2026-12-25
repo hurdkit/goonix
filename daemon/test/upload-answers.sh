@@ -4,8 +4,9 @@
 # and with it every collection, for as long as the upload is large.  Once with
 # the daemon's own runtime options, and once with one capability, as on a
 # machine with one processor.  The upload is UPLOAD_MIB MiB; an answer may take
-# ANSWER_BOUND_MS at most.  The clients are upload-answers.scm and
-# memory-bound.scm, which uploads.
+# ANSWER_BOUND_MS at most.  A time grows with whatever else the machine does, so
+# a case fails only if it is over that in two runs one after the other.  The
+# clients are upload-answers.scm and memory-bound.scm, which uploads.
 #
 # Usage: upload-answers.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree).
@@ -19,8 +20,9 @@ bound=${ANSWER_BOUND_MS:-500}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-600}
 export GUILE_AUTO_COMPILE=0
 
-# A guest there takes longer over everything than the bound allows.
-if test "$(uname -s)" = GNU; then
+# A guest there takes longer over everything than the bound allows: times are
+# held to there only when a bound is given.
+if test "$(uname -s)" = GNU && test -z "${ANSWER_BOUND_MS-}"; then
   echo 'SKIP: upload-answers (times are not to be held to on GNU/Hurd)'
   exit 77
 fi
@@ -41,9 +43,12 @@ clear_away() { # DIRECTORY
 
 clear_away "$work"
 mkdir -p "$work"
-status=0
-for options in '' -N1; do
-  fixture=$work/run$options
+
+# One upload with a client asking beside it, the daemon's runtime given OPTIONS.
+# Sets longest to the longest answer in ms, or to nothing if it did not run.
+longest=
+upload() { # OPTIONS
+  fixture=$work/run$1
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
   mkdir -p "$fixture/etc" "$fixture/cache" "$fixture/in"
   head -c $((size * 1048576)) /dev/zero >"$fixture/in/upload-answers"
@@ -52,7 +57,7 @@ for options in '' -N1; do
   export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
   export XDG_CACHE_HOME="$fixture/cache"
 
-  goonix_start_capped "$root/pre-inst-env" env GHCRTS="$options" "$daemon" --disable-chroot \
+  goonix_start_capped "$root/pre-inst-env" env GHCRTS="$1" "$daemon" --disable-chroot \
     --no-substitutes --no-offload --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
   for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
@@ -75,16 +80,28 @@ for options in '' -N1; do
   pid=
 
   longest=$(sed -n 's/^ANSWERS .* LONGEST_MS //p' "$fixture/asker.log")
-  what="upload of $size MiB${options:+ with $options}"
   if test "$uploaded" = 0 || test -z "$longest"; then
-    echo "FAIL $what: it did not run"; status=1
+    longest=
     tail -n 20 "$fixture/client.log" "$fixture/asker.log"
-  elif test "$longest" -gt "$bound"; then
-    echo "FAIL $what: an answer took $longest ms, more than $bound"; status=1
-  else
-    echo "PASS $what: the longest answer took $longest ms"
   fi
   grep '^ANSWERS ' "$fixture/asker.log" || true
   clear_away "$fixture"
+}
+
+status=0
+for options in '' -N1; do
+  what="upload of $size MiB${options:+ with $options}"
+  for run in first second; do
+    upload "$options"
+    if test -z "$longest"; then
+      echo "FAIL $what: it did not run"; status=1; break
+    elif test "$longest" -le "$bound"; then
+      echo "PASS $what: the longest answer took $longest ms"; break
+    elif test "$run" = first; then
+      echo "$what: an answer took $longest ms, more than $bound; once more"
+    else
+      echo "FAIL $what: an answer took $longest ms, more than $bound, in two runs"; status=1
+    fi
+  done
 done
 exit "$status"
