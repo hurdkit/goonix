@@ -42,7 +42,7 @@ import Goonix.Store.Ca
 import Goonix.Store.Derivation
 import Goonix.Store.Files (directoryEntries, deleteTree, mkdirParents, besidePath, putInPlace)
 import Goonix.Store.Hash
-import Goonix.Store.Nar (hashNar, dumpNar)
+import Goonix.Store.Nar (hashNar, narSize)
 import Goonix.Store.Path (makeFixedOutputPath, storePathToName, validateStoreName)
 import Goonix.Store.ReadOnly (Store, isValidPath)
 import Goonix.Store.References (scanReferences)
@@ -659,7 +659,7 @@ finaliseContentOutput store storeDir token output name allPaths finalOutputs act
       scanAndHash path = do
         (references, _) <- scanReferences path referencePaths
         nar <- hashNar path
-        size <- fromIntegral . B.length <$> dumpNar path
+        size <- narSize path
         pure (Set.toList references, nar, size)
       reuseExisting = do
         -- C++ ca.cc:961/974 call sameContent(final, final, token, built) with

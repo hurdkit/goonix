@@ -48,7 +48,7 @@ import Goonix.Store.Base32 (decodeBase16, decodeBase32, encodeBase16, encodeBase
 import Goonix.Store.Derivation
 import Goonix.Store.Files
 import Goonix.Store.Hash
-import Goonix.Store.Nar (dumpNar, hashNar, narSize)
+import Goonix.Store.Nar (hashNar, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
@@ -2595,7 +2595,7 @@ registerCaBuiltOutputs buildUser settings rootFd store trace repairing originalP
         when repairing $ dropDamagedLinks storeDir built
         deduplicateTree storeDir built
       enforceReferencePolicy store drv path (Set.toList refs)
-      size <- fromIntegral . B.length <$> dumpNar built
+      size <- narSize built
       pure [(path, (output, Item path built hash size (Set.toList refs) drvPath))]
   let table = Map.fromList ordinary
   order <- siblingOrder [(path, itemReferences item) | (path, (_, item)) <- ordinary]
