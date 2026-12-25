@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Listing the dead paths of a store takes about as long as listing the live
-# ones: it does not grow with the square of the number of paths.  The store
-# holds LIST_PATHS paths which a root reaches and as many which none does, all
-# of them empty files.  The two listings are compared on one daemon.  A time
-# grows with whatever else the machine does, so the test fails only if listing
-# the dead paths is over its bound in two runs one after the other.  The client
-# is long-lists.scm.
+# ones, and reading a long list of paths which a client sends takes less: no
+# time grows with the square of the number of paths.  The store holds
+# LIST_PATHS paths which a root reaches and as many which none does, all of
+# them empty files.  Listing the live paths is what the other two are compared
+# with, on one daemon.  A time grows with whatever else the machine does, so a
+# case fails only if it is over its bound in two runs one after the other.
+# The client is long-lists.scm.
 #
 # Usage: long-lists.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree).
@@ -67,24 +68,32 @@ pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
 test -S "$GUIX_DAEMON_SOCKET"
 
+over_before=
 for run in first second; do
   if ! goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
       "$root/daemon/test/long-lists.scm" >"$fixture/client.log" 2>&1; then
     tail -n 20 "$fixture/client.log" "$fixture/daemon.log"
-    echo "FAIL long-lists: the client did not get its lists"
+    echo "FAIL long-lists: the client did not get its answers"
     exit 1
   fi
   live=$(sed -n 's/^T live //p' "$fixture/client.log")
-  dead=$(sed -n 's/^T dead //p' "$fixture/client.log")
-  bound=$((2 * live + 1000))
-  took="listing $LIST_PATHS dead paths took $dead ms, listing the live ones $live ms"
-  if test "$dead" -le "$bound"; then
-    echo "PASS long-lists: $took"
-    break
-  elif test "$run" = first; then
-    echo "$took: more than $bound ms; once more"
-  else
-    echo "FAIL long-lists: $took: more than $bound ms, in two runs"
-    exit 1
-  fi
+  over= status=0
+  for entry in "dead:$((2 * live + 1000)):listing $LIST_PATHS dead paths" \
+               "asked:$((live + 1000)):asking about $LIST_PATHS paths at once"; do
+    name=${entry%%:*} rest=${entry#*:}
+    bound=${rest%%:*} what=${rest#*:}
+    ms=$(sed -n "s/^T $name //p" "$fixture/client.log")
+    took="$what took $ms ms, listing the live ones $live ms"
+    if test "$ms" -le "$bound"; then
+      echo "PASS long-lists: $took"
+    else
+      over="$over $name"
+      case "$over_before " in
+        *" $name "*) echo "FAIL long-lists: $took: more than $bound ms, in two runs"; status=1 ;;
+        *) echo "$took: more than $bound ms" ;;
+      esac
+    fi
+  done
+  if test -z "$over" || test "$run" = second; then exit "$status"; fi
+  over_before=$over
 done

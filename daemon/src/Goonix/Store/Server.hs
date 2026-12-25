@@ -36,6 +36,7 @@ import qualified Data.ByteString.Char8 as C
 import Data.IORef (IORef, newIORef, readIORef, writeIORef, modifyIORef')
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
+import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
@@ -1382,7 +1383,8 @@ readStringsSocket :: Socket -> IO [ByteString]
 readStringsSocket client = do
   count :: Int <- fromIntegral <$> readIntSocket client
   paths <- mapM (const (readStringSocket client)) [1 .. count]
-  pure (foldr (\path rest -> if path `elem` rest then rest else path:rest) [] paths)
+  -- One of each, at the place of the last.
+  pure (reverse (nubOrd (reverse paths)))
 
 readExactly :: Socket -> Int -> IO ByteString
 readExactly client size
