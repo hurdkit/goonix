@@ -45,8 +45,12 @@ guix-sandbox: $(top_srcdir)/daemon/sandbox/guix-sandbox.cc $(top_srcdir)/daemon/
 	  $(top_srcdir)/daemon/sandbox/guix-sandbox.cc $@-helpers.o && \
 	mv $@.tmp $@
 # Keep the direct build independent of Cabal's package database and of Hackage.
+# Four capabilities at most (-maxN4), not one for each processor: the daemon
+# mostly waits for what it started and hashes a few outputs at once.  No
+# parallel collection (-qg): it keeps little alive, so a collection is short,
+# and collecting in parallel costs more in waiting than it saves.
 DAEMON_GHC_FLAGS = -O2 -Wall -Wcompat -Widentities -Wredundant-constraints \
-  -threaded -rtsopts -with-rtsopts=-N \
+  -threaded -rtsopts "-with-rtsopts=-maxN4 -qg" \
   -XGHC2024 -XStrictData -package process -package directory \
   -i$(top_srcdir)/daemon/src \
   -i$(top_builddir)/daemon/src $(LIBGCRYPT_CPPFLAGS) \
