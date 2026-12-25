@@ -63,6 +63,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
+import qualified Data.ByteString.Unsafe as BU
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (allocaArray)
 import Foreign.C.Error (Errno (..), eAGAIN, eACCES, eNOENT, eEXIST, getErrno, eBUSY, throwErrnoIfMinus1_)
@@ -108,7 +109,10 @@ createThreePipesCloseOnExec = mask_ $ do
   third <- createPipeCloseOnExec `onException` mapM_ closeFd [a, b, c, d]
   pure (first, second, third)
 
-foreign import ccall unsafe "goonix_restore_node"
+-- Safe: it writes a whole file, as long as a client or a build made it, and an
+-- unsafe call keeps its capability and holds up every collection until it
+-- returns.
+foreign import ccall safe "goonix_restore_node"
   c_restore_node :: CString -> CInt -> CInt -> Ptr () -> Word64 -> IO CInt
 foreign import ccall unsafe "goonix_canonicalize" c_canonicalize :: CString -> IO CInt
 foreign import ccall safe "goonix_lock_exclusive" c_lock_exclusive :: CString -> IO CInt
@@ -133,7 +137,8 @@ restoreNar :: RawFilePath -> Nar -> IO ()
 restoreNar path = restore path
   where
     restore p (Regular executable contents) = withCStringBytes p $ \p' ->
-      B.useAsCStringLen contents $ \(bytes, len) -> checkIO "cannot restore regular file" $
+      -- Where they are: a copy of a large file holds the capability too.
+      BU.unsafeUseAsCStringLen contents $ \(bytes, len) -> checkIO "cannot restore regular file" $
         c_restore_node p' 0 (if executable then 1 else 0) (castBytes bytes) (fromIntegral len)
     restore p (Symlink target) = withCStringBytes p $ \p' ->
       withCStringBytes target $ \target' -> checkIO "cannot restore symlink" $
