@@ -826,8 +826,14 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeSocket client (encodeStrings result)
   33 -> queryPathOrNothing $ queryValidDerivers store
   34 -> do
+    -- C++ optimiseStore: each path is made a temporary root and then tested,
+    -- so that a collection which runs meanwhile does not remove it under the
+    -- linking.
     paths <- queryAllValidPaths store
-    mapM_ (deduplicateTree (storeDirectory store)) paths
+    forM_ paths $ \path -> do
+      appendTempRoot rootFd path
+      present <- isValidPath store path
+      when present $ deduplicateTree (storeDirectory store) path
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   35 -> do
