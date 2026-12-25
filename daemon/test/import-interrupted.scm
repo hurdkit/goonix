@@ -5,7 +5,6 @@
              (rnrs bytevectors)
              (rnrs io ports)
              (ice-9 ftw)
-             (ice-9 match)
              (srfi srfi-34))
 
 (setvbuf (current-output-port) 'line)
@@ -100,13 +99,6 @@ none, and close the connection."
 
 (define (from-bytes data) (open-bytevector-input-port data))
 
-;; The whole of an export, to be cut.
-(define broken
-  (let* ((whole (bytes start (deep (regular (make-string 100000 #\f)))))
-         (part (make-bytevector (- (bytevector-length whole) 50000))))
-    (bytevector-copy! whole 0 part 0 (bytevector-length part))
-    part))
-
 (define bad (bytes start (deep (words "(" "type" "fifo" ")"))))
 
 (define failures 0)
@@ -146,8 +138,40 @@ none, and close the connection."
                 (list "descriptors" (descriptors) "before" before)
                 "descriptors not counted"))))
 
-(check "an archive which breaks off deep inside a directory"
-       (import-from (from-bytes broken)) "truncated")
+;; An archive which breaks off.  The client cannot say that it has no more: it
+;; fails itself when its source ends early, and closes the connection.
+(define (cut-short data)
+  "Import DATA, which ends in the middle of an item.  Return what of it was in
+the store when the source ended, or #f if it never did or the import did not
+fail."
+  (let* ((source (from-bytes data))
+         (held #f)
+         (port (make-custom-binary-input-port
+                "export"
+                (lambda (bv start count)
+                  (let ((read (get-bytevector-n! source bv start count)))
+                    (cond ((eof-object? read)
+                           (set! held (left))
+                           0)
+                          (else read))))
+                #f #f #f))
+         (store (connect)))
+    (let ((failed (catch #t
+                    (lambda () (import-paths store port) #f)
+                    (lambda _ #t))))
+      (close-connection store)
+      (and failed held))))
+
+(define held-at-the-end
+  (let* ((whole (bytes start (deep (regular (make-string 100000 #\f)))))
+         (part (make-bytevector (- (bytevector-length whole) 50000))))
+    (bytevector-copy! whole 0 part 0 (bytevector-length part))
+    (cut-short part)))
+
+(if (pair? held-at-the-end)
+    (check "an archive which breaks off deep inside a directory" #f #f)
+    (report "an archive which breaks off deep inside a directory" #f
+            "the daemon held nothing of it when it broke off" held-at-the-end))
 
 (check "an archive which turns bad deep inside a directory"
        (import-from (from-bytes bad)) "unknown NAR node type")
@@ -164,11 +188,12 @@ none, and close the connection."
 
 (define (held)
   "How much of the large file is in the store."
-  (match (left)
-    ((name)
-     (let ((file (string-append (%store-prefix) "/" name "/unpacked/a/big")))
-       (if (file-exists? file) (stat:size (stat file)) 0)))
-    (_ 0)))
+  (apply + 0
+         (map (lambda (name)
+                (let ((file (string-append (%store-prefix) "/" name
+                                           "/unpacked/a/big")))
+                  (if (file-exists? file) (stat:size (stat file)) 0)))
+              (left))))
 
 (define halfway #f)
 
