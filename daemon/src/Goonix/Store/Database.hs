@@ -40,7 +40,7 @@ module Goonix.Store.Database
   , databaseError
   ) where
 
-import Control.Exception (Exception (displayException), Handler (..), IOException, bracket, bracketOnError, catch, catches, onException, throwIO, try)
+import Control.Exception (Exception (displayException), Handler (..), IOException, bracket, catch, catches, onException, throwIO, try)
 import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
@@ -55,7 +55,7 @@ import Data.Word (Word64)
 import System.IO.Unsafe (unsafePerformIO)
 import Foreign.C.String (CString, peekCString, withCString)
 import Foreign.C.Types (CInt (..), CLLong (..), CUChar (..))
-import Foreign.Marshal.Alloc (free, mallocBytes)
+import Foreign.Marshal.Alloc (alloca, free, mallocBytes)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, castPtrToFunPtr, intPtrToPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -434,7 +434,7 @@ prepare database sql = withDatabaseLock database $ alone database (prepareOnce d
 
 prepareOnce :: Database -> ByteString -> IO Statement
 prepareOnce database@(Database handle lock) sql = withDatabaseLock database $
-  bracketOnError (mallocBytes 8) free $ \statement -> do
+  alloca $ \statement -> do
     result <- B.useAsCStringLen sql $ \(text, len) ->
       c_prepare handle text (fromIntegral len) statement nullPtr
     pointer <- peek statement
