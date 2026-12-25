@@ -803,6 +803,52 @@ int goonix_keep_tree(const char *path, int builder, int owning,
   return walk_directory(&walk, path);
 }
 
+/* What an archive holds is made by the next functions in directories which
+   are open: a name is new there, and no link is followed.  */
+
+/* Open the directory PATH.  */
+int goonix_open_directory(const char *path) {
+  return open(path, DIRECTORY_FLAGS);
+}
+
+/* Make the directory NAME in AT and open it.  */
+int goonix_new_directory(int at, const char *name) {
+  if (mkdirat(at, name, 0777) < 0) return -1;
+  return openat(at, name, DIRECTORY_FLAGS);
+}
+
+/* The directory above the open directory FD.  */
+int goonix_open_parent(int fd) {
+  return openat(fd, "..", DIRECTORY_FLAGS);
+}
+
+/* Make the file NAME in AT and open it for writing.  */
+int goonix_new_file(int at, const char *name) {
+  return openat(at, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                0666);
+}
+
+int goonix_new_symlink(const char *target, int at, const char *name) {
+  return symlinkat(target, at, name);
+}
+
+int goonix_write_all(int fd, const unsigned char *data, uint64_t length) {
+  while (length > 0) {
+    ssize_t n = write(fd, data, length);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) return -1;
+    /* No progress on a nonempty write.  Only negative returns set errno. */
+    if (n == 0) { errno = EIO; return -1; }
+    data += n;
+    length -= n;
+  }
+  return 0;
+}
+
+int goonix_make_executable(int fd) {
+  return fchmod(fd, 0755);
+}
+
 /* A pipe whose ends are close-on-exec from their birth.  One that is marked
    afterwards is kept by a program which another thread starts in between. */
 int goonix_pipe(int fds[2])

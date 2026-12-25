@@ -132,6 +132,7 @@ EXTRA_DIST += \
   daemon/test/file-limit.scm daemon/test/file-limit.sh \
   daemon/test/ca-names.scm daemon/test/ca-names.sh \
   daemon/test/memory-bound.scm daemon/test/memory-bound.sh \
+  daemon/test/import-interrupted.scm daemon/test/import-interrupted.sh \
   daemon/test/long-lists.scm daemon/test/long-lists.sh \
   daemon/test/upload-work.sh \
   daemon/test/upload-answers.scm daemon/test/upload-answers.sh \

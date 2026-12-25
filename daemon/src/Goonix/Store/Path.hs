@@ -8,6 +8,7 @@ module Goonix.Store.Path
   , makeOutputPath
   , makeFixedOutputPath
   , makeTextPath
+  , makeTextPathFromHash
   , storePathToName
   ) where
 
@@ -45,8 +46,12 @@ makeFixedOutputPath store recursive algorithm hash name
       (sha256 ("fixed:out:" <> (if recursive then "r:" else "") <> algorithmName algorithm <> ":" <> encodeBase16 hash <> ":")) name
 
 makeTextPath :: ByteString -> ByteString -> ByteString -> [ByteString] -> Either String ByteString
-makeTextPath store name contents references =
-  makeStorePath store (B.intercalate ":" ("text" : sort references)) (sha256 contents) name
+makeTextPath store name contents = makeTextPathFromHash store name (sha256 contents)
+
+-- | The path of the text whose SHA-256 is DIGEST.
+makeTextPathFromHash :: ByteString -> ByteString -> ByteString -> [ByteString] -> Either String ByteString
+makeTextPathFromHash store name digest references =
+  makeStorePath store (B.intercalate ":" ("text" : sort references)) digest name
 
 storePathToName :: ByteString -> ByteString -> ByteString
 storePathToName store path = B.drop (B.length store + 34) path

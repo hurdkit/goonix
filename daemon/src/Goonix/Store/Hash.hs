@@ -17,6 +17,7 @@ module Goonix.Store.Hash
   , compressHash
   , HashSink
   , newHashSink
+  , cloneHashSink
   , updateHashSink
   , finishHashSink
   ) where
@@ -71,6 +72,7 @@ foreign import ccall unsafe "gcry_check_version" c_check_version :: CString -> I
 foreign import ccall unsafe "gcry_md_get_algo_dlen" c_digest_length :: CInt -> IO CUInt
 foreign import ccall unsafe "gcry_md_hash_buffer" c_hash_buffer :: CInt -> Ptr Word8 -> Ptr Word8 -> CSize -> IO ()
 foreign import ccall unsafe "gcry_md_open" c_md_open :: Ptr (Ptr ()) -> CInt -> CUInt -> IO CInt
+foreign import ccall unsafe "gcry_md_copy" c_md_copy :: Ptr (Ptr ()) -> Ptr () -> IO CInt
 foreign import ccall unsafe "gcry_md_write" c_md_write :: Ptr () -> Ptr Word8 -> CSize -> IO ()
 foreign import ccall unsafe "gcry_md_read" c_md_read :: Ptr () -> CInt -> IO (Ptr Word8)
 foreign import ccall unsafe "&gcry_md_close" c_md_close :: FunPtr (Ptr () -> IO ())
@@ -144,6 +146,15 @@ newHashSink algorithm = do
       pointer <- peek handle
       if pointer == nullPtr then throwIO (userError "gcry_md_open returned null") else
         HashSink algorithm <$> newForeignPtr c_md_close pointer
+
+-- | Another sink which has been given what this one has.
+cloneHashSink :: HashSink -> IO HashSink
+cloneHashSink (HashSink algorithm handle) = withForeignPtr handle $ \source ->
+  alloca $ \copy -> do
+    result <- c_md_copy copy source
+    if result /= 0 then throwIO (userError ("gcry_md_copy failed: " ++ show result)) else do
+      pointer <- peek copy
+      HashSink algorithm <$> newForeignPtr c_md_close pointer
 
 updateHashSink :: HashSink -> ByteString -> IO ()
 updateHashSink sink@(HashSink _ handle) bytes

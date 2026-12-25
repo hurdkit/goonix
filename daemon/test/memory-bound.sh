@@ -4,8 +4,10 @@
 # held against a bound.  What a build made is read in pieces: a bound well
 # below its size.  What a client uploads the daemon holds in memory, as the C++
 # one does, and twice while it joins the pieces in which it came: a bound of
-# three times its size.  The client is memory-bound.scm, which also checks the
-# registered hash and size.
+# three times its size.  What a client imports, items of 512 MiB and of many
+# files, is written as it is read, under the bound of what a build made; an
+# import which is refused leaves nothing in the store.  The client is
+# memory-bound.scm, which also checks the registered hash and size.
 #
 # Usage: memory-bound.sh [DAEMON] [FIXTURE]
 # Runs DAEMON (default the daemon of this tree).
@@ -37,7 +39,8 @@ clear_away() { # DIRECTORY
 }
 
 # A case and its bound in MiB.
-cases='resolved:192 ca-file:192 ca-tree:192 upload-file:768 upload-tree:768'
+cases='resolved:192 ca-file:192 ca-tree:192 upload-file:768 upload-tree:768
+  import-file:192 import-tree:192 import-refused:192'
 
 clear_away "$work"
 mkdir -p "$work"
@@ -51,6 +54,12 @@ for entry in $cases; do
   chmod 400 "$fixture/etc/signing-key.sec"
   case $name in
     upload-file) head -c 268435456 /dev/zero >"$fixture/in/$name" ;;
+    import-file | import-refused) head -c 536870912 /dev/zero >"$fixture/in/$name" ;;
+    import-tree)
+      for d in $(seq 0 63); do
+        mkdir -p "$fixture/in/$name/$d"
+        head -c 4194304 /dev/zero | split -b 32768 -a 3 - "$fixture/in/$name/$d/f"
+      done ;;
     upload-tree)
       for d in $(seq 0 15); do
         mkdir -p "$fixture/in/$name/$d"
@@ -75,14 +84,17 @@ for entry in $cases; do
   MEMORY_BOUND_CASE=$name MEMORY_BOUND_INPUT="$fixture/in" \
     goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
     "$root/daemon/test/memory-bound.scm" >"$fixture/client.log" 2>&1 || ok=0
-  grep -E '^(REGISTERED|FAILED) ' "$fixture/client.log" || true
-  peak=$(awk '/^VmHWM/ { print int($2 / 1024) }' "/proc/$(cat "$fixture/daemon.pid")/status")
+  grep -E '^(REGISTERED|REFUSED|FAILED) ' "$fixture/client.log" || true
+  # No peak to be read when the daemon is gone, which fails the case.
+  peak=$(awk '/^VmHWM/ { print int($2 / 1024) }' "/proc/$(cat "$fixture/daemon.pid")/status" 2>/dev/null) || peak=
   goonix_stop_capped "$pid" "$scope"
   pid=
 
   if test "$ok" = 0; then
     echo "FAIL $name"; status=1
     tail -n 20 "$fixture/client.log"; tail -n 10 "$fixture/daemon.log" >&2
+  elif test -z "$peak"; then
+    echo "FAIL $name: the daemon is gone"; status=1
   elif test "$peak" -gt "$bound"; then
     echo "FAIL $name: peak $peak MiB, bound $bound MiB"; status=1
   else

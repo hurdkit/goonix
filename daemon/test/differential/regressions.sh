@@ -145,6 +145,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run reference-graphs bash "$root/daemon/test/reference-graphs.sh"
   run helper-words bash "$root/daemon/test/helper-words.sh"
   run import-unsigned bash "$here/import-unsigned.sh"
+  run import-interrupted bash "$root/daemon/test/import-interrupted.sh"
   run platform-mismatch bash "$root/daemon/test/platform-mismatch.sh"
   run wait-stack bash "$here/wait-stack.sh" "$root"
   run offload-idle bash "$here/offload-idle.sh" "$root"

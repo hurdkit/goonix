@@ -5,6 +5,13 @@
 -- Store filesystem operations use raw bytes, not locale-decoded Strings.
 module Goonix.Store.Files
   ( restoreNar
+  , openDirectory
+  , newDirectoryAt
+  , openParentDirectory
+  , newFileAt
+  , newSymlinkAt
+  , writeDescriptor
+  , makeExecutable
   , canonicaliseTree
   , createPipeCloseOnExec
   , createThreePipesCloseOnExec
@@ -109,9 +116,16 @@ createThreePipesCloseOnExec = mask_ $ do
   third <- createPipeCloseOnExec `onException` mapM_ closeFd [a, b, c, d]
   pure (first, second, third)
 
--- Safe: it writes a whole file, as long as a client or a build made it, and an
--- unsafe call keeps its capability and holds up every collection until it
--- returns.
+foreign import ccall safe "goonix_open_directory" c_open_directory :: CString -> IO CInt
+foreign import ccall safe "goonix_new_directory" c_new_directory :: CInt -> CString -> IO CInt
+foreign import ccall safe "goonix_open_parent" c_open_parent :: CInt -> IO CInt
+foreign import ccall safe "goonix_new_file" c_new_file :: CInt -> CString -> IO CInt
+foreign import ccall safe "goonix_new_symlink" c_new_symlink :: CString -> CInt -> CString -> IO CInt
+foreign import ccall unsafe "goonix_make_executable" c_make_executable :: CInt -> IO CInt
+-- The two which write are safe: they write what a client or a build made,
+-- however long, and an unsafe call keeps its capability and holds up every
+-- collection until it returns.
+foreign import ccall safe "goonix_write_all" c_write_all :: CInt -> Ptr Word8 -> Word64 -> IO CInt
 foreign import ccall safe "goonix_restore_node"
   c_restore_node :: CString -> CInt -> CInt -> Ptr () -> Word64 -> IO CInt
 foreign import ccall unsafe "goonix_canonicalize" c_canonicalize :: CString -> IO CInt
@@ -132,6 +146,43 @@ foreign import ccall safe "goonix_lock_upgrade" c_lock_upgrade :: CInt -> CInt -
 foreign import ccall unsafe "goonix_lock_nonblocking" c_lock_nonblocking :: CInt -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_write_at_end" c_write_at_end :: CInt -> Ptr () -> Word64 -> IO CInt
 foreign import ccall unsafe "goonix_dedup_link" c_dedup_link :: CString -> CString -> CString -> CSize -> IO CInt
+
+-- | A descriptor which a function of files.c opened.
+opened :: String -> IO CInt -> IO Fd
+opened message action = do
+  result <- action
+  when (result < 0) (errnoIO message)
+  pure (Fd result)
+
+openDirectory :: RawFilePath -> IO Fd
+openDirectory path = withCStringBytes path $ \path' ->
+  opened "cannot open directory" (c_open_directory path')
+
+-- | Make the directory NAME in the open directory AT, and open it.
+newDirectoryAt :: Fd -> ByteString -> IO Fd
+newDirectoryAt (Fd at) name = withCStringBytes name $ \name' ->
+  opened "cannot restore directory" (c_new_directory at name')
+
+openParentDirectory :: Fd -> IO Fd
+openParentDirectory (Fd fd) = opened "cannot go back to a directory" (c_open_parent fd)
+
+-- | Make the file NAME in the open directory AT, where there is nothing of
+-- that name, and open it for writing.
+newFileAt :: Fd -> ByteString -> IO Fd
+newFileAt (Fd at) name = withCStringBytes name $ \name' ->
+  opened "cannot restore regular file" (c_new_file at name')
+
+newSymlinkAt :: Fd -> ByteString -> ByteString -> IO ()
+newSymlinkAt (Fd at) name target = withCStringBytes name $ \name' ->
+  withCStringBytes target $ \target' ->
+    checkIO "cannot restore symlink" (c_new_symlink target' at name')
+
+writeDescriptor :: Fd -> ByteString -> IO ()
+writeDescriptor (Fd fd) bytes = BU.unsafeUseAsCStringLen bytes $ \(start, len) ->
+  checkIO "cannot restore regular file" (c_write_all fd (castPtr start) (fromIntegral len))
+
+makeExecutable :: Fd -> IO ()
+makeExecutable (Fd fd) = checkIO "cannot restore regular file" (c_make_executable fd)
 
 restoreNar :: RawFilePath -> Nar -> IO ()
 restoreNar path = restore path

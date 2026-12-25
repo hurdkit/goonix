@@ -11,29 +11,35 @@ module Goonix.Store.Archive
   , verifySignature
   ) where
 
-import Control.Exception (IOException, SomeException, catch, mask, onException, throwIO, try)
+import Control.Exception (IOException, SomeException, bracket, bracket_, catch, mask, mask_, onException, throwIO, try)
 import GHC.IO.Exception (IOException (ioe_description))
-import Control.Monad (unless, void, when)
+import Control.Monad (unless, void, when, (>=>))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Word (Word32, Word64)
-import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Goonix.Store.Base32 (encodeBase16)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Goonix.Failure (logLine)
+import Goonix.Store.Base32 (encodeBase16, encodeBase32)
 import Goonix.Store.Hash
 import Goonix.Store.Nar
 import Goonix.Store.Ca (assertNotReserved)
-import Goonix.Store.Path (makeFixedOutputPath, makeTextPath, storePathToName)
+import Goonix.Store.Path (makeFixedOutputPath, makeTextPathFromHash, storePathToName)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
 import Goonix.Store.Wire
 import Goonix.Store.Writing
-import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, restoreNar, deduplicateTree, withPathLock)
+import Goonix.Store.Files (createPipeCloseOnExec, deleteTree, restoreNar, deduplicateTree, withPathLock,
+  withWritableStore, openDirectory, newDirectoryAt, openParentDirectory, newFileAt, newSymlinkAt,
+  writeDescriptor, makeExecutable)
 import Goonix.Store.GuixProgram (guixProgram, canonPath)
 import qualified Goonix.Config as Config
 import System.Posix.ByteString (RawFilePath)
-import System.Posix.IO.ByteString (fdToHandle)
-import System.IO (Handle, hClose, hPutStrLn, hFlush)
+import System.Posix.IO.ByteString (closeFd, fdToHandle)
+import System.Posix.Types (Fd)
+import qualified System.Posix.Directory.ByteString as Directory
+import qualified System.Posix.Files.ByteString as Files
+import System.IO (Handle, IOMode (ReadMode), hClose, hPutStrLn, hFlush, withBinaryFile)
 import System.Process (CreateProcess (..), StdStream (..), createProcess, proc, terminateProcess, waitForProcess)
 import System.Posix.Env (getEnv)
 import System.Posix.Files (getFileStatus, fileMode)
@@ -123,13 +129,15 @@ importPathsFrom settings store addRoot readMore = do
         let (wanted, rest) = B.splitAt count bytes
         writeIORef state rest
         pure wanted
-      integer = readInteger consume
-      string = readString consume integer
-      strings = do
-        countBytes <- consume 8
-        count <- readWord64 countBytes
-        when (count > 64 * 1024 * 1024) (throwIO (storeError "archive string list is too large"))
-        mapM (const string) [1 .. count :: Word64]
+      piece limit = do
+        buffered <- readIORef state
+        bytes <- if not (B.null buffered) then pure buffered else do
+          more <- readMore
+          when (B.null more) (throwIO truncatedArchive)
+          pure more
+        let (wanted, rest) = B.splitAt limit bytes
+        writeIORef state rest
+        pure wanted
       loop acc = do
         markerBytes <- consume 8
         n <- case decodeWord64 markerBytes of
@@ -138,7 +146,7 @@ importPathsFrom settings store addRoot readMore = do
         if n == 0 then pure (reverse acc) else if n /= 1
           then throwIO (storeError "input doesn't look like something created by `nix-store --export'")
           else do
-            path <- importFromSource settings store addRoot consume integer string strings
+            path <- importFromSource settings store addRoot (Stream consume piece)
             loop (path:acc)
   paths <- loop []
   rest <- readIORef state
@@ -166,16 +174,7 @@ rewriteNarPaths path replacements = do
   nar <- dumpNar path
   let rewritten = foldl (\bytes (from, to) -> rewriteBytes from to bytes) nar replacements
   if rewritten == nar then pure () else do
-    state <- newIORef rewritten
-    let consume count = do
-          bytes <- readIORef state
-          when (B.length bytes < count) (throwIO (storeError "truncated rewritten NAR"))
-          let (wanted, rest) = B.splitAt count bytes
-          writeIORef state rest
-          pure wanted
-        integer = readInteger consume
-        string = readString consume integer
-    (_, tree) <- readNar consume string
+    tree <- either (throwIO . storeError) pure (decodeNar rewritten)
     deleteTree path
     restoreNar path tree
   where
@@ -187,25 +186,174 @@ rewriteNarPaths path replacements = do
 type Consume = Int -> IO ByteString
 type ReadString = IO ByteString
 
-importFromSource :: Settings -> Store -> (ByteString -> IO ()) -> Consume -> IO Word32 -> ReadString -> IO [ByteString] -> IO ByteString
-importFromSource settings store addRoot consume integer string strings = do
-  captured <- newIORef ([] :: [ByteString])
-  let capture count = do
-        bytes <- consume count
-        modifyIORef' captured (bytes :)
-        pure bytes
-      narInteger = readInteger capture
-      narString = readString capture narInteger
-  (_, tree) <- readNar capture narString
-  nar <- B.concat . reverse <$> readIORef captured
-  magic <- integer
-  path <- string
-  references <- strings
-  deriver <- string
-  hasSignature <- integer
-  signature <- if hasSignature == 1 then string else pure B.empty
-  registerImported settings store addRoot nar tree magic path references deriver signature
-  pure path
+-- | What reads an archive: exactly so many bytes, or some of at most so many,
+-- as they come.
+data Stream = Stream
+  { exactly :: Consume
+  , upTo :: Consume
+  }
+
+-- | An item of an export as it lies in its directory, with the hashes of the
+-- bytes in which it came.
+data Unpacked = Unpacked
+  { unpackedAt :: RawFilePath
+  , archiveDigest :: ByteString       -- of the archive
+  , archiveLength :: Word64
+  , plainDigest :: Maybe ByteString   -- of the contents, for a plain file
+  , signedDigest :: ByteString        -- of the archive and what follows it
+  }
+
+-- | One item of an export, after the number which announces it (C++
+-- importPath).  What it holds is written below a directory of its own while it
+-- is read, and moved to its path when the signature, or the path itself, has
+-- vouched for it.  Both hashes are of the bytes as they came.
+importFromSource :: Settings -> Store -> (ByteString -> IO ()) -> Stream -> IO ByteString
+importFromSource settings store addRoot input = do
+  received <- newHashSink SHA256
+  size <- newIORef (0 :: Word64)
+  let seen bytes = updateHashSink received bytes >> pure bytes
+      counted bytes = do
+        modifyIORef' size (+ fromIntegral (B.length bytes))
+        seen bytes
+      archive = Stream (exactly input >=> counted) (upTo input >=> counted)
+  withImportDirectory store addRoot $ \directory -> do
+    plain <- restoreArchive archive directory "unpacked"
+    digest <- hashDigest <$> (cloneHashSink received >>= finishHashSink)
+    itemSize <- readIORef size
+    let consume = exactly input >=> seen
+        integer = readInteger consume
+        string = readString consume integer
+    magic <- integer
+    path <- string
+    references <- readStrings consume string
+    deriver <- string
+    signed <- hashDigest <$> finishHashSink received
+    let plainInteger = readInteger (exactly input)
+    hasSignature <- plainInteger
+    signature <- if hasSignature == 1 then readString (exactly input) plainInteger else pure B.empty
+    let item = Unpacked (directory <> "/unpacked") digest itemSize plain signed
+    registerImported settings store addRoot item magic path references deriver signature
+    pure path
+
+-- | Run ACTION with a new directory in the store, which only the daemon can
+-- enter and whose name nobody can know before, and remove it then with what it
+-- still holds.  It is a temporary root of the caller's from before it is
+-- there, so that a collection leaves it, and takes it once no daemon holds it.
+withImportDirectory :: Store -> (ByteString -> IO ()) -> (RawFilePath -> IO a) -> IO a
+withImportDirectory store addRoot action = do
+  random <- withBinaryFile "/dev/urandom" ReadMode (`B.hGet` 20)
+  let directory = storeDirectory store <> "/" <> encodeBase32 random <> "-import"
+      -- What cannot be removed now a collection removes; it is not what
+      -- became of the import.
+      remove = deleteTree directory `catch` \(failure :: IOException) ->
+        logLine (C.pack ("guix-daemon: " ++ show failure))
+  addRoot directory
+  withWritableStore (storeDirectory store) $
+    -- Only what was made here is removed: a name which is taken is an error.
+    bracket_ (Directory.createDirectory directory 0o700) remove (action directory)
+
+-- | Make at NAME in DIRECTORY what the archive which STREAM gives holds, while
+-- it is read: of a file no more than a piece is held.  It refuses what C++
+-- parseDump refuses.  Every node is made in an open directory, where nothing
+-- has its name, so that no link of the archive is followed; one directory is
+-- open at a time, however deep the archive goes.  The digest of the contents
+-- is given for a plain file.
+restoreArchive :: Stream -> RawFilePath -> ByteString -> IO (Maybe ByteString)
+restoreArchive stream directory top = do
+  -- C++ parseDump: whatever is wrong with the first string, this is what it
+  -- says.  The end of the input is not the string's fault.
+  header <- string `catch` \(failure :: StoreError) ->
+    if failure == truncatedArchive then throwIO failure else notAnArchive
+  when (header /= "nix-archive-1") notAnArchive
+  bracket (openDirectory directory >>= newIORef) (readIORef >=> closeFd) $ \here ->
+    node here (256 :: Int) top True
+  where
+    notAnArchive :: IO a
+    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
+    string = readString (exactly stream) (readInteger (exactly stream))
+    tagged tag = do
+      value <- string
+      when (value /= tag) (throwIO (storeError ("invalid NAR tag: " ++ C.unpack value)))
+    node here depth name atTop = do
+      when (depth <= 0) (throwIO (storeError "nar directory nesting limit reached"))
+      tagged "("
+      tagged "type"
+      kind <- string
+      case kind of
+        "regular" -> regular here name atTop
+        "symlink" -> do
+          tagged "target"
+          target <- string
+          tagged ")"
+          at <- readIORef here
+          newSymlinkAt at name target
+          pure Nothing
+        "directory" -> do
+          inDirectory here name (entries here depth Nothing)
+          pure Nothing
+        _ -> throwIO (storeError "unknown NAR node type")
+    regular here name atTop = do
+      executableTag <- string
+      (executable, tag) <- if executableTag == "executable"
+        then do
+          marker <- string
+          unless (B.null marker) (throwIO (storeError "non-empty executable marker"))
+          (,) True <$> string
+        else pure (False, executableTag)
+      when (tag /= "contents") (throwIO (storeError "invalid NAR contents"))
+      lengthBytes <- exactly stream 8
+      size <- case decodeWord64 lengthBytes of
+        Left message -> throwIO (StoreError message 1)
+        Right value -> pure value
+      -- The length and what fills it up to 8 bytes must be countable.
+      when (size > fromIntegral (maxBound - 8 :: Int)) (throwIO (storeError "NAR contents are too large"))
+      -- A plain file may be a text or a flat item, which is known by the hash
+      -- of its contents.
+      digest <- if atTop && not executable then Just <$> newHashSink SHA256 else pure Nothing
+      at <- readIORef here
+      bracket (newFileAt at name) closeFd $ \file -> do
+        let contents left = unless (left == 0) $ do
+              bytes <- upTo stream (fromIntegral (min left 65536))
+              writeDescriptor file bytes
+              mapM_ (`updateHashSink` bytes) digest
+              contents (left - fromIntegral (B.length bytes))
+        contents size
+        when executable (makeExecutable file)
+      -- C++ parseContents ends with readPadding.
+      padding <- exactly stream (paddingLength (fromIntegral size))
+      when (B.any (/= 0) padding) (throwIO (storeError "non-zero padding"))
+      tagged ")"
+      mapM (fmap hashDigest . finishHashSink) digest
+    entries here depth previous = do
+      tag <- string
+      unless (tag == ")") $ do
+        tagged "("
+        tagged "name"
+        name <- string
+        tagged "node"
+        when (tag /= "entry" || B.null name || name == "." || name == ".." || B.any (\b -> b == 0 || b == 47) name)
+          (throwIO (storeError "NAR contains invalid file name"))
+        when (maybe False (name <=) previous) (throwIO (storeError "NAR directory is not sorted"))
+        _ <- node here (depth - 1) name False
+        tagged ")"
+        entries here depth (Just name)
+
+-- | Run ACTION in the new directory NAME of the open directory HERE, and come
+-- back: HERE holds the one directory which is open.
+inDirectory :: IORef Fd -> ByteString -> IO () -> IO ()
+inDirectory here name action = do
+  above <- readIORef here >>= Files.getFdStatus
+  mask_ (readIORef here >>= (`newDirectoryAt` name) >>= change)
+  action
+  mask_ (readIORef here >>= openParentDirectory >>= change)
+  back <- readIORef here >>= Files.getFdStatus
+  unless (Files.deviceID back == Files.deviceID above && Files.fileID back == Files.fileID above) $
+    throwIO (storeError "a directory which is being imported was moved")
+  where
+    change new = do
+      old <- readIORef here
+      writeIORef here new
+      closeFd old
 
 readInteger :: Consume -> IO Word32
 readInteger consume = do
@@ -223,78 +371,16 @@ readString consume integer = do
   when (B.any (/= 0) (B.drop size raw)) (throwIO (storeError "non-zero archive string padding"))
   pure (B.take size raw)
 
+readStrings :: Consume -> ReadString -> IO [ByteString]
+readStrings consume string = do
+  countBytes <- consume 8
+  count <- readWord64 countBytes
+  when (count > 64 * 1024 * 1024) (throwIO (storeError "archive string list is too large"))
+  mapM (const string) [1 .. count :: Word64]
 
-readNar :: Consume -> ReadString -> IO (ByteString, Nar)
-readNar consume string = do
-  -- C++ parseDump: whatever is wrong with the first string, this is what it
-  -- says.  The end of the input is not the string's fault.
-  header <- string `catch` \(failure :: StoreError) ->
-    if failure == truncatedArchive then throwIO failure else notAnArchive
-  when (header /= "nix-archive-1") notAnArchive
-  (node, tree) <- readNode 256
-  pure (encodeString header <> node, tree)
-  where
-    notAnArchive :: IO a
-    notAnArchive = throwIO (storeError "bad archive: input doesn't look like a normalized archive")
-    tagged tag = do
-      value <- string
-      when (value /= tag) (throwIO (storeError ("invalid NAR tag: " ++ C.unpack value)))
-      pure (encodeString value)
-    readNode depth = do
-      when (depth <= 0) (throwIO (storeError "nar directory nesting limit reached"))
-      open <- tagged "("
-      typeTag <- tagged "type"
-      kind <- string
-      (body, tree) <- case kind of
-        "regular" -> do
-          executableTag <- string
-          (executableBytes, tag) <- if executableTag == "executable"
-            then do
-              marker <- string
-              when (not (B.null marker)) (throwIO (storeError "non-empty executable marker"))
-              next <- string
-              pure (encodeString executableTag <> encodeString marker, next)
-            else pure (B.empty, executableTag)
-          when (tag /= "contents") (throwIO (storeError "invalid NAR contents"))
-          lengthBytes <- consume 8
-          size <- case decodeWord64 lengthBytes of
-            Left message -> throwIO (StoreError message 1)
-            Right value -> pure value
-          -- The length and what fills it up to 8 bytes must be countable.
-          when (size > fromIntegral (maxBound - 8 :: Int)) (throwIO (storeError "NAR contents are too large"))
-          contents <- consume (fromIntegral size + paddingLength (fromIntegral size))
-          -- C++ parseContents ends with readPadding.
-          when (B.any (/= 0) (B.drop (fromIntegral size) contents)) (throwIO (storeError "non-zero padding"))
-          close <- tagged ")"
-          let value = B.take (fromIntegral size) contents
-          pure (encodeString executableTag <> encodeString tag <> lengthBytes <> contents <> close, Regular (not (B.null executableBytes)) value)
-        "symlink" -> do
-          tag <- tagged "target"
-          target <- string
-          close <- tagged ")"
-          pure (encodeString tag <> encodeString target <> close, Symlink target)
-        "directory" -> do
-          (entries, children) <- readEntries depth Nothing []
-          pure (entries, Directory children)
-        _ -> throwIO (storeError "unknown NAR node type")
-      pure (open <> typeTag <> encodeString kind <> body, tree)
-    readEntries depth previous acc = do
-      tag <- string
-      if tag == ")" then pure (encodeString tag, reverse acc) else do
-        open <- tagged "("
-        nameTag <- tagged "name"
-        name <- string
-        nodeTag <- tagged "node"
-        when (tag /= "entry" || B.null name || name == "." || name == ".." || B.any (\b -> b == 0 || b == 47) name)
-          (throwIO (storeError "NAR contains invalid file name"))
-        when (maybe False (name <=) previous) (throwIO (storeError "NAR directory is not sorted"))
-        (childBytes, child) <- readNode (depth - 1)
-        close <- tagged ")"
-        (rest, children) <- readEntries depth (Just name) ((name, child):acc)
-        pure (encodeString tag <> open <> nameTag <> encodeString name <> nodeTag <> childBytes <> close <> rest, children)
 
-registerImported :: Settings -> Store -> (ByteString -> IO ()) -> ByteString -> Nar -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
-registerImported settings store addRoot nar tree magic path references deriver signature = do
+registerImported :: Settings -> Store -> (ByteString -> IO ()) -> Unpacked -> Word32 -> ByteString -> [ByteString] -> ByteString -> ByteString -> IO ()
+registerImported settings store addRoot item magic path references deriver signature = do
   -- C++ importPath: readStorePathStrict, readStorePathsStrict, and the same
   -- for a deriver.
   _ <- assertStorePathStrict store path
@@ -302,15 +388,14 @@ registerImported settings store addRoot nar tree magic path references deriver s
   mapM_ (assertStorePathStrict store) references
   unless (B.null deriver) $ void (assertStorePathStrict store deriver)
   when (magic /= exportMagic) (throwIO (storeError "normalized archive cannot be imported; wrong format"))
-  let hash = hashBytes SHA256 (nar <> encodeInt exportMagic <> encodeString path <> encodeStrings references <> encodeString deriver)
   authentication <- try $ do
     when (B.null signature) (throwIO (storeError ("imported archive of `" ++ C.unpack path ++ "' lacks a signature")))
     verified <- verifySignature signature
-    when (verified /= encodeBase16 hash) (throwIO (storeError "signed hash doesn't match actual contents of imported archive; archive could be corrupt, or someone is trying to import a Trojan horse"))
+    when (verified /= encodeBase16 (signedDigest item)) (throwIO (storeError "signed hash doesn't match actual contents of imported archive; archive could be corrupt, or someone is trying to import a Trojan horse"))
   case authentication of
     Right () -> pure ()
     Left exception -> do
-      unless (B.null deriver && contentAddressed store path nar tree references) $
+      unless (B.null deriver && contentAddressed store path item references) $
         throwIO (exception :: SomeException)
   -- As C++ importPath: the path is a temporary root from before it is looked
   -- at, so that a collection leaves it while it is made and registered; then
@@ -322,25 +407,26 @@ registerImported settings store addRoot nar tree magic path references deriver s
     validNow <- isValidPath store path
     unless validNow $ do
       deleteTree path
-      restoreNar path tree
+      Files.rename (unpackedAt item) path
       _ <- canonicaliseAndHash store path
       narHash <- hashNar path
       when (deduplicateOnRegistration settings) $
         deduplicateTree (storeDirectory store) path
-      registerPath store path narHash (fromIntegral (B.length nar)) references deriver
+      registerPath store path narHash (archiveLength item) references deriver
 
 -- | C++ importPath, for an archive without a signature: the path follows from
 -- what the item holds.  A text or flat item is a file without execute
 -- permission there (isPlainFile).
-contentAddressed :: Store -> ByteString -> ByteString -> Nar -> [ByteString] -> Bool
-contentAddressed store path narBytes nar references =
-  let name = storePathToName (storeDirectory store) path
-      recursive = null references && Right path == makeFixedOutputPath (storeDirectory store) True SHA256 (sha256 narBytes) name
-      flat = case nar of
-        Regular False contents ->
-          Right path == makeTextPath (storeDirectory store) name contents references
-            || (null references && Right path == makeFixedOutputPath (storeDirectory store) False SHA256 (sha256 contents) name)
-        _ -> False
+contentAddressed :: Store -> ByteString -> Unpacked -> [ByteString] -> Bool
+contentAddressed store path item references =
+  let directory = storeDirectory store
+      name = storePathToName directory path
+      recursive = null references && Right path == makeFixedOutputPath directory True SHA256 (archiveDigest item) name
+      flat = case plainDigest item of
+        Just digest ->
+          Right path == makeTextPathFromHash directory name digest references
+            || (null references && Right path == makeFixedOutputPath directory False SHA256 digest name)
+        Nothing -> False
   in recursive || flat
 
 signHash :: ByteString -> IO ByteString
