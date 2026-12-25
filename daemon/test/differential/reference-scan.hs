@@ -3,15 +3,24 @@
 -- with a hash part put at every offset around the borders of chunks, and over
 -- data of few bytes, where parts overlap and lie anywhere.
 --
---   reference-scan SCRATCH           the checks
---   reference-scan --store STORE     both searches over every item of STORE,
---                                    all of its items looked for in each
---   reference-scan --store STORE K N the same for every Nth item from the Kth,
---                                    for N processes beside each other
+--   reference-scan SCRATCH       the checks
+--   reference-scan --store STORE LIST K N SECONDS
+--                                both searches over the paths of LIST, with
+--                                every item of STORE looked for in each, and
+--                                beside what is registered for it.  Every Nth
+--                                line from the Kth, for N processes beside each
+--                                other; none is begun after SECONDS (0: all).
+--                                LIST is - for every item of STORE, or has
+--                                lines LABEL <tab> PATH <tab> REFERENCES, the
+--                                references separated by spaces, or ? if
+--                                they are not known.
+--   reference-scan --rate STORE LIST RUNS
+--                                the archive, hash and search of the paths of
+--                                LIST, timed with either search in turn
 module Main (main) where
 
 import Control.Exception (SomeException, try)
-import Control.Monad (forM, forM_, unless, when)
+import Control.Monad (foldM, forM_, unless, when)
 import Data.Bits (shiftR)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -21,11 +30,14 @@ import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
+import GHC.Clock (getMonotonicTime)
 import Goonix.Store.Base32 (base32Alphabet)
-import Goonix.Store.Nar (hashNarWith)
+import Goonix.Store.Nar (dumpNarToHandle, hashNar, hashNarWith)
 import Goonix.Store.References
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import Text.Printf (printf)
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.Directory.ByteString (closeDirStream, openDirStream, readDirStream)
 
@@ -159,42 +171,121 @@ entries directory = do
   closeDirStream stream
   pure names
 
-overStore :: RawFilePath -> Int -> Int -> IO ()
-overStore store first every = do
+data Listed = Listed
+  { label :: ByteString
+  , listed :: RawFilePath
+  , registered :: Maybe (Set.Set RawFilePath)
+  }
+
+-- What one label's paths came to.
+data Sum' = Sum'
+  { paths' :: Int, bytes' :: Int, hits' :: Int, differ' :: Int, unread' :: Int
+  , unfound' :: Int, unregistered' :: Int }
+
+instance Semigroup Sum' where
+  Sum' a b c d e f g <> Sum' h i j k l m n =
+    Sum' (a + h) (b + i) (c + j) (d + k) (e + l) (f + m) (g + n)
+
+listing :: RawFilePath -> [RawFilePath] -> RawFilePath -> IO [Listed]
+listing _ all' "-" = pure [Listed "all" path Nothing | path <- all']
+listing _ _ file = do
+  text <- B.readFile (C.unpack file)
+  pure
+    [ Listed name path (if references == "?" then Nothing else Just (Set.fromList (C.words references)))
+    | line <- C.lines text, [name, path, references] <- [C.split '\t' line] ]
+
+storeTable :: RawFilePath -> IO ([RawFilePath], Table)
+storeTable store = do
   names <- entries store
   let paths = [store <> "/" <> name | name <- names]
-      table = tableOf paths
-  hits <- newIORef (0 :: Int)
-  results <- forM [path | (i, path) <- zip [0 ..] paths, i `mod` every == first] $ \path -> do
-    outcome <- try $ do
-      (new, hash) <- hashNarWith path (\chunk -> scanChunks [chunk] table)
-      (old, again) <- hashNarWith path (\chunk -> slowChunks [chunk] table)
-      unless (hash == again) $ ioError (userError "changed between the two readings")
-      modifyIORef' hits (+ Set.size old)
-      when (new /= old) $ do
-        C.putStrLn ("DIFFERS " <> path)
-        forM_ (Set.toList (Set.difference old new)) $ C.putStrLn . ("  not found " <>)
-        forM_ (Set.toList (Set.difference new old)) $ C.putStrLn . ("  only found now " <>)
-      pure (new == old)
-    case outcome of
-      Right same -> pure (Just same)
-      Left failure -> do
-        C.putStrLn ("NOT COMPARED " <> path <> ": " <> C.pack (show (failure :: SomeException)))
-        pure Nothing
-  total <- readIORef hits
-  let differ = length [() | Just False <- results]
-      skipped = length [() | Nothing <- results]
-  putStrLn (show (length results) ++ " items, " ++ show (Map.size table) ++ " hash parts looked for, "
-    ++ show total ++ " hits, " ++ show differ ++ " items differ, " ++ show skipped ++ " not compared")
-  unless (differ == 0 && skipped == 0) exitFailure
+  pure (paths, tableOf paths)
+
+-- One reading of the path, its archive given to both searches.
+compareOne :: Table -> Listed -> IO Sum'
+compareOne table item = do
+  new <- newIORef (B.empty, Set.empty)
+  old <- newIORef (B.empty, Set.empty)
+  size <- newIORef (0 :: Int)
+  outcome <- try $ dumpNarToHandle (listed item) $ \chunk -> do
+    modifyIORef' new (scanChunks [chunk] table)
+    modifyIORef' old (slowChunks [chunk] table)
+    modifyIORef' size (+ B.length chunk)
+  case outcome of
+    Left failure -> do
+      C.putStrLn ("NOT COMPARED " <> listed item <> ": "
+        <> C.pack (show (failure :: SomeException)))
+      pure (Sum' 1 0 0 0 1 0 0)
+    Right () -> do
+      found' <- snd <$> readIORef new
+      expected <- snd <$> readIORef old
+      read' <- readIORef size
+      when (found' /= expected) $ do
+        C.putStrLn ("DIFFERS " <> listed item)
+        forM_ (Set.toList (Set.difference expected found')) $ C.putStrLn . ("  not found " <>)
+        forM_ (Set.toList (Set.difference found' expected)) $ C.putStrLn . ("  only found now " <>)
+      (unfound, unregistered) <- case registered item of
+        Just known | known /= expected && known /= found' -> do
+          let unfound = Set.size (Set.difference known found')
+              unregistered = Set.size (Set.difference found' known)
+          C.putStrLn ("REGISTERED " <> label item <> " " <> listed item <> C.pack
+            (": " ++ show (Set.size known) ++ " registered, " ++ show (Set.size found')
+              ++ " found, " ++ show unfound ++ " registered and not found, "
+              ++ show unregistered ++ " found and not registered"))
+          pure (fromEnum (unfound > 0), fromEnum (unregistered > 0))
+        _ -> pure (0, 0)
+      pure (Sum' 1 read' (Set.size found') (fromEnum (found' /= expected)) 0 unfound unregistered)
+
+overStore :: RawFilePath -> RawFilePath -> Int -> Int -> Double -> IO ()
+overStore store file first every seconds = do
+  (all', table) <- storeTable store
+  items <- listing store all' file
+  begun <- getMonotonicTime
+  let mine = [item | (i, item) <- zip [0 :: Int ..] items, i `mod` every == first]
+      step (sums, left) item = do
+        now <- getMonotonicTime
+        if seconds > 0 && now - begun > seconds
+          then pure (sums, left + 1)
+          else do
+            sum' <- compareOne table item
+            let sums' = Map.insertWith (<>) (label item) sum' sums
+            pure (sums', left)
+  (sums, left) <- foldM step (Map.empty, 0 :: Int) mine
+  forM_ (Map.toList sums) $ \(name, Sum' paths bytes hits differ unread unfound unregistered) ->
+    printf "SUM %s paths=%d bytes=%d hits=%d differ=%d not_compared=%d registered_not_found=%d found_not_registered=%d\n"
+      (C.unpack name) paths bytes hits differ unread unfound unregistered
+  printf "END %d of %d paths not begun, %d hash parts looked for\n" left (length mine) (Map.size table)
+  unless (all (\t -> differ' t == 0 && unread' t == 0) (Map.elems sums) && left == 0) exitFailure
+
+overRate :: RawFilePath -> RawFilePath -> Int -> IO ()
+overRate store file runs = do
+  (all', table) <- storeTable store
+  items <- listing store all' file
+  sizes <- newIORef (0 :: Int)
+  forM_ items $ \item -> dumpNarToHandle (listed item) $ \chunk -> modifyIORef' sizes (+ B.length chunk)
+  total <- readIORef sizes
+  let timed :: String -> (RawFilePath -> IO Int) -> IO ()
+      timed name act = do
+        begun <- getMonotonicTime
+        hits <- foldM (\n item -> (+ n) <$> act (listed item)) (0 :: Int) items
+        ended <- getMonotonicTime
+        printf "%s: %.1f MB/s, %.2f s, %d hits\n" name
+          (fromIntegral total / 1e6 / (ended - begun) :: Double) (ended - begun) hits
+      search :: ([ByteString] -> Table -> State -> State) -> RawFilePath -> IO Int
+      search scan path = Set.size . fst <$> hashNarWith path (\chunk -> scan [chunk] table)
+  printf "%d paths, %d bytes of archives\n" (length items) total
+  forM_ [1 .. runs] $ \_ -> do
+    timed "old search" (search slowChunks)
+    timed "new search" (search scanChunks)
+    timed "hash alone" (\path -> hashNar path >>= \hash -> hash `seq` pure 0)
 
 main :: IO ()
-main = getArgs >>= \arguments -> case arguments of
-  ["--store", store] -> overStore (C.pack store) 0 1
-  ["--store", store, first, every] -> overStore (C.pack store) (read first) (read every)
+main = hSetBuffering stdout LineBuffering >> getArgs >>= \arguments -> case arguments of
+  ["--store", store, file, first, every, seconds] ->
+    overStore (C.pack store) (C.pack file) (read first) (read every) (read seconds)
+  ["--rate", store, file, runs] -> overRate (C.pack store) (C.pack file) (read runs)
   [scratch] -> do
     borders
     overlapping
     overFile (C.pack scratch)
     putStrLn "the search finds what the search at every offset finds"
-  _ -> ioError (userError "usage: reference-scan SCRATCH | --store STORE [K N]")
+  _ -> ioError (userError "usage: reference-scan SCRATCH | --store STORE LIST K N SECONDS | --rate STORE LIST RUNS")
