@@ -75,8 +75,14 @@ fi
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 trap - EXIT
-export GUIX_DAEMON_SOCKET="$fixture/var/activated-test-socket"
-rm -f "$GUIX_DAEMON_SOCKET" "$out/activation.out"
+# A socket address holds 107 bytes and a build tree may lie anywhere, so this
+# socket is in a short directory of its own.
+base=${TMPDIR:-/tmp}
+test "${#base}" -le 60 || base=/tmp
+sockets=$(mktemp -d "$base/gs.XXXXXX")
+trap 'rm -rf -- "$sockets"' EXIT
+export GUIX_DAEMON_SOCKET="$sockets/activated-test-socket"
+rm -f "$out/activation.out"
 activation_fails() {
   echo "socket activation: FAIL ($1)" >&2
   cat "$out/activation.log" >&2
@@ -85,7 +91,7 @@ activation_fails() {
 }
 "$activation" "$GUIX_DAEMON_SOCKET" "$daemon" "$NIX_STORE_DIR" "$GUIX_DATABASE_PATH" > "$out/activation.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+trap 'kill "$pid" 2>/dev/null || true; rm -rf -- "$sockets"' EXIT
 for i in $(seq 1 600); do
   test -S "$GUIX_DAEMON_SOCKET" && break
   kill -0 "$pid" 2>/dev/null || break
@@ -100,4 +106,5 @@ grep -qxF "$query" "$out/activation.out" ||
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 trap - EXIT
+rm -rf -- "$sockets"
 printf 'TCP: PASS\nsocket activation: PASS\n'

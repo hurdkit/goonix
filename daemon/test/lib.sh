@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# A unix socket address holds 107 bytes, and most tests put the daemon's socket
+# under the build tree, in .scratch: the tree's path may be up to 56 bytes long.
+#
 # Run each daemon and test client in its own memory-capped, time-limited scope.
 goonix_run_capped() {
   local limit=${GOONIX_TEST_TIMEOUT:-900}
