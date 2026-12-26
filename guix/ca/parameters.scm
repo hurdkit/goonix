@@ -29,7 +29,9 @@
 ;;; its settings are in force, and the other items of the accumulator were
 ;;; lowered with them: with grafting off, when the suspended value was a gexp
 ;;; lowered without grafts, with the addressing and name of a suspended
-;;; package, or with the overrides narrowed for a suspended replacement.  The
+;;; package, or with the overrides narrowed for a suspended replacement.  A
+;;; graft requests a build under every policy, for the references of what it
+;;; changes, and so suspends what with-transformation lowers (guix gexp).  The
 ;;; procedures below set parameters for exactly the time control spends
 ;;; inside a value.
 ;;;
@@ -43,18 +45,21 @@
 (define (swapping-parameters parameters initial mvalue)
   "Return a value in the state monad that runs MVALUE with PARAMETERS, a list
 of parameters, set while control is inside MVALUE and only then.  INITIAL is
-a thunk returning the values to start from; it is called when MVALUE is first
-entered.  Whenever control leaves MVALUE, because it returned or because a
-build handler suspended it, the parameters get back the values they had
-outside; when a suspended MVALUE is resumed, they get back the values they
-had inside it."
+a thunk returning the values to start from, as the parameters return them; it
+is called when MVALUE is first entered.  Whenever control leaves MVALUE,
+because it returned or because a build handler suspended it, the parameters
+get back the values they had outside; when a suspended MVALUE is resumed,
+they get back the values they had inside it."
   (lambda (state)
     (let ((inside #f)
           (outside #f))
       (define (current)
         (map (lambda (parameter) (parameter)) parameters))
       (define (install! settings)
-        (for-each (lambda (parameter setting) (parameter setting))
+        ;; Not by calling the parameters: SETTINGS are what their converters
+        ;; made, and the converter of a transformation would wrap it again.
+        (for-each (lambda (parameter setting)
+                    (fluid-set! (parameter-fluid parameter) setting))
                   parameters settings))
       (dynamic-wind
         (lambda ()
@@ -69,7 +74,12 @@ had inside it."
 (define (state-with-parameters/suspendable parameters values mvalue)
   "Like state-with-parameters, for an MVALUE that a build handler may suspend:
 PARAMETERS have VALUES only while control is inside MVALUE."
-  (swapping-parameters parameters (const values) mvalue))
+  (swapping-parameters parameters
+                       (lambda ()
+                         (map (lambda (parameter value)
+                                ((parameter-converter parameter) value))
+                              parameters values))
+                       mvalue))
 
 (define (state-keeping-parameters parameters mvalue)
   "Run MVALUE; what it does to PARAMETERS is in force only while control is

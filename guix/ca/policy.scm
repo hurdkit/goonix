@@ -139,8 +139,12 @@ policy is 'adopted', PACKAGE is upstream's, and it is not marked opaque."
                 (bootstrap-package? package)))))
 
 (define (package-addressing-key)
-  "Return the current mode and marker for the package derivation cache."
-  (list (%package-addressing-policy) (%upstream-package?)))
+  "Return the settings that what is lowered depends on, for the keys of the
+caches of lowered objects: the current mode and marker, and the
+transformation.  A value under 'with-transformation' may be suspended while
+others are lowered, so emptying the cache around it is not enough."
+  (list (%package-addressing-policy) (%upstream-package?)
+        ((@@ (guix gexp) current-transformation))))
 
 (define (goonix-daemon-only name mvalue)
   "Return MVALUE, a value in the store monad that lowers NAME with an

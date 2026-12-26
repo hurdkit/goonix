@@ -49,6 +49,7 @@
   #:use-module (guix diagnostics)
   #:use-module (guix i18n)
   #:use-module ((guix memoization) #:select (mlambdaq))
+  #:use-module (guix ca parameters)               ;goonix: with-transformation
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
@@ -325,7 +326,8 @@ to replace one package by another."
   ;; a cached mapping for (file-append coreutils "/bin/env") becomes stale.
   ;; Not exposing 'current-transformation' also avoids headaches related to
   ;; dynamic scoping and dynamic-monadic scoping.
-  (state-parameterize ((current-transformation proc))
+  (state-parameterize/with state-with-parameters/suspendable ;goonix: a build handler may suspend MVAL
+                           ((current-transformation proc))
     (clear-object-cache)
     (mlet %store-monad ((val mval))
       (mbegin %store-monad

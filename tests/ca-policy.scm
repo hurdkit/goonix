@@ -747,6 +747,76 @@ NarSize: 1234\nNarHash: sha256:~a\nReferences: \nSystem: ~a\nDeriver: ~a\n"
     '(#f #f #f)
     (lowered-or 'failed (lambda () (same-named 'input)))))
 
+(test-group "a transformation holds while what it is for is suspended"
+  ;; 'with-transformation' has its transformation in force while its value is
+  ;; lowered.  A build requested there suspends the value, and a graft
+  ;; requests one, under every policy.  The other items of the build
+  ;; accumulator must be lowered with their own transformation or without
+  ;; any.  The suspended value must find its transformation again when it is
+  ;; resumed, and no object that the others lowered meanwhile.  The boot menu
+  ;; of a system image referred to a second system, built without the
+  ;; transformation of its operating system.
+  (define plain
+    (plain-file "ca-policy-transformation-plain" "PLAIN"))
+  (define (replacing-plain text)
+    ;; A transformation that puts a file with TEXT in the place of PLAIN.
+    (let ((other (plain-file "ca-policy-transformation-other" text)))
+      (lambda (obj)
+        (if (eq? obj plain) other obj))))
+  (define file
+    (computed-file "ca-policy-transformed"
+                   #~(symlink #$plain #$output)
+                   #:guile %bootstrap-guile))
+  (define request
+    (computed-file "ca-policy-transformation-request"
+                   #~(mkdir #$output)
+                   #:guile %bootstrap-guile))
+  (define (lower-file request? transformation)
+    ;; Lower FILE under TRANSFORMATION, if any, and before that request a
+    ;; build if REQUEST? is true.
+    (let ((mvalue (mlet %store-monad
+                      ((built? (if request?
+                                   (mlet %store-monad
+                                       ((drv (lower-object request)))
+                                     (built-derivations (list drv)))
+                                   (return #f))))
+                    (lower-object file))))
+      (if transformation
+          (with-transformation transformation mvalue)
+          mvalue)))
+  (define (lowered items)
+    ;; Lower FILE for each of ITEMS, arguments of 'lower-file', in one
+    ;; accumulator, then once more without a transformation.
+    (let* ((fresh (open-connection-for-tests))
+           (drvs (run-with-store fresh
+                   (mlet* %store-monad
+                       ((drvs (mapm/accumulate-builds
+                               (lambda (item)
+                                 (apply lower-file item))
+                               items))
+                        (after (lower-object file)))
+                     (return (append drvs (list after)))))))
+      (close-connection fresh)
+      (map derivation-file-name drvs)))
+  (let* ((one (replacing-plain "ONE"))
+         (another (replacing-plain "ANOTHER"))
+         (alone (lambda (transformation)
+                  (lowered-or 'failed
+                              (lambda ()
+                                (first (lowered
+                                        `((#f ,transformation)))))))))
+    (test-equal "the three differ"
+      3
+      (length (delete-duplicates (map alone (list one another #f)))))
+    (test-equal "each item is lowered with its own"
+      (map alone (list one another #f #f #f))
+      (lowered-or 'failed
+                  (lambda ()
+                    ;; The third is lowered while the first two are
+                    ;; suspended: neither's transformation is for it, and it
+                    ;; leaves its result in the cache.
+                    (lowered `((#t ,one) (#t ,another) (#f #f) (#t #f))))))))
+
 (test-group "an override holds while its replacement is suspended"
   ;; While a replacement is lowered, the overrides in force are narrowed to
   ;; those that do not lead to it, so that it can be built on top of its

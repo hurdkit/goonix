@@ -31,10 +31,10 @@ set -euo pipefail
 LIMIT=50
 REMOVE_LIMIT=8
 declare -A FILE_LIMIT=(
-    # The lowering policy of content addressing, and the inputs of
-    # G-expressions that name an output: both change upstream's procedures
-    # where they stand.
-    [guix/gexp.scm]=60
+    # The lowering policy of content addressing, the inputs of
+    # G-expressions that name an output, and the extent of a
+    # transformation: all change upstream's procedures where they stand.
+    [guix/gexp.scm]=63
 )
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
