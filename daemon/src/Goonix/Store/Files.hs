@@ -253,10 +253,12 @@ writeBytes = writeOpened noMore defaultFileFlags { System.Posix.IO.ByteString.cr
   where noMore _ = pure ()
 
 -- | Make PATH hold BYTES or leave it as it was: written beside it, synced and
--- renamed, so that a machine which dies leaves no part of the file there.
+-- renamed, so that a machine which dies leaves no part of the file there.  The
+-- file beside it has this process's name: another daemon may do the same.
 replaceFile :: RawFilePath -> ByteString -> IO ()
 replaceFile path bytes = do
-  let beside = path <> ".tmp"
+  process <- getProcessID
+  let beside = path <> ".tmp-" <> C.pack (show process)
   writeOpened fileSynchronise defaultFileFlags
     { System.Posix.IO.ByteString.creat = Just 0o666, System.Posix.IO.ByteString.trunc = True } beside bytes
   Files.rename beside path

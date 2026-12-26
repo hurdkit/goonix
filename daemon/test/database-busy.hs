@@ -72,6 +72,7 @@ main = do
             queryValues new "select v from t;" []
         check "so does a connection which is being opened" (answers opened)
         session directory check
+        creation directory check
 
         gone <- newIORef False
         told <- newIORef (0 :: Int)
@@ -113,6 +114,25 @@ main = do
         execute writer "commit;" []
   count <- readIORef failed
   unless (count == 0) exitFailure
+
+-- | The tables of a new database: one which breaks off on the way leaves none
+-- behind, and what is there without a version file is completed.
+creation :: FilePath -> (String -> Bool -> IO ()) -> IO ()
+creation directory check = do
+  let path = directory </> "created"
+      first = "create table if not exists ValidPaths (v integer);"
+      tables = withReadWrite path $ \db ->
+        queryValues db "select name from sqlite_master where type = 'table' order by name;" []
+  broken <- try (withReadWrite path (\db -> initializeSchemaSql db True (first <> "\nno statement;")))
+  left <- tables
+  check "a creation which breaks off leaves no table behind"
+    (either (\(_ :: SomeException) -> null left) (const False) broken)
+  withReadWrite path $ \db -> do
+    execute db first []
+    initializeSchemaSql db True (first <> "\ncreate table if not exists Refs (v integer);\n")
+  completed <- tables
+  check "one which a daemon left half done is completed"
+    (completed == [[Bytes "Refs"], [Bytes "ValidPaths"]])
 
 -- | As a session opens the store: its statements, then the record tables,
 -- whose transaction rewrites a record of the old form, while another writes.

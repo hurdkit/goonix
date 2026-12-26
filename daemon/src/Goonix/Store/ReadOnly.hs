@@ -120,7 +120,7 @@ openStore directory databasePath state = withSchemaLock $ do
   let schemaFile = C.pack (takeDirectory databasePath </> "schema")
   new <- isNewStore schemaFile
   bracketOnError (openReadWrite databasePath) closeDatabase $ \db -> do
-    initializeSchemaSql db (C.pack Config.schemaSql)
+    initializeSchemaSql db new (C.pack Config.schemaSql)
     -- C++ writes the file in place; an empty one is refused for good.
     when new $ replaceFile schemaFile (C.pack (show schemaVersion))
     let prepare' = prepare db

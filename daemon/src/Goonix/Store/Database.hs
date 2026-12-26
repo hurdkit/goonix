@@ -15,7 +15,6 @@ module Goonix.Store.Database
   , inWalMode
   , walLocksOut
   , setBackFromWal
-  , initializeSchema
   , initializeSchemaSql
   , closeDatabase
   , withDatabaseLock
@@ -165,15 +164,18 @@ transient = castPtrToFunPtr (intPtrToPtr (-1))
 openReadOnly :: FilePath -> IO Database
 openReadOnly = openDatabase Nothing 0x1
 
-initializeSchema :: Database -> FilePath -> IO ()
-initializeSchema db schemaPath = initializeSchemaSql db =<< B.readFile schemaPath
-
-initializeSchemaSql :: Database -> ByteString -> IO ()
-initializeSchemaSql db sql = withDatabaseLock db $ do
-  rows <- queryValues db "select name from sqlite_master where type='table' and name='ValidPaths';" []
-  when (null rows) $ do
-    let statements = completeStatements sql
-    mapM_ (\statement -> unless (B.null (B.dropWhile (<= 32) statement)) (execute db statement [])) statements
+-- | Create the tables of a store database which has none.  In one transaction:
+-- another daemon finds all of them or none, and so does the next one when this
+-- one is killed on the way.  NEW says that no daemon has yet told that they are
+-- complete, by the version file: then the statements, which leave alone what
+-- is there, are run in any case, as C++ does.
+initializeSchemaSql :: Database -> Bool -> ByteString -> IO ()
+initializeSchemaSql db new sql = do
+  there <- if new then pure False else not . null <$>
+    queryValues db "select name from sqlite_master where type='table' and name='ValidPaths';" []
+  unless there $ retryBusy $ withTransaction db $
+    mapM_ (\statement -> unless (B.null (B.dropWhile (<= 32) statement)) (execute db statement []))
+      (completeStatements sql)
 
 completeStatements :: ByteString -> [ByteString]
 completeStatements input = go input B.empty []
