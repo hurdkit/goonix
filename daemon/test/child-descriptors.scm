@@ -38,11 +38,7 @@
 ;; The descriptors of the shell, without the one for its script.  With builtins
 ;; only, and nothing redirected while they are looked at.
 (define list-descriptors
-  "list=
-for f in /proc/$$/fd/*; do
-  if test -L \"$f\" && ! test \"$f\" -ef \"$0\"; then list=\"$list ${f##*/}\"; fi
-done
-echo $list > $out\n")
+  (string-append (getenv "DESCRIPTORS_LIST") "\necho $list > $out\n"))
 
 (cond
  ;; A builder which runs until it is released, so that the daemon holds what

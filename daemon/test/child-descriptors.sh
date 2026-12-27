@@ -39,18 +39,38 @@ export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="
 export XDG_CACHE_HOME="$fixture/cache"
 export DESCRIPTORS_SIGNAL="$fixture/signal" DESCRIPTORS_RECORDS="$fixture/records"
 
+# The helper and the bootstrap builder must inspect their own shell.
+DESCRIPTORS_LIST=$(cat <<'LIST'
+if [[ $OSTYPE == gnu* ]]; then
+  list=unavailable
+  # Some shells implement /dev/fd internally even without procfs.
+  if test /dev/fd/255 -ef "$0"; then
+    list=
+    for ((fd=0, end=$(ulimit -n); fd<end; fd++)); do
+      if test -e /dev/fd/$fd && ! test /dev/fd/$fd -ef "$0"; then list="$list $fd"; fi
+    done
+  fi
+else
+  list=
+  for f in /proc/$$/fd/*; do
+    if test -L "$f" && ! test "$f" -ef "$0"; then list="$list ${f##*/}"; fi
+  done
+fi
+LIST
+)
+export DESCRIPTORS_LIST
+
 # What the daemon starts for guix, its hook among it.
 helper=$fixture/guix
 {
   echo "#!$(command -v bash)"
+  printf '%s\n' "$DESCRIPTORS_LIST"
   cat <<'HELPER'
 role=$1
 if test "$1" = substitute; then role=$1$2; fi
-list=
-for f in /proc/$$/fd/*; do
-  if test -L "$f" && ! test "$f" -ef "$0"; then list="$list ${f##*/}"; fi
-done
-ls -l /proc/$$/fd >"$DESCRIPTORS_RECORDS/ls.$role.$$" 2>/dev/null
+if [[ $OSTYPE != gnu* ]]; then
+  ls -l /proc/$$/fd >"$DESCRIPTORS_RECORDS/ls.$role.$$" 2>/dev/null
+fi
 echo $list >"$DESCRIPTORS_RECORDS/$role.$$"
 case $1 in
   offload) while read -r line; do echo "# decline"; done ;;
@@ -98,6 +118,10 @@ expect() { # program descriptors...
   shift
   want="$*"
   for file in "$fixture/records/$role".[0-9]*; do
+    if test "$(uname -s)" = GNU && grep -qx unavailable "$file"; then
+      echo "SKIP: $role descriptor list (shell cannot inspect /dev/fd on the Hurd)"
+      return
+    fi
     got=$(tr ' ' '\n' <"$file" | sort -n | tr '\n' ' ')
     got=${got% }
     if test "$got" != "$want"; then
