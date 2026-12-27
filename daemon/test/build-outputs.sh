@@ -229,7 +229,8 @@ for mode in direct sandbox; do
       rm -rf "${GUIX_STATE_DIRECTORY:?}"/build/goonix-*
       start_daemon
     fi
-    client "$case" after || true
+    client_status=0
+    client "$case" after || client_status=$?
     if test -n "$old"; then goonix_stop_capped "$old" "$old_scope"; fi
     left=
     for entry in "$GUIX_STATE_DIRECTORY"/build/goonix-*; do
@@ -238,6 +239,11 @@ for mode in direct sandbox; do
     done
     if grep -Fqx "$case: pass" "$fixture/client.log" && test -z "$left"
     then echo "$label: PASS"
+    elif test "$case:$client_status" = collected:77 && test -z "$left" &&
+         grep -q '^collected: SKIP (requires WAL,' "$fixture/client.log"
+    then
+      printf '%s: ' "$label"
+      grep '^collected: SKIP (requires WAL,' "$fixture/client.log"
     else
       echo "$label: FAIL${left:+ (left in STATE/build:$left)}"
       tail -15 "$fixture/client.log"; failed=1

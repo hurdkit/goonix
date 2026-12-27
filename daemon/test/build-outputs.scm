@@ -363,6 +363,16 @@ echo full > \"$out/full\"\n")))
  ;; before it is registered: it is not taken.  The database is held so that the
  ;; import stays there while the collection runs.
  ((string=? case-name "collected")
+  ;; The daemon must read through another connection's write transaction.
+  (let* ((db (sqlite-open (string-append (getenv "GUIX_DATABASE_DIRECTORY")
+                                         "/db.sqlite")))
+         (stmt (sqlite-prepare db "PRAGMA journal_mode"))
+         (mode (vector-ref (sqlite-step stmt) 0)))
+    (sqlite-finalize stmt)
+    (sqlite-close db)
+    (unless (string-ci=? mode "wal")
+      (format #t "collected: SKIP (requires WAL, journal_mode=~a)~%" mode)
+      (exit 77)))
   (let* ((name (string-append "outputs-" case-name))
          (directory (string-append inputs "/fixed"))
          (archive (string-append inputs "/" case-name ".nar"))
