@@ -17,6 +17,10 @@ daemon=$(readlink -f "${1:-${GOONIX_TEST_DAEMON:-$root/guix-daemon}}")
 if test -z "${BUILD_OUTPUTS_USERS:-}"; then
   status=0
   BUILD_OUTPUTS_USERS=none bash "$0" "$daemon" "${2:-}" || status=1
+  if test "$(uname -s)" = GNU; then
+    echo "build outputs, with build users: SKIP (no private PID and mount namespaces on the Hurd)"
+    exit "$status"
+  fi
   uid=$(id -u) gid=$(id -g)
   subuid=$(sed -n "s/^$(id -un):\([0-9]*\):.*/\1/p" /etc/subuid 2>/dev/null | head -1)
   subgid=$(sed -n "s/^$(id -un):\([0-9]*\):.*/\1/p" /etc/subgid 2>/dev/null | head -1)
@@ -171,6 +175,10 @@ fi
 failed=0
 cases=${BUILD_OUTPUTS_CASES:-deep directory import collected leftover holding apart stranger chattering stopped-client pipe modes sparse links sibling-link new-files failed timeout killed killed-waiting restarted checked valid ca-check}
 for mode in direct sandbox; do
+  if test "$mode" = sandbox && test "$(uname -s)" = GNU; then
+    echo "build outputs, sandbox: SKIP (the Hurd daemon always runs builders directly)"
+    continue
+  fi
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture/s"
   mkdir -p "$fixture/s/etc" "$fixture/s/cache"
   # The daemon signs the record of a content-addressed build.
@@ -191,6 +199,13 @@ for mode in direct sandbox; do
   start_daemon
   for case in $cases; do
     label="build outputs, $case, $mode, users $users"
+    case $case in
+      stranger|chattering|stopped-client)
+        if test "$(uname -s)" = GNU; then
+          echo "$label: SKIP (cannot reopen a builder's log through /proc/PID/fd/1 on the Hurd)"
+          continue
+        fi ;;
+    esac
     # This changes what a builder does while it runs, which the sandbox hides.
     case $mode:$case in
     sandbox:import | sandbox:new-files | sandbox:killed | sandbox:killed-waiting \

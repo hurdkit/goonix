@@ -580,9 +580,22 @@ done\n")))
   (let* ((drv (make "\"$mkdir\" \"$out\"; printf x > \"$out/file\"
 \"$mkdir\" \"$zz\"; \"$tar\" xf \"$input\" -C \"$zz\"\n"
                     #:outputs '("out" "zz") #:input "pipe.tar"))
-         (result (build drv)))
+         (log (and (string-suffix? "-gnu" (%current-system))
+                   (open-output-string)))
+         (result (if log
+                     (parameterize ((current-build-output-port log))
+                       (build drv))
+                     (build drv))))
     (expect "the build fails for the type of the file"
-            (and (string? result) (string-contains result "unsupported")))
+            (and (string? result)
+                 (if log
+                     ;; A FIFO on the Hurd is a passive translator.
+                     ;; The protocol error names the failed goal. The
+                     ;; reason goes to the build output port.
+                     (string-contains (get-output-string log)
+                                      (string-append "there is a translator on `pipe' of build output `"
+                                                     (output drv "zz") "'"))
+                     (string-contains result "unsupported"))))
     (for-each (lambda (name)
                 (let ((path (output drv name)))
                   (expect (string-append name " is not in the store")
