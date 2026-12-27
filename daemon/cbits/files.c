@@ -413,45 +413,89 @@ static int finish_node(int fd, mode_t mode, time_t accessed) {
   return futimens(fd, times);
 }
 
-/* Copy the bytes of FROM between AT and END to the same place in TO. */
-static int copy_range(int from, int to, off_t at, off_t end) {
-  char buffer[1 << 16];
-  while (at < end) {
-    size_t wanted = end - at < (off_t) sizeof buffer
-      ? (size_t) (end - at) : sizeof buffer;
-    ssize_t n = pread(from, buffer, wanted, at);
+static int write_range(int to, const char *data, size_t length, off_t at) {
+  while (length) {
+    ssize_t n = pwrite(to, data, length, at);
     if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return (int) n;
-    for (ssize_t done = 0; done < n;) {
-      ssize_t written = pwrite(to, buffer + done, n - done, at + done);
-      if (written < 0 && errno != EINTR) return -1;
-      if (written > 0) done += written;
-    }
+    if (n < 0) return -1;
+    if (!n) { errno = EIO; return -1; }
+    data += n;
     at += n;
+    length -= n;
   }
   return 0;
+}
+
+/* With no extent information, read whole destination blocks even across
+   short reads. Write adjacent data together, including any partial tail.
+   BLOCK is zero for known data extents. */
+static int copy_range(int from, int to, off_t at, off_t end,
+                      char *buffer, size_t capacity, size_t block) {
+  while (at < end) {
+    size_t wanted = end - at < (off_t) capacity ? (size_t) (end - at) : capacity;
+    size_t used = 0;
+    do {
+      ssize_t n = pread(from, buffer + used, wanted - used, at + used);
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0) return -1;
+      if (!n) break;
+      used += n;
+    } while (used < wanted);
+
+    size_t start = 0;
+    if (block) {
+      for (size_t i = 0; i + block <= used; i += block) {
+        if (buffer[i] || memcmp(buffer + i, buffer + i + 1, block - 1)) continue;
+        if (write_range(to, buffer + start, i - start, at + start) < 0) return -1;
+        start = i + block;
+      }
+    }
+    if (write_range(to, buffer + start, used - start, at + start) < 0) return -1;
+    at += used;
+    if (used < wanted) break;
+  }
+  /* At EOF the source may have shrunk. Extend only to the bytes read. */
+  if (!block) return 0;
+  int result;
+  do result = ftruncate(to, at); while (result < 0 && errno == EINTR);
+  return result;
 }
 
 /* Copy the SIZE bytes of FROM to TO, which is empty.  The holes of FROM are
    left as holes, where the system tells where they are. */
 static int copy_bytes(int from, int to, off_t size) {
+  char buffer[1 << 16];
 #if defined(SEEK_DATA) && defined(SEEK_HOLE)
   off_t at = 0;
   while (at < size) {
     off_t data = lseek(from, at, SEEK_DATA);
     if (data < 0 && errno == ENXIO) break;  /* a hole up to the end */
     if (data < 0 && at == 0 && (errno == EINVAL || errno == EOPNOTSUPP))
-      return copy_range(from, to, 0, size);
+      goto fallback;
     if (data < 0) return -1;
     off_t hole = lseek(from, data, SEEK_HOLE);
-    if (hole < 0 || copy_range(from, to, data, hole < size ? hole : size) < 0)
+    if (hole < 0 && at == 0 && (errno == EINVAL || errno == EOPNOTSUPP))
+      goto fallback;
+    if (hole < 0 || copy_range(from, to, data, hole < size ? hole : size,
+                               buffer, sizeof buffer, 0) < 0)
       return -1;
     at = hole;
   }
   return ftruncate(to, size);
-#else
-  return copy_range(from, to, 0, size);
+fallback:;
 #endif
+  struct stat st;
+  if (fstat(to, &st) < 0) return -1;
+  size_t block = st.st_blksize < 4096 ? 4096 : (size_t) st.st_blksize;
+  if (block <= sizeof buffer)
+    return copy_range(from, to, 0, size, buffer, sizeof buffer / block * block, block);
+  char *large = malloc(block);
+  if (!large) return -1;
+  int result = copy_range(from, to, 0, size, large, block, block);
+  int saved = errno;
+  free(large);
+  errno = saved;
+  return result;
 }
 
 /* Make AS in the directory TO a copy of NAME in AT, which is not a directory
