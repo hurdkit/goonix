@@ -13,6 +13,8 @@ run_fault() {
   trap 'find "$tmp" -type d -exec chmod u+rwx {} + 2>/dev/null || true; rm -rf "$tmp"' RETURN
   mkdir "$tmp/daemon"
   cp -a "$here/../src" "$here/../cbits" "$tmp/daemon/"
+  local platform=()
+  if test "$(uname -s)" = GNU; then platform+=("$tmp/daemon/cbits/hurd.c"); fi
   cp "$here/file-locks.hs" "$tmp/file-locks.hs"
   cp "$tmp/daemon/src/Goonix/Store/Files.hs" "$tmp/Files.hs.original"
   case $name in
@@ -41,7 +43,7 @@ run_fault() {
   if ! goonix_run_capped ghc -threaded -O0 -outputdir "$tmp/obj" -o "$tmp/file-locks" \
       -i"$tmp/daemon/src" "$tmp/file-locks.hs" "$tmp/daemon/cbits/files.c" \
       "$tmp"/daemon/src/Goonix/*.hs "$tmp"/daemon/src/Goonix/Store/*.hs \
-      "$tmp"/daemon/src/Goonix/Build/*.hs -lgcrypt -lsqlite3 -lz -lbz2 \
+      "$tmp"/daemon/src/Goonix/Build/*.hs "${platform[@]}" -lgcrypt -lsqlite3 -lz -lbz2 \
       >"$logs/$name-build.log" 2>&1; then
     echo "mutation did not build: $name" >&2
     tail -5 "$logs/$name-build.log" >&2

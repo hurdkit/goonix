@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GHC2024 #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
@@ -14,10 +15,23 @@ import System.Directory
 import System.Environment (getArgs)
 import System.Exit
 import System.IO
-import System.Posix.Files (fileMode, getSymbolicLinkStatus, readSymbolicLink, setFileMode)
+import System.Posix.Files (fileMode, getSymbolicLinkStatus, setFileMode)
+#if defined(gnu_HOST_OS)
+import Foreign.C.Error (Errno(..), eBADF)
+import GHC.IO.Exception (ioe_errno)
+import System.Posix.Files (FileStatus, deviceID, fileID, getFdStatus, getFileStatus)
+import System.Posix.Resource
+#else
+import System.Posix.Files (readSymbolicLink)
+#endif
 import System.Posix.User (getEffectiveUserID)
 import System.Process
 import System.Timeout (timeout)
+
+-- On Linux and the 64-bit Hurd, type and whence come first. Zero the
+-- whole record, including padding before the offsets and after the pid.
+lockRecord :: String
+lockRecord = "my $lock = pack('s s x28', $type, 0);"
 
 -- A small external fcntl client; Perl, not a second copy of the Haskell table.
 probe :: FilePath -> Bool -> IO String
@@ -27,7 +41,7 @@ probe path exclusive = do
     , "-e", unlines
         [ "open my $fd, '+<', $ARGV[0] or die $!;"
         , "my $type = $ARGV[1] eq 'x' ? F_WRLCK : F_RDLCK;"
-        , "my $lock = pack('s s l l i', $type, 0, 0, 0, 0);"
+        , lockRecord
         , "print fcntl($fd, F_SETLK, $lock) ? qq(free\\n) : qq(held\\n);"
         ]
     , path, if exclusive then "x" else "s" ] ""
@@ -40,7 +54,8 @@ externalHolder path delete = do
       [ "-Mstrict", "-Mwarnings", "-MFcntl=F_SETLKW,F_WRLCK"
       , "-e", unlines
           [ "open my $fd, '+>>', $ARGV[0] or die $!;"
-          , "my $lock = pack('s s l l i', F_WRLCK, 0, 0, 0, 0);"
+          , "my $type = F_WRLCK;"
+          , lockRecord
           , "fcntl($fd, F_SETLKW, $lock) or die $!;"
           , "print qq(locked\\n);"
           , "STDOUT->autoflush(1);"
@@ -85,6 +100,25 @@ waitForBusyLock = do
       n <- lockTableSize
       if n == 0 then threadDelay 1000 >> waitForEntry 0 else pure ()
 
+#if defined(gnu_HOST_OS)
+-- No /proc/self/fd. Never open and close a second descriptor on the
+-- lock file to identify it: that can release this process's locks.
+openFiles :: IO [FileStatus]
+openFiles = do
+  ResourceLimits (ResourceLimit limit) _ <- getResourceLimit ResourceOpenFiles
+  let inspect fd = ((:[]) <$> getFdStatus (fromIntegral fd)) `catch` \err ->
+        if (Errno <$> ioe_errno err) == Just eBADF then pure [] else throwIO err
+  concat <$> mapM inspect [0 .. limit - 1]
+
+descriptorsOn :: FilePath -> IO Int
+descriptorsOn path = do
+  target <- getFileStatus path
+  let same f = deviceID f == deviceID target && fileID f == fileID target
+  length . filter same <$> openFiles
+
+descriptors :: IO Int
+descriptors = length <$> openFiles
+#else
 descriptorsOn :: FilePath -> IO Int
 descriptorsOn path = do
   fds <- listDirectory "/proc/self/fd"
@@ -93,6 +127,7 @@ descriptorsOn path = do
 
 descriptors :: IO Int
 descriptors = length <$> listDirectory "/proc/self/fd"
+#endif
 
 main :: IO ()
 main = do
