@@ -39,10 +39,11 @@ module Goonix.Store.Database
   , databaseError
   ) where
 
-import Control.Exception (Exception (displayException), Handler (..), IOException, bracket, catch, catches, onException, throwIO, try)
+import Control.Exception (Exception (displayException), Handler (..), IOException, bracket, catch, catches, finally, mask, onException, throwIO, try)
 import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, retry, writeTVar)
+import Control.Concurrent.STM (STM, TVar, atomically, modifyTVar', newTVarIO, orElse, readTVar, registerDelay, retry, writeTVar)
+import qualified Control.Concurrent.STM as STM
 import Control.Monad (unless, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
@@ -61,7 +62,10 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Goonix.Failure (logLine)
 import System.IO (IOMode (ReadMode), withBinaryFile)
 
-data Database = Database (Ptr ()) !(TVar (Maybe (ThreadId, Int)))
+-- First field: the sqlite3 handle; second: per-handle lock owner (ThreadId
+-- and nesting depth, which serializes statements of one handle); third:
+-- whether the handle's VFS lacks shared memory, so its handles take one turn.
+data Database = Database (Ptr ()) !(TVar (Maybe (ThreadId, Int))) !Bool
 data Statement = Statement ByteString (Ptr ()) (TVar (Maybe (ThreadId, Int)))
 
 data DatabaseBusy = DatabaseBusy !String deriving (Show)
@@ -219,7 +223,7 @@ openReadWriteIn vfs path =
 
 openDatabase :: Maybe String -> CInt -> FilePath -> IO Database
 openDatabase vfs flags path = do
-  db@(Database handle _) <- openHandle vfs flags path
+  db@(Database handle _ _) <- openHandle vfs flags path
   -- A connection which cannot be set up is closed again: the database's
   -- log is opened only here, which can fail for want of a descriptor.
   -- One attempt is short: what waits is 'retryBusy', which between two
@@ -238,13 +242,14 @@ openHandle vfs flags path = do
   handle <- peek database
   free database
   lock <- newTVarIO Nothing
+  let noWalVfs = lacksSharedMemory vfs
   if result /= 0 || handle == nullPtr
     then do
       message <- if handle == nullPtr then pure "cannot open SQLite database"
-        else databaseError (Database handle lock)
+        else databaseError (Database handle lock noWalVfs)
       _ <- if handle == nullPtr then pure 0 else c_close handle
       throwIO (userError message)
-    else pure (Database handle lock)
+    else pure (Database handle lock noWalVfs)
 
 -- | Whether the database at PATH is in write-ahead-log mode: the versions
 -- needed to write and to read it, at offsets 18 and 19 of its header, are 2.
@@ -275,7 +280,7 @@ walLocksOut :: Maybe String -> FilePath -> IO Bool
 walLocksOut vfs path = do
   wal <- if lacksSharedMemory vfs then inWalMode path else pure False
   if not wal then pure False else
-    bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _) -> do
+    bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _ _) -> do
       check db =<< c_busy_timeout handle 60000
       answer <- try (execute db "pragma main.schema_version;" [])
       case answer of
@@ -288,7 +293,7 @@ walLocksOut vfs path = do
 -- writes into the database what the log holds, and removes it.
 setBackFromWal :: Maybe String -> FilePath -> IO ()
 setBackFromWal vfs path =
-  bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _) -> do
+  bracket (openHandle vfs 0x2 path) closeDatabase $ \db@(Database handle _ _) -> do
     check db =<< c_busy_timeout handle 60000
     -- One attempt each: a repair which another keeps from the database is
     -- reported, not waited for.
@@ -300,8 +305,137 @@ setBackFromWal vfs path =
       throwIO (userError ("the journal mode was not changed: " ++ show mode))
     logLine "guix-daemon: the store database was in write-ahead-log mode, which cannot be read here; it has a rollback journal again"
 
-withDatabaseLock :: Database -> IO a -> IO a
-withDatabaseLock (Database _ owner) action = bracket acquire release (const action)
+-- | One FIFO turn for the whole process on a database whose VFS lacks shared
+-- memory (`lacksSharedMemory`: the Hurd's default VFS, or `unix-dotfile` in
+-- tests), where SQLite takes exclusive `flock` locks and sleeping retries of
+-- contending threads starve one thread for seconds.  With WAL nothing changes.
+-- One turn for the whole process, across every handle of it, because the
+-- daemon is one process and its many handles (one per connection and build
+-- goal) share that database.  A thread that holds the turn re-enters without
+-- queueing; other threads take a ticket in order of arrival and are served in
+-- order of ticket.  A thread killed while waiting or while holding the turn
+-- leaves nothing behind: the cleanup removes its ticket from the queue and
+-- releases the holder if it still is the holder.
+data TurnQueue = TurnQueue
+  { tqNext :: !(TVar Int)                      -- last ticket handed out
+  , tqQueue :: !(TVar [Int])                   -- tickets still waiting, FIFO
+  , tqHolder :: !(TVar (Maybe (ThreadId, Int))) -- holder ThreadId and nesting depth
+  , tqGen :: !(TVar Int)                       -- bumped to wake waiting threads
+  }
+
+{-# NOINLINE processTurn #-}
+processTurn :: TurnQueue
+processTurn = unsafePerformIO $ TurnQueue
+  <$> newTVarIO 0 <*> newTVarIO [] <*> newTVarIO Nothing <*> newTVarIO 0
+
+-- | Wake process-turn waiters after `endDatabaseWaits` or a change of the wait
+-- times, so a stop is acted on without waiting out the rest of a slice.
+wakeTurnWaiters :: IO ()
+wakeTurnWaiters = atomically $ modifyTVar' (tqGen processTurn) (+ 1)
+
+withProcessTurn :: IO a -> IO a
+withProcessTurn action = mask $ \restore -> do
+  self <- myThreadId
+  -- Fast path, one STM transaction and no timer: re-enter if we already hold
+  -- the turn, or take it at once if it is free and nobody queues.
+  immediate <- atomically $ do
+    holder <- readTVar (tqHolder processTurn)
+    case holder of
+      Just (h, depth) | h == self -> do
+        writeTVar (tqHolder processTurn) (Just (self, depth + 1))
+        pure True
+      Nothing -> do
+        q <- readTVar (tqQueue processTurn)
+        case q of
+          [] -> do
+            writeTVar (tqHolder processTurn) (Just (self, 1))
+            pure True
+          _ -> pure False
+      _ -> pure False
+  if immediate
+    then restore action `finally` atomically (releaseHolder self)
+    else do
+      began <- getMonotonicTimeNSec
+      ticket <- atomically $ do
+        n <- readTVar (tqNext processTurn)
+        let t = n + 1
+        writeTVar (tqNext processTurn) t
+        modifyTVar' (tqQueue processTurn) (\q -> q ++ [t])
+        pure t
+      let loop toldOnce = do
+            gen <- atomically $ readTVar (tqGen processTurn)
+            timer <- registerDelay 50000   -- 50 ms slices for gone / grace / notice
+            gotIt <- restore $ atomically $
+              (True <$ grantTicketSTM self ticket) `orElse`
+              (False <$ wakeOnly gen timer)
+            if gotIt
+              then restore action
+              else do
+                (told', problem) <- databaseWaitProblem toldOnce began
+                case problem of
+                  Just message -> throwIO (userError message)
+                  Nothing -> loop told'
+      loop False `finally` atomically (cleanupTicket self ticket)
+  where
+    grantTicketSTM :: ThreadId -> Int -> STM ()
+    grantTicketSTM self ticket = do
+      holder <- readTVar (tqHolder processTurn)
+      case holder of
+        Just _ -> STM.retry
+        Nothing -> do
+          q <- readTVar (tqQueue processTurn)
+          case q of
+            (h : rest) | h == ticket -> do
+              writeTVar (tqQueue processTurn) rest
+              writeTVar (tqHolder processTurn) (Just (self, 1))
+            _ -> STM.retry
+
+    wakeOnly :: Int -> TVar Bool -> STM ()
+    wakeOnly gen timer = do
+      g <- readTVar (tqGen processTurn)
+      fired <- readTVar timer
+      unless (g /= gen || fired) STM.retry
+
+    cleanupTicket :: ThreadId -> Int -> STM ()
+    cleanupTicket self ticket = do
+      modifyTVar' (tqQueue processTurn) (filter (/= ticket))
+      releaseHolder self
+
+    releaseHolder :: ThreadId -> STM ()
+    releaseHolder self = do
+      holder <- readTVar (tqHolder processTurn)
+      case holder of
+        Just (h, depth) | h == self ->
+          writeTVar (tqHolder processTurn) (if depth > 1 then Just (self, depth - 1) else Nothing)
+        _ -> pure ()
+
+-- | The checks a database wait makes, shared by `retryBusy` and a thread
+-- waiting for the process turn: whether its client has gone, whether the
+-- daemon is to stop (at once for `waiterAtOnce`, after the grace time
+-- otherwise), and being told of once after `notice`.  Returns whether the
+-- notice was given and, when the wait must end, why.  Run outside
+-- `atomically`, since `waiterGone`, `logLine` and `waiterTell` are IO actions.
+databaseWaitProblem :: Bool -> Word64 -> IO (Bool, Maybe String)
+databaseWaitProblem told began = do
+  now <- getMonotonicTimeNSec
+  (notice, grace) <- readIORef waitTimes
+  waiter <- Map.lookup <$> myThreadId <*> readIORef waiters
+  gone <- maybe (pure False) waiterGone waiter
+  if gone then pure (told, Just "the client has gone while its request waited for the store database")
+  else do
+    ending <- readIORef waitsEnding
+    if ending && (maybe False waiterAtOnce waiter || now - began >= grace)
+      then pure (told, Just "the daemon is stopping, and the store database is still held")
+      else do
+        let tell = not told && now - began >= notice
+        when tell $ do
+          let line = "guix-daemon: waiting for the store database, which another connection or program holds"
+          logLine line
+          mapM_ (`waiterTell` line) waiter
+        pure (told || tell, Nothing)
+
+withHandleLock :: Database -> IO a -> IO a
+withHandleLock (Database _ owner _) action = bracket acquire release (const action)
   where
     acquire = do
       self <- myThreadId
@@ -319,8 +453,18 @@ withDatabaseLock (Database _ owner) action = bracket acquire release (const acti
         Just (held, 1) | held == self -> writeTVar owner Nothing
         _ -> pure ()
 
+withDatabaseLock :: Database -> IO a -> IO a
+withDatabaseLock database@(Database _ _ noWalVfs) action
+  | noWalVfs = withProcessTurn (withHandleLock database action)
+  | otherwise = withHandleLock database action
+
+-- | Closing takes only the handle's own lock, never the process turn and never
+-- throws: a closed session's cleanup must finish its descriptors even while
+-- another thread has the turn and even when this client has gone.  With a
+-- rollback journal SQLite takes no lock to close a handle with no open
+-- transaction, and `withDatabaseLock` keeps transactions inside the turn.
 closeDatabase :: Database -> IO ()
-closeDatabase database@(Database handle _) = withDatabaseLock database $ do
+closeDatabase database@(Database handle _ _) = withHandleLock database $ do
   _ <- c_close handle
   pure ()
 
@@ -374,13 +518,13 @@ waitTimes :: IORef (Word64, Word64)
 waitTimes = unsafePerformIO (newIORef (60 * 1000000000, 10 * 1000000000))
 
 setDatabaseWaitTimes :: Word64 -> Word64 -> IO ()
-setDatabaseWaitTimes notice grace = writeIORef waitTimes (notice, grace)
+setDatabaseWaitTimes notice grace = writeIORef waitTimes (notice, grace) >> wakeTurnWaiters
 
 -- | The daemon is to stop: a wait for a busy database, which another program
 -- could make endless, now ends.  What holds the database for a moment, as
 -- another of the daemon's own connections does, is still waited for.
 endDatabaseWaits :: IO ()
-endDatabaseWaits = writeIORef waitsEnding True
+endDatabaseWaits = writeIORef waitsEnding True >> wakeTurnWaiters
 
 -- | Retry a database action for as long as it fails with SQLITE_BUSY/LOCKED, as
 -- the C++ daemon's retrySQLite (sqlite.hh) does: `while (true) { try ... catch
@@ -405,37 +549,32 @@ retryBusy action = try action >>= \case
   Left (_ :: DatabaseBusy) -> getMonotonicTimeNSec >>= again False
   where
     again told began = do
-      now <- getMonotonicTimeNSec
-      (notice, grace) <- readIORef waitTimes
-      waiter <- Map.lookup <$> myThreadId <*> readIORef waiters
-      gone <- maybe (pure False) waiterGone waiter
-      when gone $ throwIO (userError "the client has gone while its request waited for the store database")
-      ending <- readIORef waitsEnding
-      when (ending && (maybe False waiterAtOnce waiter || now - began >= grace)) $
-        throwIO (userError "the daemon is stopping, and the store database is still held")
-      let tell = not told && now - began >= notice
-      when tell $ do
-        let line = "guix-daemon: waiting for the store database, which another connection or program holds"
-        logLine line
-        mapM_ (`waiterTell` line) waiter
-      let jitter = fromIntegral (now `mod` 100)   -- 0..99, varied per call
-      threadDelay (1000 + jitter * 1000)          -- 1..100 ms, as C++ <= 0.1s
-      try action >>= \case
-        Right value -> pure value
-        Left (_ :: DatabaseBusy) -> again (told || tell) began
+      (told', problem) <- databaseWaitProblem told began
+      case problem of
+        Just message -> throwIO (userError message)
+        Nothing -> do
+          now <- getMonotonicTimeNSec
+          let jitter = fromIntegral (now `mod` 100)   -- 0..99, varied per call
+          threadDelay (1000 + jitter * 1000)          -- 1..100 ms, as C++ <= 0.1s
+          try action >>= \case
+            Right value -> pure value
+            Left (_ :: DatabaseBusy) -> again told' began
 
 -- | Outside a transaction a statement which finds the database busy holds
 -- nothing of it and is run again; inside one the whole transaction is.
 alone :: Database -> IO a -> IO a
-alone (Database handle _) action = do
-  outside <- (/= 0) <$> c_get_autocommit handle
-  if outside then retryBusy action else action
+alone database@(Database handle _ _) action = do
+  outside <- withDatabaseLock database ((/= 0) <$> c_get_autocommit handle)
+  -- Outside a transaction the turn is held for ONE attempt only: a thread
+  -- retrying a busy statement must release it between attempts so the holder
+  -- (even one on this handle that ran `begin' earlier) can commit and let go.
+  if outside then retryBusy (withDatabaseLock database action) else withDatabaseLock database action
 
 prepare :: Database -> ByteString -> IO Statement
-prepare database sql = withDatabaseLock database $ alone database (prepareOnce database sql)
+prepare database sql = alone database (prepareOnce database sql)
 
 prepareOnce :: Database -> ByteString -> IO Statement
-prepareOnce database@(Database handle lock) sql = withDatabaseLock database $
+prepareOnce database@(Database handle lock _) sql = withDatabaseLock database $
   alloca $ \statement -> do
     result <- B.useAsCStringLen sql $ \(text, len) ->
       c_prepare handle text (fromIntegral len) statement nullPtr
@@ -469,8 +608,7 @@ bindValues database statement values = do
         check database =<< c_bind_text (statementPtr statement) index pointer (fromIntegral len) transient 1
 
 query :: Database -> Statement -> [Value] -> IO [[Value]]
-query database statement values =
-  withDatabaseLock database $ alone database (queryOnce database statement values)
+query database statement values = alone database (queryOnce database statement values)
 
 queryOnce :: Database -> Statement -> [Value] -> IO [[Value]]
 queryOnce database statement values = withDatabaseLock database $ do
@@ -523,6 +661,6 @@ check database result
   | otherwise = databaseError database >>= throwIO . userError
 
 databaseError :: Database -> IO String
-databaseError (Database handle _) = do
+databaseError (Database handle _ _) = do
   message <- c_errmsg handle
   if message == nullPtr then pure "unknown SQLite error" else peekCString message
