@@ -24,7 +24,12 @@ static void fail(const char *what) {
   exit(1);
 }
 
-int main(void) {
+int main(int argc, char **args) {
+  if (argc == 2 && !strcmp(args[1], "check-writer")) {
+    int fd = atoi(getenv("UNRELATED_FD"));
+    if (fcntl(fd, F_GETFD) != -1) return 23;
+    return errno == EBADF ? 0 : 1;
+  }
   int unrelated[2];
   int logpipe[2];
   if (pipe(unrelated) < 0 || pipe(logpipe) < 0) fail("pipe");
@@ -32,13 +37,12 @@ int main(void) {
   snprintf(fd_env, sizeof fd_env, "UNRELATED_FD=%d", unrelated[1]);
   char *const envp[] = {fd_env, NULL};
   char *const argv[] = {
-    (char *)"/bin/sh", (char *)"-c",
-    (char *)"if test -e /proc/self/fd/$UNRELATED_FD; then exit 23; fi; exit 0",
+    args[0], (char *)"check-writer",
     NULL
   };
   pid_t pid;
   char message[512];
-  if (goonix_spawn_builtin("/bin/sh", NULL, argv, envp, NULL, logpipe[1], 0,
+  if (goonix_spawn_builtin(args[0], NULL, argv, envp, NULL, logpipe[1], 0,
                            0, 0, NULL, 0, &pid, message,
                            sizeof message) != 0) fail("spawn");
   close(logpipe[1]);

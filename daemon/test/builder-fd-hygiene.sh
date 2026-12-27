@@ -13,6 +13,10 @@ goonix_run_capped "$CC" -std=c99 -O2 -Wall -Wextra -Werror \
   -o "$out/builder-fd-hygiene" "$root/daemon/test/builder-fd-hygiene.c" \
   "$root/daemon/cbits/helpers.c"
 goonix_run_capped "$out/builder-fd-hygiene"
+if test "$(uname -s)" = GNU; then
+  echo 'SKIP: forced close_range ENOSYS (no seccomp on the Hurd)'
+  exit 0
+fi
 goonix_run_capped "$CC" -std=c99 -O2 -Wall -Wextra -Werror \
   -o "$out/deny-close-range" "$root/daemon/test/deny-close-range.c"
 if goonix_run_capped "$out/deny-close-range" "$out/builder-fd-hygiene"; then
