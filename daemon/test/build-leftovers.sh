@@ -45,6 +45,13 @@ start_daemon() {
 stop_daemon() { goonix_stop_capped "$pid" "$scope"; pid=; }
 daemon_process() {
   local p
+  if test "$(uname -s)" = GNU; then
+    p=$(pgrep -P "$pid") || return 1
+    [[ $p =~ ^[0-9]+$ ]] || return 1
+    grep -Fq -- "--listen=$GUIX_DAEMON_SOCKET" "/proc/$p/cmdline" || return 1
+    echo "$p"
+    return
+  fi
   for p in $(pgrep -f -- "--listen=$GUIX_DAEMON_SOCKET"); do
     if test "$(cat "/proc/$p/comm" 2>/dev/null)" = guix-daemon; then echo "$p"; fi
   done
@@ -130,8 +137,17 @@ expect_nothing_left cancel
 client orphan >"$fixture/orphan.log" 2>&1 &
 orphan=$!
 wait_for "the builder's start" test -e "$fixture/signal/started-orphan"
-used=$(listing | grep '^goonix-sandbox-')
-kill -9 $(daemon_process)
+if test "$(uname -s)" = GNU; then
+  echo "SKIP: live sandbox and plan (the Hurd daemon runs builders directly)"
+  used=$(listing | sed -n '/^goonix-build-/p')
+  if test -z "$used"; then fail "orphan: missing active build directory"; fi
+else
+  used=$(listing | grep '^goonix-sandbox-')
+fi
+victims=$(daemon_process)
+test -n "$victims"
+mapfile -t processes <<< "$victims"
+kill -9 "${processes[@]}"
 wait "$orphan" || true
 stop_daemon_launcher=$pid
 wait "$stop_daemon_launcher" 2>/dev/null || true
@@ -155,9 +171,9 @@ mkdir "$builds/goonix-build-999999999-1-0"
 : >"$builds/unrelated"
 start_daemon
 kept=$(listing)
-expected=$( (echo "$used"; echo "goonix-build-999999999-1-0"; listing | grep '^goonix-build-' || true
+expected=$( (if test -n "$used"; then echo "$used"; fi; echo "goonix-build-999999999-1-0"; listing | grep '^goonix-build-' || true
              echo "goonix-sandbox-$live-1-0.plan"; echo unrelated) | grep . | sort -u)
-if test "$kept" = "$expected"; then echo "PASS orphan: the used sandbox and the live names kept, the rest removed"
+if test "$kept" = "$expected"; then echo "PASS orphan: the used directory and the live names kept, the rest removed"
 else fail "orphan: kept:" $kept "-- expected:" $expected; fi
 : >"$fixture/signal/release-orphan"
 wait_for "the end of the orphaned builder" ended orphan
@@ -166,6 +182,7 @@ if test -n "$first_scope"; then systemctl --user stop "$first_scope" 2>/dev/null
 start_daemon
 left=$(listing | grep '^goonix-sandbox-' | grep -v "^goonix-sandbox-$live-" || true)
 if test -n "$left"; then fail "orphan ended: left behind:" $left
+elif test "$(uname -s)" = GNU; then echo "SKIP: orphan sandbox removal (no sandbox on the Hurd)"
 else echo "PASS orphan ended: its sandbox removed"; fi
 stop_daemon
 
