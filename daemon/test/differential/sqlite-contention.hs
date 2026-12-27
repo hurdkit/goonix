@@ -92,6 +92,10 @@ main = do
   b <- openReadWrite dbPath
   execute a "create table if not exists t (x integer);" []
   execute a "delete from t;" []
+  -- B has to know the table before A locks the file.  SQLite reads the schema
+  -- with the first statement; where a lock keeps out readers as well (no WAL),
+  -- it then says "no such table" instead of waiting.
+  _ <- queryValues b "select count(*) from t;" []
 
   aReady <- newEmptyMVar      -- A holds the write lock
   aDone <- newEmptyMVar       -- A has committed
