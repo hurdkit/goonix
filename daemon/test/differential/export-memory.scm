@@ -17,16 +17,27 @@
        (drv (derivation store "export-mem" bash (list "-e" script)
                         #:inputs (list (list bash) (list script))
                         #:env-vars (list (cons "MB" (number->string mb)))))
-       (out (derivation->output-path drv)))
+       (out (derivation->output-path drv))
+       (size (* mb 1048576))
+       ;; Framing of an aligned non-executable regular file.
+       (nar-size (+ size 112)))
+  (define (padded path)
+    (* 8 (ceiling (/ (bytevector-length (string->utf8 path)) 8))))
   (build-derivations store (list drv))
-  (format #t "export-mem built mb=~s valid=~s narSize=~s\n"
-          mb (valid-path? store out)
-          (path-info-nar-size (query-path-info store out)))
+  (unless (valid-path? store out) (error "unregistered output" out))
+  (unless (= (stat:size (stat out)) size) (error "wrong output size" out size))
+  (let ((nar (path-info-nar-size (query-path-info store out))))
+    (unless (= nar nar-size) (error "wrong NAR size" nar nar-size))
+    (format #t "export-mem built mb=~s valid=#t narSize=~s\n" mb nar))
   ;; Export the large output through the daemon (op 16).  sign? #f avoids the
   ;; signing-key dependency; the NAR streaming path is identical either way.
   (let ((archive (call-with-bytevector-output-port
                    (lambda (port) (export-paths store (list out) port #:sign? #f)))))
-    (format #t "export-mem exported mb=~s archive-bytes=~s daemon-alive=~s\n"
-            mb (bytevector-length archive)
-            (valid-path? store out)))
+    ;; Two item markers, magic, two lengths, zero references and no signature.
+    (let ((expected (+ nar-size 56 (padded out) (padded (derivation-file-name drv)))))
+      (unless (= (bytevector-length archive) expected)
+        (error "wrong archive size" (bytevector-length archive) expected)))
+    (unless (valid-path? store out) (error "output invalid after export" out))
+    (format #t "export-mem exported mb=~s archive-bytes=~s daemon-alive=#t\n"
+            mb (bytevector-length archive)))
   (close-connection store))

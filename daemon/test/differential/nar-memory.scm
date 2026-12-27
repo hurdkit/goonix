@@ -17,8 +17,12 @@
                         #:inputs (list (list bash) (list script))
                         #:env-vars (list (cons "MB" (number->string mb))))))
   (build-derivations store (list drv))
-  (format #t "nar-mem built mb=~s valid=~s narSize=~s\n"
-          mb
-          (valid-path? store (derivation->output-path drv))
-          (path-info-nar-size (query-path-info store (derivation->output-path drv))))
+  (let* ((out (derivation->output-path drv))
+         (size (* mb 1048576)))
+    (unless (valid-path? store out) (error "unregistered output" out))
+    (unless (= (stat:size (stat out)) size) (error "wrong output size" out size))
+    ;; A non-executable regular file with an aligned payload has 112 bytes of framing.
+    (let ((nar (path-info-nar-size (query-path-info store out))))
+      (unless (= nar (+ size 112)) (error "wrong NAR size" nar (+ size 112)))
+      (format #t "nar-mem built mb=~s valid=#t narSize=~s\n" mb nar)))
   (close-connection store))

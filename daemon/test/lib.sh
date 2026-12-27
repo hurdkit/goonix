@@ -2,6 +2,22 @@
 # A unix socket address holds 107 bytes, and most tests put the daemon's socket
 # under the build tree, in .scratch: the tree's path may be up to 56 bytes long.
 #
+goonix_memory_workloads() {
+  # The Hurd reports current RSS, but neither a high-water mark nor a way
+  # to reset it. Exercise both sizes and require the original daemon to live.
+  local workload=$1 launcher=$2 child size
+  child=$(pgrep -P "$launcher") || return 1
+  [[ $child =~ ^[0-9]+$ ]] || return 1
+  shift 2
+  for size in "$@"; do
+    "$workload" "$size" || return 1
+    kill -0 "$child" || return 1
+    printf '%s MiB completed, daemon %s alive\n' "$size" "$child"
+  done
+  echo 'PASS both output sizes and registrations checked with the same live daemon'
+  echo 'SKIP: peak growth (no VmHWM or clear_refs on the Hurd)'
+}
+
 # Run each daemon and test client in its own memory-capped, time-limited scope.
 goonix_run_capped() {
   local limit=${GOONIX_TEST_TIMEOUT:-900}

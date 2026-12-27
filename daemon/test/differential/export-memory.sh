@@ -56,8 +56,6 @@ daemon_pids() {
     fi
   done
 }
-mapfile -t pids < <(daemon_pids)
-test "${#pids[@]}" -gt 0
 vmhwm_max() { # largest VmHWM across all daemon processes (parent + forked child)
   local p h max=0
   for p in "${pids[@]}"; do
@@ -89,6 +87,12 @@ build_export_size() { # mb
     "$root/daemon/test/differential/export-memory.scm"
 }
 
+if test "$(uname -s)" = GNU; then
+  goonix_memory_workloads build_export_size "$pid" "$small_mb" "$large_mb"
+  exit 0
+fi
+mapfile -t pids < <(daemon_pids)
+test "${#pids[@]}" -gt 0
 printf 'daemon exe=%s pids=%s\n' "$want" "${pids[*]}"
 reset_hwm
 build_export_size "$small_mb"
