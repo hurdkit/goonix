@@ -1,15 +1,16 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GHC2024 #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
-import Control.Concurrent (forkIO, myThreadId, throwTo)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
+import Control.Concurrent (forkIO, throwTo, yield)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AsyncException (ThreadKilled), SomeException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (atomicModifyIORef', atomicWriteIORef, newIORef, readIORef)
 import Foreign.C.String (withCString)
-import Foreign.C.Types (CInt (..))
+import GHC.Conc (BlockReason (BlockedOnException), ThreadStatus (..), threadStatus)
 import Foreign.Marshal.Utils (copyBytes)
 import qualified Data.Map.Strict as Map
 import Goonix.Build.Users
@@ -22,9 +23,6 @@ check label condition = unless condition (die ("FAIL: " ++ label))
 
 within :: String -> IO a -> IO a
 within label action = timeout 2000000 action >>= maybe (die ("FAIL: timed out: " ++ label)) pure
-
-foreign import ccall safe "usleep"
-  c_usleep :: CInt -> IO CInt
 
 releaseMaybe :: UserPool -> Maybe UserLease -> IO ()
 releaseMaybe _ Nothing = pure ()
@@ -78,6 +76,8 @@ main = do
   check "the first free user of the group is taken" (buildUserUid (userLease again) == buildUserUid (userLease one))
   releaseLease pool again
 
+  resumeCleanup <- newEmptyMVar
+  putMVar resumeCleanup ()
   cleanupStarted <- newEmptyMVar
   cleanupFinished <- newEmptyMVar
   cleanupCalls <- newIORef (0 :: Int)
@@ -85,7 +85,7 @@ main = do
         count <- atomicModifyIORef' cleanupCalls (\n -> (n + 1, n))
         if count == 0 then pure () else do
           putMVar cleanupStarted ()
-          _ <- c_usleep 200000
+          takeMVar resumeCleanup
           putMVar cleanupFinished ()
   result <- try (withBuildUserUsing sweep pool (\_ -> error "builder failed")) :: IO (Either SomeException ())
   check "builder exception propagated" (case result of Left _ -> True; _ -> False)
@@ -95,19 +95,25 @@ main = do
 
   -- The first sweep of the next build does nothing; its last one is cancelled.
   atomicWriteIORef cleanupCalls 0
-  _ <- tryTakeMVar cleanupStarted
-  _ <- tryTakeMVar cleanupFinished
+  within "exception cleanup begins" (takeMVar cleanupStarted)
+  within "exception cleanup ends" (takeMVar cleanupFinished)
   workerDone <- newEmptyMVar
-  workerId <- newEmptyMVar
-  _ <- forkIO $ do
-    putMVar workerId =<< myThreadId
-    result <- try (withBuildUserUsing sweep pool (\_ -> pure ())) :: IO (Either SomeException ())
+  worker <- forkIO $ do
+    result <- try (withBuildUserUsing sweep pool (\_ -> pure ())) :: IO (Either AsyncException ())
     putMVar workerDone result
   within "final cleanup begins" (takeMVar cleanupStarted)
-  worker <- takeMVar workerId
-  throwTo worker ThreadKilled
+  -- throwTo waits for delivery.  Hold the sweep until the exception is
+  -- pending so that even a slow sender cannot miss the cleanup window.
+  sender <- forkIO (throwTo worker ThreadKilled)
+  let pending = threadStatus sender >>= \state -> case state of
+        ThreadBlocked BlockedOnException -> pure ()
+        ThreadFinished -> die "FAIL: cancellation interrupted cleanup"
+        ThreadDied -> die "FAIL: cancellation sender died"
+        _ -> yield >> pending
+  within "cancellation pending" pending
+  putMVar resumeCleanup ()
   outcome <- timeout 2000000 (takeMVar workerDone)
-  check "cancellation is propagated after cleanup" (case outcome of Just (Left _) -> True; _ -> False)
+  check "cancellation is propagated after cleanup" (case outcome of Just (Left ThreadKilled) -> True; _ -> False)
   finished <- timeout 2000000 (takeMVar cleanupFinished)
   check "pending cancellation does not skip the final sweep" (case finished of Just () -> True; Nothing -> False)
   available <- timeout 1000000 (acquireUser pool)
@@ -173,7 +179,11 @@ main = do
     Left err -> do
       let msg = show err
       check "killUser names the uid in the C++ form" (contains msg "cannot kill processes for uid `0'")
+#if defined(gnu_HOST_OS)
+      check "killUser carries the failing step" (contains msg "not ending the processes of user 0")
+#else
       check "killUser carries the failing step" (contains msg "refusing to kill processes for uid 0")
+#endif
     Right () -> die "FAIL: killUser uid 0 unexpectedly succeeded"
   putStrLn "HS-6 build-user parsing, allocation, and cleanup: PASS"
   putStrLn "killUser diagnostic carries the failing step: PASS"
