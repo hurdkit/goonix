@@ -54,6 +54,7 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$root/daemon/test/lib.sh"
+goonix_peer_credentials
 daemon=${1:-${GOONIX_TEST_DAEMON:-$root/guix-daemon}}
 work=${2:-$root/.scratch/verify-repair-lock}
 client=$root/daemon/test/differential/verify-repair-lock.scm
