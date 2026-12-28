@@ -88,8 +88,15 @@ int main(void)
     result = goonix_spawn_builtin("/bin/sh", NULL, argv, envp, NULL, log_fd, 1, 0, 0,
                                   NULL, 0, &pid, message, sizeof message);
     expect("a build user that cannot be taken", result, 1, message,
+#ifdef __GNU__
+           /* Dropping the supplementary groups succeeds here. The next
+              operation, taking gid zero, must still be refused. */
+           "while setting up the child process: in phase setIDs: setgid failed: "
+#else
            "while setting up the child process: in phase setIDs: cannot set "
-           "supplementary groups: Operation not permitted\n", pid, -1);
+           "supplementary groups: "
+#endif
+           "Operation not permitted\n", pid, -1);
   } else
     puts("a build user that cannot be taken: SKIP (run as root)");
 
