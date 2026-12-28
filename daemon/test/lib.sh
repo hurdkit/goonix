@@ -31,6 +31,8 @@ goonix_run_capped() {
 }
 
 goonix_start_capped() {
+  local -a options=()
+  if [[ $1 == --verbose ]]; then options+=(--verbose); shift; fi
   # Use a background function, so the scope name is retained by the caller.
   local name="goonix-test-$$-${RANDOM}-${RANDOM}"
   local limit=${GOONIX_TEST_TIMEOUT:-900}
@@ -38,10 +40,10 @@ goonix_start_capped() {
   if command -v systemd-run >/dev/null 2>&1 && \
       systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 -- true >/dev/null 2>&1; then
     GOONIX_TEST_SCOPE="$name.scope"
-    systemd-run --user --scope --quiet --unit="$name" -p MemoryMax=2G -p MemorySwapMax=0 -- timeout "$limit" "$@" &
+    systemd-run --user --scope --quiet --unit="$name" -p MemoryMax=2G -p MemorySwapMax=0 -- timeout "${options[@]}" "$limit" "$@" &
   else
     printf 'goonix test: systemd-run unavailable; using timeout alone\n' >&2
-    timeout "$limit" "$@" &
+    timeout "${options[@]}" "$limit" "$@" &
   fi
   GOONIX_TEST_PID=$!
 }
@@ -56,7 +58,8 @@ goonix_stop_capped() {
     done
   fi
   kill "$launcher" 2>/dev/null || true
-  wait "$launcher" 2>/dev/null || true
+  GOONIX_TEST_STATUS=0
+  wait "$launcher" 2>/dev/null || GOONIX_TEST_STATUS=$?
 }
 
 # goonix_require_compiled TREE
