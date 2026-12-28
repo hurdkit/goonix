@@ -31,6 +31,14 @@ goonix_peer_credentials() {
   return "$rc"
 }
 
+# The installed sandbox helper explicitly refuses every plan on systems
+# without namespace support. A missing or broken helper is not a skip.
+goonix_no_sandbox() {
+  local answer rc=0
+  answer=$("$root/guix-sandbox" --parse-plan /dev/null 2>&1) || rc=$?
+  [[ $rc == 1 && $answer == 'guix-sandbox: sandboxing is not supported on this platform' ]]
+}
+
 # Run each daemon and test client in its own memory-capped, time-limited scope.
 goonix_run_capped() {
   local limit=${GOONIX_TEST_TIMEOUT:-900}

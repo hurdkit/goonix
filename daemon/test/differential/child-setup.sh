@@ -69,6 +69,10 @@ build_log() {
 
 # CHILD_SETUP_MODES picks some of the three cases.
 for mode in ${CHILD_SETUP_MODES:-direct sandbox early}; do
+  if [[ $mode != direct ]] && goonix_no_sandbox; then
+    echo "SKIP: $mode child setup requires chroot"
+    continue
+  fi
   case $mode in
     direct) run_case direct --disable-chroot ;;
     sandbox) run_case sandbox ;;
