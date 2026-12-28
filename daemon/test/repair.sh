@@ -8,6 +8,7 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
+goonix_peer_credentials
 daemon=$(readlink -f "${1:-${GOONIX_HS_DAEMON:-$root/guix-daemon}}")
 fixtures=${2:-$root/.scratch/repair}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-900}

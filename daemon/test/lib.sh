@@ -18,6 +18,19 @@ goonix_memory_workloads() {
   echo 'SKIP: peak growth (no VmHWM or clear_refs on the Hurd)'
 }
 
+# A local repair request needs the peer uid. Fail on any probe error
+# other than an explicit refusal of the socket option.
+goonix_peer_credentials() {
+  local dir
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/goonix-peer.XXXXXX") || return 1
+  "${CC:-cc}" -o "$dir/probe" "$root/daemon/test/peer-credentials.c" || return 1
+  local rc=0
+  "$dir/probe" || rc=$?
+  rm -f "$dir/probe"
+  rmdir "$dir"
+  return "$rc"
+}
+
 # Run each daemon and test client in its own memory-capped, time-limited scope.
 goonix_run_capped() {
   local limit=${GOONIX_TEST_TIMEOUT:-900}

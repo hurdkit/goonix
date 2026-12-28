@@ -318,7 +318,7 @@ EXTRA_DIST += \
   daemon/test/differential/root-ci-part.sh \
   daemon/test/differential/pidns-guard.sh daemon/test/differential/pidns-isolation.sh \
   daemon/sandbox/README.md daemon/sandbox/guix-sandbox.cc \
-  daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/seed-restore.scm \
+  daemon/sandbox/Makefile daemon/test/lib.sh daemon/test/peer-credentials.c daemon/test/seed-restore.scm \
   daemon/test/sandbox-helper-cleanup.sh daemon/test/sandbox-helper-cleanup.scm \
   daemon/test/repair.sh daemon/test/repair.scm \
   daemon/test/check-outputs.sh daemon/test/check-outputs.scm \
