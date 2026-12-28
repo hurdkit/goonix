@@ -53,8 +53,10 @@ mkfifo "$fixture/tick"
 exec 9<>"$fixture/tick"
 
 # The Haskell daemon carries Goonix module symbols, the C++ one does not.
-if test "$(grep -ac GoonixziStore "$daemon" || true)" -gt 0; then
+if test "${GOONIX_DAEMON_KIND:-}" = haskell || test "$(grep -ac GoonixziStore "$daemon" || true)" -gt 0; then
   export SESSIONS_EXPECT=report
+  export SESSIONS_PEER_PID=yes
+  goonix_peer_credentials || { rc=$?; test "$rc" = 77 || exit "$rc"; SESSIONS_PEER_PID=no; }
 else
   export SESSIONS_EXPECT=none
 fi
@@ -86,8 +88,13 @@ test -S "$GUIX_DAEMON_SOCKET" || fail "the daemon did not start"
 # The launcher is `timeout'; the daemon is its child.
 listening=$(pgrep -P "$launcher" | head -n 1)
 test -n "$listening" || fail "no daemon process below the launcher $launcher"
-test "$(readlink "/proc/$listening/exe")" = "$(readlink -f "$daemon")" \
-  || fail "process $listening below the launcher is not the daemon"
+actual=$(readlink "/proc/$listening/exe" || true)
+if [[ -z $actual && $(uname -s) == GNU ]]; then
+  IFS= read -r -d '' actual < "/proc/$listening/cmdline" || fail "missing daemon command"
+fi
+if [[ $(uname -s) == GNU ]]; then actual=$(readlink -f "$actual"); fi
+test "$actual" = "$(readlink -f "$daemon")" \
+  || fail "process $listening below the launcher is $actual, expected $(readlink -f "$daemon")"
 export SESSIONS_DAEMON_PID=$listening
 
 status=0

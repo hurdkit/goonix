@@ -20,6 +20,7 @@
 
 (define fixture (getenv "SESSIONS_FIXTURE"))
 (define expect (string->symbol (getenv "SESSIONS_EXPECT")))
+(define credentials? (not (equal? (getenv "SESSIONS_PEER_PID") "no")))
 (define daemon-pid (string->number (getenv "SESSIONS_DAEMON_PID")))
 (define (in-fixture name) (string-append fixture "/" name))
 (define (say . text) (for-each display text) (newline) (force-output))
@@ -142,14 +143,18 @@ denotes: a list of (NUMBER CLIENT LOCKS CHILDREN)."
      ;; The building and the idle connection, not the asking one.
      (assert (= 2 (length sessions))
              "sessions reported while three connections are open: " sessions)
-     (assert (every (match-lambda ((_ client _ _) (eqv? client (getpid))))
+     (let ((expected (if credentials? (getpid) 0)))
+       (assert (every (match-lambda ((_ client _ _) (eqv? client expected)))
                     sessions)
-             "a session's client is not this process: " sessions)
+               "unexpected session client pid: " sessions))
      (assert (apply < (map first sessions))
              "the session numbers do not tell the sessions apart: " sessions)
      (match sessions
        (((_ _ locks children) (_ _ idle-locks idle-children))
-        (assert (equal? locks (list (string-append out ".lock")))
+        ;; Only a trusted client may learn the names of locked paths.
+        (assert (if credentials?
+                    (equal? locks (list (string-append out ".lock")))
+                    (null? locks))
                 "the building session's locks: " locks)
         (assert (and (null? idle-locks) (null? idle-children))
                 "the idle session holds " idle-locks " " idle-children)
