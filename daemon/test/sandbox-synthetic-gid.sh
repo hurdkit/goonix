@@ -5,6 +5,10 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
+if goonix_no_sandbox; then
+  echo 'SKIP: synthetic groups require a user namespace'
+  exit 77
+fi
 fixture=${1:-$root/.scratch/sandbox-synthetic-gid}
 daemon=${GOONIX_HS_DAEMON:-$root/guix-daemon}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-180}
