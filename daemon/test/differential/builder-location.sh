@@ -29,6 +29,10 @@ trap cleanup EXIT
 
 failed=0
 for mode in direct sandbox; do
+  if [[ $mode == sandbox ]] && goonix_no_sandbox; then
+    echo "SKIP: sandbox builder locations require chroot"
+    continue
+  fi
   if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -rf "$fixture"; fi
   "$root/daemon/test/differential/prepare-write-fixture.sh" "$fixture"
   mkdir -p "$fixture/etc" "$fixture/cache"
