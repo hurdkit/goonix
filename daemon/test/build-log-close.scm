@@ -47,7 +47,8 @@
                  ;; write, and this one could fall inside one of them.
                  "echo first line of gone\n"
                  "( while ! test -e " signal "/release; do\n"
-                 "    echo \"$line\"\n"
+                 "    echo \"$line\" || break\n"
+                 "    if test -e " signal "/count; then echo . >> " signal "/written; fi\n"
                  "    read -t 0.05 _ <> " signal "/tick || true\n"
                  "  done ) &\n"
                  "echo $! > " signal "/writer.pid\n"

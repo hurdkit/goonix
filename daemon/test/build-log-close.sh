@@ -64,12 +64,24 @@ open_log() {
     grep -F -- "-$1.drv" || true
 }
 closed() { # case name line
-  local i log held= before=$failures
-  for i in $(seq 1 200); do
-    held=$(open_log "$2")
-    test -z "$held" && break
-    sleep .05
-  done
+  local i log held= before=$failures checked="the log is closed and whole"
+  # Without descriptor links, wait for the gzip trailer within the same
+  # polling budget. Check the complete contents below in either case.
+  if [[ $(uname -s) == GNU && ! -d /proc/self/fd ]]; then
+    for i in $(seq 1 200); do
+      log=$(find "$GUIX_LOG_DIRECTORY" -name "*-$2.drv.gz")
+      if test -n "$log" && gzip -t "$log" 2>/dev/null; then break; fi
+      sleep .05
+    done
+    checked="the compressed log is whole"
+    echo "SKIP: no descriptor links for $2, checking compressed contents"
+  else
+    for i in $(seq 1 200); do
+      held=$(open_log "$2")
+      test -z "$held" && break
+      sleep .05
+    done
+  fi
   log=$(find "$GUIX_LOG_DIRECTORY" -name "*-$2.drv.gz")
   if test -n "$held"; then
     echo "FAIL $1: the log is still open: ${held##*-> }"
@@ -82,7 +94,7 @@ closed() { # case name line
     echo "FAIL $1: the log does not hold what the builder wrote"
     failures=$((failures + 1))
   fi
-  test "$failures" != "$before" || echo "PASS $1: the log is closed and whole"
+  test "$failures" != "$before" || echo "PASS $1: $checked"
 }
 
 start_client gone
@@ -95,7 +107,14 @@ for i in $(seq 1 1200); do kill -0 "$builder" 2>/dev/null || break; sleep .05; d
 ! kill -0 "$builder" 2>/dev/null || { echo "FAIL the builder of the client that went is still there"; exit 1; }
 closed "the client went" gone "first line of gone"
 # It writes far more than a pipe holds, so it goes on only while it is read.
-written() { sed -n 's/^wchar: //p' "/proc/$writer/io" 2>/dev/null || echo 0; }
+if [[ $(uname -s) == GNU && ! -r /proc/$writer/io ]]; then
+  # Count completed writes in the writer when procfs has no byte counter.
+  : > "$fixture/signal/written"
+  touch "$fixture/signal/count"
+  written() { wc -c < "$fixture/signal/written"; }
+else
+  written() { sed -n 's/^wchar: //p' "/proc/$writer/io" 2>/dev/null || echo 0; }
+fi
 sleep 1
 before=$(written)
 sleep 1
