@@ -11,6 +11,10 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
+if goonix_no_sandbox; then
+  echo 'SKIP: stale sandbox mounts require a mount namespace'
+  exit 77
+fi
 daemon=$(readlink -f "${1:-${GOONIX_TEST_DAEMON:-$root/guix-daemon}}")
 number=${2:-3000}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-900}
