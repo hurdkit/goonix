@@ -64,6 +64,9 @@ for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"
 test -S "$GUIX_DAEMON_SOCKET"
 failed=
 for name in $cases; do
+  if test "$name" = e-repair; then
+    goonix_peer_credentials || { rc=$?; test "$rc" = 77 && continue; exit "$rc"; }
+  fi
   status=0
   GOONIX_TEST_TIMEOUT=${KEEP_VALID_OUTPUTS_CASE_TIMEOUT:-180} \
     goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$client" \
