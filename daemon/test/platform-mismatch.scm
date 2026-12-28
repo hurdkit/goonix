@@ -59,9 +59,7 @@
 
 (define (other-kernel-system)
   ;; A system type of another operating system kernel than this daemon's.
-  (if (string=? (%current-system) "x86_64-gnu")
-      "x86_64-linux"
-      "x86_64-pc-gnu"))
+  "aarch64-freebsd")
 
 (define (other-kernel-systems)
   ;; Both spellings of a foreign system: the one the gate used on GNU/Hurd
@@ -156,12 +154,14 @@
                     100)
    ;; The Linux 32-bit alias (i686-linux on x86_64-linux) is not rejected as
    ;; a platform mismatch; on other systems the contract still refuses it.
-   (let* ((drv (build-derivation "i686-alias" "i686-linux"))
-          (result (call-with-values (lambda () (attempt drv)) list)))
-     (format #t "i686-alias: result=~s~%" (car result))
-     (assert (not (string-contains (cadr result) "is required to build"))
-             "i686-linux was rejected as a platform mismatch"))
-   (format #t "i686 alias is not a platform mismatch: PASS~%"))
+   (let ((drv (build-derivation "i686-alias" "i686-linux")))
+     (if (string=? (own-system) "x86_64-linux")
+         (let-values (((result output) (attempt drv)))
+           (format #t "i686-alias: result=~s~%" result)
+           (assert (not (string-contains output "is required to build"))
+                   "i686-linux was rejected as a platform mismatch")
+           (format #t "i686 alias is not a platform mismatch: PASS~%"))
+         (expect-rejected "i686-alias" drv 100))))
   ((offload)
    ;; Offload precedence: a mismatched derivation that does not prefer a local
    ;; build is still offered to the offload hook first (C++ tryBuildHook runs
