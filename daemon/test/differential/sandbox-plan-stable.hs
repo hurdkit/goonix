@@ -16,7 +16,7 @@ import System.Directory (createDirectory, removeDirectoryRecursive, getTemporary
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..))
 import System.Posix.Process (getProcessID)
-import System.Process (rawSystem)
+import System.Process (rawSystem, readProcessWithExitCode)
 
 main :: IO ()
 main = do
@@ -40,11 +40,14 @@ main = do
   bracket (createDirectory directory >> pure directory) removeDirectoryRecursive $ \directory -> do
     let path = directory <> "/plan"
     B.writeFile path planBytes
-    parsed <- rawSystem helper ["--parse-plan", path]
-    unless (parsed == ExitSuccess) (ioError (userError "real sandbox parser rejected a complete encoded plan"))
-    B.writeFile path (B.take 4 planBytes)
-    truncated <- rawSystem helper ["--parse-plan", path]
-    unless (truncated /= ExitSuccess) (ioError (userError "parser accepted a truncated plan"))
+    (parsed, _, message) <- readProcessWithExitCode helper ["--parse-plan", path] ""
+    if parsed == ExitFailure 1 && message == "guix-sandbox: sandboxing is not supported on this platform\n"
+      then putStrLn "SKIP: sandbox helper has no plan parser"
+      else do
+        unless (parsed == ExitSuccess) (ioError (userError ("real sandbox parser rejected a complete encoded plan: " ++ message)))
+        B.writeFile path (B.take 4 planBytes)
+        truncated <- rawSystem helper ["--parse-plan", path]
+        unless (truncated /= ExitSuccess) (ioError (userError "parser accepted a truncated plan"))
   engine <- C.readFile source
   -- The ways the engine writes a file it names by a path: together they must
   -- name the plan exactly once, and before the helper is spawned.
