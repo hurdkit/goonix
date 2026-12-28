@@ -16,7 +16,7 @@ fixture=${2:-$root/.scratch/own-failures}
 export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-600}
 export GUILE_AUTO_COMPILE=0
 
-pid= scope=
+pid= scope= private=
 stop_daemon() {
   if test -n "$pid"; then goonix_stop_capped "$pid" "$scope"; fi
   pid= scope=
@@ -25,7 +25,8 @@ cleanup() {
   status=$?
   trap - EXIT
   stop_daemon
-  return "$status"
+  if [[ -n $private ]]; then settrans -fga "$private" || status=1; fi
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -70,9 +71,31 @@ client again
 client forbidden
 client forbidden-again
 stop_daemon
-start_daemon 4096
+if [[ $(uname -s) == GNU ]]; then
+  # The file size limit does not survive exec here. Leave room for the
+  # builder's 8 MiB file, but not for the daemon's copy alongside it.
+  # Use a fresh database for the private store and keep it across retries.
+  mkdir "$fixture/disk" "$fixture/large-db"
+  sqlite3 "$fixture/large-db/db.sqlite" < "$root/guix/store/schema.sql"
+  printf 7 > "$fixture/large-db/schema"
+  image=$fixture/store.ext2
+  if [[ -n ${GOONIX_TEST_EXT2_IMAGE:-} ]]; then
+    cp "$GOONIX_TEST_EXT2_IMAGE" "$image"
+  else
+    mke2fs -q -t ext2 -m 0 -E "root_owner=$(id -u):$(id -g)" "$image" 32M
+  fi
+  settrans -ac "$fixture/disk" /hurd/ext2fs "$image" </dev/null >/dev/null
+  private=$fixture/disk
+  export NIX_STORE_DIR="$private/store" GUIX_DATABASE_DIRECTORY="$fixture/large-db"
+  mkdir "$NIX_STORE_DIR"
+  dd if=/dev/zero of="$private/reserve" bs=1M count=17
+  start_daemon
+else
+  start_daemon 4096
+fi
 client large
 stop_daemon
+if [[ -n $private ]]; then : > "$private/reserve"; fi
 start_daemon
 client large-again
 if test "$status" -ne 0; then tail -20 "$fixture/daemon.log" >&2; fi
