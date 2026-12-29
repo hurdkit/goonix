@@ -418,6 +418,11 @@ inputs, so a fixed glibc would mean to build everything anew.  Later versions
 of glibc have no fastbins and ignore the setting.
 `daemon/test/builder-malloc.sh` checks what a builder finds.
 
+`builtin:download` is a program of the daemon's own Guix, not of an input, and
+keeps the environment of the daemon.  The setting is no part of the derivation:
+a build that writes its environment into its output has a line more there than
+under the C++ daemon.
+
 ## A derivation is read from a plain file
 
 This daemon reads a derivation only from a plain file, as far as its size when
