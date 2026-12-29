@@ -93,13 +93,21 @@ done
 echo "window open:"
 tail -n 2 "$out/watch.log"
 
+# The watcher has seen a deletion, so the client has already flushed its
+# PID.  The process started by goonix_start_capped is only its launcher.
+collector_pid=$(sed -n 's/^client-pid=//p' "$out/collector-client.log")
+if ! [[ $collector_pid =~ ^[1-9][0-9]*$ && $collector_pid != 1 ]]; then
+  echo "WINDOW FAIL: missing or invalid collecting client PID" >&2
+  exit 1
+fi
+
 # Responsiveness on a NEW connection, still inside the window.
 if ! timeout 20 "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/differential/collector-resp-client.scm" >"$out/resp.log" 2>&1; then
   echo "RESPONSIVENESS FAIL: new client did not answer within 20s during the collection" >&2
   cat "$out/resp.log" >&2 || true
   exit 1
 fi
-client_alive=no; kill -0 "$client_pid" 2>/dev/null && client_alive=yes
+client_alive=no; kill -0 "$collector_pid" 2>/dev/null && client_alive=yes
 result_printed=no; grep -q 'collector-client:' "$out/collector-client.log" 2>/dev/null && result_printed=yes
 echo "still-collecting-check: client-alive=$client_alive result-printed=$result_printed"
 grep -q 'still-collecting=#t' "$out/resp.log" || {
@@ -113,7 +121,7 @@ test "$client_alive" = yes && test "$result_printed" = no || {
 }
 
 # Disconnect: SIGKILL the collecting client (socket closes abruptly).
-kill -9 "$client_pid" 2>/dev/null || true
+kill -9 "$collector_pid" || { echo "DISCONNECT FAIL: could not kill collecting client" >&2; exit 1; }
 if test -n "$client_scope"; then systemctl --user stop "$client_scope" 2>/dev/null || true; fi
 wait "$client_pid" 2>/dev/null || true
 client_pid=
