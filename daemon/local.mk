@@ -156,6 +156,7 @@ EXTRA_DIST += \
   daemon/test/stale-sandboxes.sh \
   daemon/test/offload-hooks.scm daemon/test/offload-hooks.sh daemon/test/offload/hooks-helper.sh \
   daemon/test/sandbox-removal.hs daemon/test/sandbox-removal.sh \
+  daemon/test/builder-malloc.scm daemon/test/builder-malloc.sh \
   daemon/test/build-outputs.scm daemon/test/build-outputs.sh \
   daemon/test/delete-mounted.c daemon/test/delete-mounted.sh \
   daemon/test/at-exit.hs daemon/test/at-exit.sh \

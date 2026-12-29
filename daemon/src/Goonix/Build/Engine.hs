@@ -2495,6 +2495,18 @@ builderEnvironment store settings work drv = do
   let base = [("PATH", "/path-not-set"), ("HOME", C.unpack homeDirectory),
               ("NIX_STORE", C.unpack (storeDirectory store)),
               ("NIX_BUILD_CORES", show (settingInt "build-cores" 0 settings))]
+#if defined(gnu_HOST_OS)
+              -- Up to glibc 2.42, malloc keeps lists of small free blocks
+              -- (fastbins) which it changes without its lock, by atomic
+              -- instructions.  On the Hurd they are atomic only in the first
+              -- thread: _hurd_tls_new does not set multiple_threads.  With
+              -- several processors this destroys the heap of a program that
+              -- frees memory in another thread, as Guile does after each
+              -- garbage collection.  Builders use the glibc of their inputs,
+              -- so the lists are turned off here.  A later glibc does not
+              -- have them and ignores this.
+              ++ [("GLIBC_TUNABLES", "glibc.malloc.mxfast=0")]
+#endif
       -- goonix: goonix* and __files/__file:* are daemon metadata, never builder
       -- environment (C++ removeGoonixEnvironment).
       custom = map (\(key, value) -> (C.unpack key, C.unpack value)) (Map.toList (removeGoonixEnvironment (environment drv)))

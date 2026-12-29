@@ -406,6 +406,18 @@ directory on the host, which it cannot reach.
 `daemon/test/differential/sandbox-environment.sh` compares what a builder
 sees under both daemons and leaves that field out.
 
+## On the Hurd, a builder's malloc runs without fastbins
+
+This daemon adds `GLIBC_TUNABLES=glibc.malloc.mxfast=0` to the environment of
+a build on the Hurd, unless the derivation sets that variable itself.  Up to
+glibc 2.42, malloc changes its lists of small free blocks (fastbins) without
+a lock.  On the Hurd that is safe with one processor only, and with several
+the heap of Guile breaks, which runs most builders: it frees memory in a
+thread of its own after a garbage collection.  Builders use the glibc of their
+inputs, so a fixed glibc would mean to build everything anew.  Later versions
+of glibc have no fastbins and ignore the setting.
+`daemon/test/builder-malloc.sh` checks what a builder finds.
+
 ## A derivation is read from a plain file
 
 This daemon reads a derivation only from a plain file, as far as its size when
