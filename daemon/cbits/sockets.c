@@ -23,6 +23,14 @@
 #include <sys/mount.h>
 #endif
 
+#if defined __GNU__ && !defined SO_PEERCRED
+/* The Hurd's server for local sockets can know this option while the C
+   library does not define it yet.  A server without it refuses the option;
+   then the client counts as a stranger. */
+#define SO_PEERCRED 0x1022
+struct ucred { pid_t pid; uid_t uid; gid_t gid; };
+#endif
+
 /* goonix: bind a Unix-domain socket exactly as the C++ daemon's
    open_unix_domain_socket (nix/nix-daemon/guix-daemon.cc): create the parent
    directories, chdir into them and bind the relative name "./socket" (so the

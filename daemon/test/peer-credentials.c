@@ -10,9 +10,13 @@ int main(void)
   unsigned char credentials[256];
   socklen_t size = sizeof credentials;
 #ifndef SO_PEERCRED
-  /* Try the Linux option number when the headers have no definition.
+  /* Try the system's option number when the headers have no definition.
      A native definition always takes precedence. */
+#ifdef __GNU__
+#define SO_PEERCRED 0x1022
+#else
 #define SO_PEERCRED 17
+#endif
 #endif
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0) {
     perror("socketpair");
