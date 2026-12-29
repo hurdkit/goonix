@@ -83,6 +83,8 @@ while ! grep -q 'WATCH started' "$out/watch.log" 2>/dev/null; do
   fi
   kill -0 "$client_pid" 2>/dev/null || { echo "WINDOW FAIL: collecting client died early" >&2; cat "$out/collector-client.log" >&2; exit 1; }
   kill -0 "$watch_pid" 2>/dev/null || {
+    # The watcher can print its last line and exit after the loop's grep.
+    grep -q 'WATCH started' "$out/watch.log" && break
     echo "WATCH FAIL: watcher exited without started (blocked connection?)" >&2
     cat "$out/watch.log" >&2
     exit 1
