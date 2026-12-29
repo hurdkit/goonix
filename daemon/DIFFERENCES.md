@@ -9,9 +9,13 @@ The process model is one threaded process rather than one process per client
 statements and transactions on one client's connection are serialized against
 that connection's concurrent engine jobs, so one client registering a path can
 make another job of the same client wait for a query. Other clients' ordinary
-queries do not take that per-connection lock. Client startup briefly shares a
-process-wide lock for SQLite WAL setup, schema creation, and statement
-preparation. The C++ daemon instead isolates each client in its own process.
+queries do not take that per-connection lock. In WAL mode, path registrations
+in this process take turns, from the first read of the transaction through
+commit or rollback. Readers on other connections need no such turn. A retry
+after a conflict with another writer takes a fresh turn. Client startup
+briefly shares a process-wide lock for SQLite WAL setup, schema creation,
+and statement preparation. The C++ daemon instead isolates each client in
+its own process.
   The client PID is not written over `argv[1]`
 (inventory 1.1 and 9.25).  A vanished client is handled by cancelling its
 Haskell thread rather than by the `SIGPOLL` flag (inventory 1.3).

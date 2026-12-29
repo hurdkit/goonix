@@ -198,7 +198,7 @@ registerPaths :: Store -> [Item] -> IO ()
 registerPaths store items = do
   forM_ items $ \item -> case itemHash item of
     Hash algorithm _ -> when (algorithm /= SHA256) (throwIO (storeError "store registration requires SHA-256"))
-  retryBusy $ withTransaction (database store) $ mapM_ (registerItem store) items
+  retryBusy $ withRegistration (database store) $ mapM_ (registerItem store) items
 
 registerItem :: Store -> Item -> IO ()
 registerItem store (Item path built (Hash _ digest) size references deriver) = do

@@ -29,6 +29,7 @@ module Goonix.Store.Database
   , endDatabaseWaits
   , setDatabaseWaitTimes
   , withTransaction
+  , withRegistration
   , prepare
   , closeStatement
   , withStatement
@@ -308,7 +309,8 @@ setBackFromWal vfs path =
 -- | One FIFO turn for the whole process on a database whose VFS lacks shared
 -- memory (`lacksSharedMemory`: the Hurd's default VFS, or `unix-dotfile` in
 -- tests), where SQLite takes exclusive `flock` locks and sleeping retries of
--- contending threads starve one thread for seconds.  With WAL nothing changes.
+-- contending threads starve one thread for seconds.  With WAL only path
+-- registrations take this turn, leaving readers free to run.
 -- One turn for the whole process, across every handle of it, because the
 -- daemon is one process and its many handles (one per connection and build
 -- goal) share that database.  A thread that holds the turn re-enters without
@@ -484,6 +486,16 @@ withTransaction database action = withDatabaseLock database $ do
   execute database "begin;" []
   (action >>= \result -> execute database "commit;" [] >> pure result)
     `onException` execute database "rollback;" []
+
+-- | Take turns before the first read of a registration.  In WAL mode a
+-- second writer can otherwise commit between that read and the first write,
+-- forcing the whole transaction to start again after a busy wait.  The
+-- other VFSs already take the turn in withDatabaseLock.  Keep retryBusy
+-- outside the turn for conflicts with other processes and other writers.
+withRegistration :: Database -> IO a -> IO a
+withRegistration database@(Database _ _ noWalVfs) action
+  | noWalVfs = withTransaction database action
+  | otherwise = withProcessTurn (withTransaction database action)
 
 -- | What a thread's wait for a busy database has to know of its client:
 -- whether it has hung up, where a line for it goes, and whether a stop of the

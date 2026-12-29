@@ -7,7 +7,7 @@
 -- (\"-\") on the Hurd, dot-file locks elsewhere.
 module Main (main) where
 
-import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
+import Control.Concurrent (forkFinally, forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (IOException, SomeException, bracket, displayException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString.Char8 as C
@@ -15,7 +15,8 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf)
 import Goonix.Store.CaStore (initCaRecords)
 import Goonix.Store.Database
-import Goonix.Store.ReadOnly (Store (database), closeStore, openStore)
+import Goonix.Store.ReadOnly (Store (database), closeStore, isValidPath, openStore)
+import Goonix.Store.Writing (canonicaliseAndHash, registerPath)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -71,6 +72,7 @@ main = do
           bracket (openReadWriteIn vfs path) closeDatabase $ \new ->
             queryValues new "select v from t;" []
         check "so does a connection which is being opened" (answers opened)
+        registrations directory check
         session directory check
         creation directory check
 
@@ -114,6 +116,42 @@ main = do
         execute writer "commit;" []
   count <- readIORef failed
   unless (count == 0) exitFailure
+
+-- | Stop a registration between reading and writing.  SQLite still lets
+-- another connection write in WAL mode.  A second registration must wait
+-- at this point, but an ordinary reader must get through.
+registrations :: FilePath -> (String -> Bool -> IO ()) -> IO ()
+registrations directory check = do
+  let file = directory </> "registrations" </> "db.sqlite"
+      store = directory </> "store"
+      name = store </> "00000000000000000000000000000000-turn"
+      path = C.pack name
+      open = openStore (C.pack store) file (C.pack (directory </> "state"))
+  bracket open closeStore $ \first -> do
+    wal <- inWalMode file
+    if not wal then putStrLn "SKIP: registration with WAL" else
+      bracket open closeStore $ \second -> do
+        createDirectoryIfMissing True store
+        C.writeFile name "contents"
+        (hash, size) <- canonicaliseAndHash first path
+        readBack <- newIORef Nothing
+        done <- newEmptyMVar
+        let register = registerPath second path hash size [] ""
+            gone = Waiter (pure True) (\_ -> pure ()) False
+            client = withWaiter gone $ do
+              valid <- isValidPath second path
+              writeIORef readBack (Just valid)
+              register
+        withRegistration (database first) $ do
+          check "the first transaction sees no path" . not =<< isValidPath first path
+          _ <- forkFinally client (putMVar done)
+          answer <- takeMVar done
+          check "a WAL reader proceeds during registration" . (== Just False) =<< readIORef readBack
+          check "a competing registration waits and its client can leave"
+            (either (isInfixOf "client has gone" . displayException) (const False) answer)
+        check "the departed client left no registration" . not =<< isValidPath first path
+        register
+        check "the next registration succeeds" =<< isValidPath first path
 
 -- | The tables of a new database: one which breaks off on the way leaves none
 -- behind, and what is there without a version file is completed.
