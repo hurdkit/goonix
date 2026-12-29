@@ -123,8 +123,7 @@ for name in $cases; do
       # To the daemon's process alone (the launcher, timeout, would send it
       # on to its process group): the repair's substituter goes on, as it
       # does without the signal.
-      daemon_pid=
-      read -r daemon_pid _ < "/proc/$pid/task/$pid/children" || true
+      daemon_pid=$(pgrep -P "$pid" | head -n 1) || true
       kill -TERM "${daemon_pid:-$pid}"
       echo "  SIGTERM sent to the daemon" >> "$fixture/client.log"
       touch "$fixture/gate/termed"

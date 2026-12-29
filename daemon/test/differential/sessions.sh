@@ -14,7 +14,8 @@
 # One client holds three connections: one builds, with a builder that waits
 # to be let go, one is idle, one asks.  Checked for the Haskell daemon:
 #   - the answer names the daemon's PID and the two other sessions, not the
-#     asking one, each with this client's PID and a number of its own;
+#     asking one, each with a number of its own and with this client's PID,
+#     or 0 where the system tells the user of a client but not its process;
 #   - the building session has the lock file of the output it builds and one
 #     child, which /proc shows as a child of the daemon running the builder;
 #     the idle session has neither;
@@ -55,8 +56,9 @@ exec 9<>"$fixture/tick"
 # The Haskell daemon carries Goonix module symbols, the C++ one does not.
 if test "${GOONIX_DAEMON_KIND:-}" = haskell || test "$(grep -ac GoonixziStore "$daemon" || true)" -gt 0; then
   export SESSIONS_EXPECT=report
-  export SESSIONS_PEER_PID=yes
-  goonix_peer_credentials || { rc=$?; test "$rc" = 77 || exit "$rc"; SESSIONS_PEER_PID=no; }
+  export SESSIONS_PEER_USER=yes SESSIONS_PEER_PID=yes
+  goonix_peer_credentials || { rc=$?; test "$rc" = 77 || exit "$rc"; SESSIONS_PEER_USER=no; }
+  goonix_peer_credentials pid || { rc=$?; test "$rc" = 77 || exit "$rc"; SESSIONS_PEER_PID=no; }
 else
   export SESSIONS_EXPECT=none
 fi

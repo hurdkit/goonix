@@ -25,7 +25,7 @@ goonix_peer_credentials() {
   dir=$(mktemp -d "${TMPDIR:-/tmp}/goonix-peer.XXXXXX") || return 1
   "${CC:-cc}" -o "$dir/probe" "$root/daemon/test/peer-credentials.c" || return 1
   local rc=0
-  "$dir/probe" || rc=$?
+  "$dir/probe" "$@" || rc=$?
   rm -f "$dir/probe"
   rmdir "$dir"
   return "$rc"
