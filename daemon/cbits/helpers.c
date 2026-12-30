@@ -404,13 +404,14 @@ int goonix_end_group(pid_t group, int seconds, char *diag, size_t diag_len)
   return 1;
 }
 
-/* 1 when the child PID has ended, 0 while it runs; it stays to be reaped, so
-   that its number, and its group's, are nobody else's.  -1 on an error. */
-int goonix_has_ended(pid_t pid)
+/* Wait until the child PID has ended; it stays to be reaped, so that its
+   number, and its group's, are nobody else's.  1 when it has ended, -1 on an
+   error.  A signal that interrupts the wait is waited on again. */
+int goonix_wait_ended(pid_t pid)
 {
   siginfo_t info;
   memset(&info, 0, sizeof(info));
-  while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | WNOHANG) < 0)
+  while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0)
     if (errno != EINTR) return -1;
   return info.si_pid != 0;
 }

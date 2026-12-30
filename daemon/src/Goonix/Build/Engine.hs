@@ -2169,6 +2169,7 @@ waitForBuilder settings pid wait lastOutput = do
 
 waitForSandbox :: Int -> IO ProcessStatus
 waitForSandbox pid = do
+  _ended <- waitEndedNonBlocking (fromIntegral pid)
   status <- waitProcessStatusNonBlocking (fromIntegral pid)
   case status of
     Just (Stopped _) -> waitForSandbox pid

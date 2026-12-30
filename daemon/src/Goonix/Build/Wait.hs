@@ -9,13 +9,28 @@
 -- helper) or offload hook would freeze every other client and build in the process
 -- at its next GC.  C++ has no such problem because each client is its own process.
 --
--- Poll with a NONBLOCKING waitpid (WNOHANG) and threadDelay, which releases the
--- capability between polls — the same pattern the daemon already uses for the
--- file-lock wait (Files.hs acquireExternal).  The RTS's own process support
--- (System.Process.waitForProcess) is deliberately NOT used: these children are
--- spawned by the C shims goonix_spawn_sandbox / goonix_spawn_offload, not by the
--- process library, so there is no ProcessHandle to wait on.  Re-registering the raw
--- pid with the RTS would risk a double reap against the existing waitpid calls.
+-- waitEndedNonBlocking waits in a SAFE foreign call: a blocking waitid (WEXITED |
+-- WNOWAIT, without WNOHANG) on a thread of its own, whose answer this one takes from
+-- an MVar, so that it can still be interrupted (a cancelled build, a time limit).
+-- The thread left behind by an interruption waits on until the child ends and then
+-- ends; the caller that lets go kills the builder.  WNOWAIT keeps the child
+-- unreaped, so its number stays its own for whoever signals or waits for it.  A
+-- signal that interrupts the call is waited on again in C.  A fork of the daemon
+-- while such a thread waits (the C shims fork) leaves only the calling thread in the
+-- child, so the wait is not there; in the parent it goes on.
+--
+-- waitProcessStatusNonBlocking polls with a NONBLOCKING waitpid (WNOHANG) and
+-- threadDelay, which releases the capability between polls — the same pattern the
+-- daemon already uses for the file-lock wait (Files.hs acquireExternal).  It gives
+-- the decoded status (exited, signalled, stopped) that only the reaping waitpid
+-- has.  waitForSandbox waits with waitEndedNonBlocking first, so its poll finds the
+-- status at once; finishOffload and stopHook, which may both wait for the same
+-- hook, still poll.
+-- The RTS's own process support (System.Process.waitForProcess) is deliberately NOT
+-- used: these children are spawned by the C shims goonix_spawn_sandbox /
+-- goonix_spawn_offload, not by the process library, so there is no ProcessHandle to
+-- wait on.  Re-registering the raw pid with the RTS would risk a double reap against
+-- the existing waitpid calls.
 --
 -- A raw waitpid is used (not getProcessStatus False) because WNOHANG returns 0 while
 -- the child still runs and -1/ECHILD when there is no child; getProcessStatus False
@@ -26,7 +41,7 @@ module Goonix.Build.Wait
   , waitEndedNonBlocking
   ) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (throwIO)
 import Data.Bits ((.&.), shiftR)
 import Foreign.C.Error (eCHILD, eINTR, errnoToIOError, getErrno)
@@ -38,17 +53,18 @@ import System.Exit (ExitCode (..))
 import System.Posix.Process (ProcessStatus (..))
 import System.Posix.Types (ProcessID, CPid(..))
 
-foreign import ccall unsafe "goonix_has_ended"
-  c_has_ended :: CPid -> IO CInt
+foreign import ccall safe "goonix_wait_ended"
+  c_wait_ended :: CPid -> IO CInt
 
--- | Wait, without blocking a capability, until the child PID has ended, and
--- leave it to be reaped.  False, at once, where that cannot be watched.
+-- | Wait until the child PID has ended, and leave it to be reaped.  False,
+-- at once, where that cannot be watched.
 waitEndedNonBlocking :: ProcessID -> IO Bool
-waitEndedNonBlocking pid = do
-  ended <- c_has_ended pid
-  if ended == 0
-    then threadDelay 10000 >> waitEndedNonBlocking pid
-    else pure (ended == 1)
+waitEndedNonBlocking (CPid raw) = do
+  answer <- newEmptyMVar
+  _ <- forkIO $ do
+    ended <- c_wait_ended (fromIntegral raw)
+    putMVar answer (ended == 1)
+  takeMVar answer
 
 foreign import ccall unsafe "waitpid"
   c_waitpid :: CInt -> Ptr CInt -> CInt -> IO CInt
