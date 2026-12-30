@@ -41,9 +41,12 @@
                  #\newline))
         0)))
 
-;; A derivation whose builder notes that it ran and writes "one" to each of
-;; OUTPUTS.
-(define* (make name #:key (outputs '("out")) (inputs '()) (substitutable? #t))
+;; A derivation whose builder notes that it ran and runs TEXT; "one" is written
+;; to each of OUTPUTS by default.
+(define* (make name #:key (outputs '("out")) (inputs '()) (substitutable? #t)
+               (text (string-append
+                      "for o in " (string-join outputs) "; do "
+                      "eval echo one \\> \\$$o; done\n")))
   (with-connection
    (lambda (store)
      (let ((bash (add-to-store store "bash" #t "sha256"
@@ -51,9 +54,7 @@
                                                         (%current-system)))))
        (derivation store name bash
                    (list "-c" (string-append
-                               "echo run >> " signal "/" name ".runs\n"
-                               "for o in " (string-join outputs) "; do "
-                               "eval echo one \\> \\$$o; done\n"))
+                               "echo run >> " signal "/" name ".runs\n" text))
                    #:inputs (map derivation-input inputs)
                    #:sources (list bash)
                    #:outputs outputs
@@ -152,6 +153,48 @@
                 (refused? (check drv #:substitutes? #t) drv)))
       (expect "not substitutable: no output"
               (not (file-exists? (output drv)))))))
+
+;; Each output holds the paths of both, one character in a line, so that the
+;; daemon cannot find them there, as in a compressed manual page.  In the
+;; sandbox the builder has the real paths, in a check too.  Without it a check
+;; builds elsewhere, and cannot tell this from a difference.
+(when (string=? (getenv "CHECK_MODE") "sandboxed")
+  (scenario "hidden paths"
+    (lambda ()
+      (let ((drv (make "check-hidden" #:outputs '("out" "lib")
+                       #:text (string-append
+                               "for o in $out $lib; do\n"
+                               "  for p in $out $lib; do\n"
+                               "    for ((i = 0; i < ${#p}; i++)); do\n"
+                               "      echo ${p:i:1}\n"
+                               "    done\n"
+                               "  done > $o\n"
+                               "done\n"))))
+        (expect "hidden paths: built first" (eq? #t (realise drv)))
+        (let ((answer (check drv)))
+          (unless (eq? #t answer) (format #t "~a~%" answer))
+          (expect "hidden paths: the check finds no difference"
+                  (eq? #t answer)))
+        (expect "hidden paths: built to compare" (= 2 (runs "check-hidden")))
+        (expect "hidden paths: the outputs are there"
+                (and (valid? (output drv)) (valid? (output drv "lib"))))))))
+
+(scenario "differs"
+  (lambda ()
+    (let* ((drv (make "check-differs"
+                      #:text (string-append "while read -r line; do echo $line; "
+                                            "done < " signal
+                                            "/check-differs.runs > $out\n")))
+           (contents (lambda ()
+                       (call-with-input-file (output drv) get-string-all))))
+      (expect "differs: built first" (eq? #t (realise drv)))
+      (let ((answer (check drv)))
+        (expect "differs: the check says so"
+                (and (string? answer)
+                     (->bool (string-contains answer
+                                              "may not be deterministic")))))
+      (expect "differs: the output is as it was"
+              (string=? "run\n" (contents))))))
 
 ;; A content-addressed derivation whose builder notes that it ran and runs
 ;; TEXT; "one" is written by default.  HASH is the declared one, if any.

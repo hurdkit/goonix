@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Regression: --check compares with outputs that are there.  One whose outputs
 # are not all there, after what can be substituted, is refused before anything
-# is built.  A check of a content-addressed derivation compares content
+# is built.  In the sandbox a check builds at the outputs' own paths, so that an
+# output which holds its path in a form that cannot be rewritten is no
+# difference.  A check of a content-addressed derivation compares content
 # addresses: it needs a choice or a record of a build for each content output,
 # and each output with a declared hash.  The cases are in check-outputs.scm.
 #
@@ -45,6 +47,7 @@ for mode in $modes; do
   export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/socket"
   export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
   export XDG_CACHE_HOME="$fixture/cache" CHECK_SIGNAL="$fixture/signal"
+  export CHECK_MODE="$mode"
   export GUIX_BINARY_SUBSTITUTE_URL="file://$fixture/substituter-data"
   export GUIX_ALLOW_UNAUTHENTICATED_SUBSTITUTES=yes
   if test "$mode" = sandboxed; then

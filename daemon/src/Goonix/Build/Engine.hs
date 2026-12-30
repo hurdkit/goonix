@@ -1488,9 +1488,14 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   beside <- if mode /= Repair then pure [] else do
     registered <- filterM (isValidPath store) [path | path <- outPaths, path `notElem` valid]
     pure [(path, redirectOutput store drvPath path) | path <- registered]
-  let location path = fromMaybe path (lookup path beside)
-      -- A check builds every output somewhere else, but for the content outputs
+  let location path = fromMaybe path (lookup path (if mode == Check then checks else beside))
+      -- A check puts every output somewhere else, but for the content outputs
       -- of a content-addressed derivation: those are built at their tokens.
+      -- In the sandbox the builder still writes them at their own paths, as in
+      -- C++, and only the copies are elsewhere.  A builder that is told another
+      -- path can put it where it cannot be found again, for example in a
+      -- compressed manual page, and then the check would find a difference
+      -- which is none.
       checked = if caCheck then [outputPath out | out <- Map.elems (outputs drv), not (B.null (outputHash out))]
         else outPaths
       checks = [(path, redirectOutput store drvPath path) | path <- checked]
@@ -1499,8 +1504,7 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
         else [path | path <- outPaths, path `notElem` valid, path `notElem` map fst beside]
           ++ map snd (if sandboxed then beside else rewrites)
       replacements = zip outPaths redirected
-      actualDrv = if mode == Check then replaceDerivationPaths checks drv
-        else replaceDerivationPaths rewrites drv
+      actualDrv = replaceDerivationPaths (if mode == Check && not sandboxed then checks else rewrites) drv
   -- Also where --check builds them a second time, so that a collection that
   -- runs meanwhile leaves them.
   mapM_ (appendTempRoot rootFd) (outPaths ++ redirected)
@@ -2278,7 +2282,7 @@ checkBuiltOutputs :: Store -> ByteString -> [(ByteString, ByteString)] -> Bool -
 checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(original, temporary) -> do
   exists <- pathExists temporary
   unless exists $ reject ("builder for `" ++ C.unpack drvPath ++ "' failed to produce output path `" ++ C.unpack original ++ "'")
-  -- The check build ran with every output redirected, so a builder that
+  -- Without the sandbox the builder ran with every output redirected, so one that
   -- embeds $out (e.g. the bootstrap Guile wrapper) or the path of a sibling
   -- output wrote their temporary paths into this one.  Rewrite all of them
   -- back to the originals before hashing, as the C++ daemon does with
