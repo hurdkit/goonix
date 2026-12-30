@@ -487,6 +487,31 @@ small_builder (void)
   sleep_forever ();
 }
 
+/* The same without the task without a thread: the proc server ends a task
+   which has not started and has no thread that can run when its creator
+   ends (end_unfinished_task), and the test makes that task for the case
+   below where its creator has to stay.  */
+static void
+small_builder_running (void)
+{
+  if (setpgid (0, 0))
+    _exit (87);
+  become (BUILD);
+  report ("builder", getpid ());
+  report ("running-task", pid_of_task (unowned_task (1)));
+  sleep_forever ();
+}
+
+/* A process of the build user which runs on.  */
+static void
+quiet_builder (void)
+{
+  if (setpgid (0, 0))
+    _exit (87);
+  become (BUILD);
+  sleep_forever ();
+}
+
 static void
 root_bystander (void)
 {
@@ -622,6 +647,52 @@ end_user (uid_t uid, const char *what)
   return result;
 }
 
+/* Like end_user, and true when the call returned 0 within MS milliseconds.  */
+static int
+end_user_within (uid_t uid, long ms, const char *what)
+{
+  char diag[1024];
+  struct timespec from, to;
+  clock_gettime (CLOCK_MONOTONIC, &from);
+  int result = goonix_hurd_end_user (uid, diag, sizeof diag);
+  clock_gettime (CLOCK_MONOTONIC, &to);
+  long took = (long) ((to.tv_sec - from.tv_sec) * 1000
+                      + (to.tv_nsec - from.tv_nsec) / 1000000);
+  printf ("# %s: %d after %ld ms%s%s\n", what, result, took,
+          result ? ": " : "", result ? diag : "");
+  return result == 0 && took <= ms;
+}
+
+/* The time the call takes, in nanoseconds, and its result; DIAG keeps why
+   it failed.  */
+static long long
+end_user_ns (uid_t uid, int *result, char *diag, size_t diag_len)
+{
+  struct timespec from, to;
+  clock_gettime (CLOCK_MONOTONIC, &from);
+  *result = goonix_hurd_end_user (uid, diag, diag_len);
+  clock_gettime (CLOCK_MONOTONIC, &to);
+  return (to.tv_sec - from.tv_sec) * 1000000000LL
+    + (to.tv_nsec - from.tv_nsec);
+}
+
+static int
+compare_ns (const void *a, const void *b)
+{
+  long long x = *(const long long *) a, y = *(const long long *) b;
+  return (x > y) - (x < y);
+}
+
+static void
+print_times (const char *what, long long *times, int n)
+{
+  qsort (times, n, sizeof *times, compare_ns);
+  double median = n % 2 ? times[n / 2] / 1e6
+    : (times[n / 2 - 1] + times[n / 2]) / 2e6;
+  printf ("# %s: median %.1f ms, longest %.1f ms\n",
+          what, median, times[n - 1] / 1e6);
+}
+
 /* The names of ports and the references to send rights and dead names.  */
 static void
 count_ports (unsigned long *names, unsigned long *refs)
@@ -742,10 +813,68 @@ check_processes (void)
   ok (end_user (BUILD, "ending a user without processes") == 0,
       "a user without processes is left without them");
 
-  /* Without the first call nothing says which tasks are new.  */
+  /* A child of the test which ended and is not reaped yet.  Hurdkit's proc
+     server leaves dead ones out of its list (prociterate skips p_dead), so
+     a round here never sees it; a proc server that lists it and answers
+     ESRCH every round is what these cases guard against.  A process which
+     was dead when the list was made cannot have made one of the user
+     since, so the next round has to know it for dead.  */
+  {
+    pid_t gone = fork ();
+    if (gone < 0)
+      die ("fork");
+    if (gone == 0)
+      _exit (0);
+    usleep (200000);
+    ok (end_user_within (BUILD, 1000,
+                         "ending beside a child that ended, not reaped"),
+        "an unreaped child is no loss");
+    waitpid (gone, NULL, 0);
+  }
+  /* The same child, after it took the user's id.  */
+  {
+    pid_t gone = fork ();
+    if (gone < 0)
+      die ("fork");
+    if (gone == 0)
+      {
+        if (setgroups (0, NULL) || setgid (BUILD) || setuid (BUILD))
+          _exit (98);
+        _exit (0);
+      }
+    usleep (200000);
+    ok (end_user_within (BUILD, 1000,
+                         "ending beside a child of the user that ended, not reaped"),
+        "an unreaped child of the user is no loss");
+    waitpid (gone, NULL, 0);
+  }
+  /* The same with a process of the user which runs on: the way with the
+     pauses, and still within the second.  */
+  {
+    pid_t gone = fork ();
+    if (gone < 0)
+      die ("fork");
+    if (gone == 0)
+      _exit (0);
+    pid_t running = start (quiet_builder);
+    usleep (200000);
+    ok (end_user_within (BUILD, 1000,
+                         "ending beside an unreaped child, with a process of the user"),
+        "an unreaped child is no loss beside a process of the user");
+    waitpid (gone, NULL, 0);
+    waitpid (running, NULL, 0);
+  }
+
+  /* Without the first call nothing says which tasks are new.  The task
+     without a thread is made here and not by the builder, so that its
+     creator stays: one which has not started and has no thread that can
+     run is ended with its creator by the proc server (end_unfinished_task
+     in proc/mgt.c).  */
   {
     struct reported small[3];
-    pid_t pid = start (small_builder);
+    task_t idle = unowned_task (0);
+    report ("idle-task", pid_of_task (idle));
+    pid_t pid = start (small_builder_running);
     gather (small, 3);
     ok (end_user (BUILD, "ending without a noted build") == 0
         && !alive (by_role (small, 3, "builder")->task)
@@ -756,6 +885,7 @@ check_processes (void)
     task_terminate (by_role (small, 3, "running-task")->task);
     task_terminate (by_role (small, 3, "idle-task")->task);
     release_all (small, 3);
+    mach_port_deallocate (mach_task_self (), idle);
   }
 
   /* Two builds noted: a new task without an owner may be either's.  */
@@ -1151,6 +1281,159 @@ check_namespaces (void)
   check_maker_without_ids ();
 }
 
+/* A chain of the build user's processes: each forks the next one and exits
+   at once, so that a list of the processes and the questions about them
+   never meet the same one.  The last one, after LEFTOVER more forks, stays.  */
+static void
+chain_steps (int leftover)
+{
+  pid_t next;
+  while (leftover > 0)
+    {
+      next = fork ();
+      if (next < 0)
+        _exit (96);
+      if (next > 0)
+        _exit (0);
+      leftover--;
+    }
+  sleep_forever ();
+}
+
+/* The head of one: it becomes the build user, forks the next one, and that
+   one says a byte on FD before it goes on with FORKS_AFTER more forks.  */
+static void
+chain_started (int forks_after, int fd)
+{
+  if (setpgid (0, 0) || setgroups (0, NULL) || setgid (BUILD) || setuid (BUILD))
+    _exit (98);
+  pid_t next = fork ();
+  if (next < 0)
+    _exit (96);
+  if (next > 0)
+    _exit (0);
+  if (write (fd, ".", 1) != 1)
+    _exit (97);
+  close (fd);
+  chain_steps (forks_after);
+}
+
+/* A chain that ends: the last of PROCESSES says a byte on FD and exits.  */
+static void
+chain_ending (int processes, int fd)
+{
+  if (processes <= 1)
+    {
+      if (write (fd, ".", 1) != 1)
+        _exit (97);
+      return;
+    }
+  pid_t next = fork ();
+  if (next < 0)
+    _exit (96);
+  if (next > 0)
+    _exit (0);
+  chain_ending (processes - 1, fd);
+}
+
+/* How long one fork in a chain takes, in nanoseconds.  */
+static long
+fork_time_ns (void)
+{
+  enum { PROCESSES = 8 };
+  int done[2];
+  struct timespec from, to;
+  char byte;
+
+  if (pipe (done))
+    die ("pipe");
+  clock_gettime (CLOCK_MONOTONIC, &from);
+  pid_t head = fork ();
+  if (head < 0)
+    die ("fork");
+  if (head == 0)
+    {
+      if (setgroups (0, NULL) || setgid (BUILD) || setuid (BUILD))
+        _exit (98);
+      chain_ending (PROCESSES, done[1]);
+      _exit (0);
+    }
+  close (done[1]);
+  struct pollfd in = { .fd = done[0], .events = POLLIN };
+  if (poll (&in, 1, 10000) <= 0 || read (done[0], &byte, 1) != 1)
+    die ("waiting for a chain to end");
+  clock_gettime (CLOCK_MONOTONIC, &to);
+  close (done[0]);
+  waitpid (head, NULL, 0);
+  long elapsed = (to.tv_sec - from.tv_sec) * 1000000000L
+    + (to.tv_nsec - from.tv_nsec);
+  return elapsed / (PROCESSES - 1);
+}
+
+/* Several chains of the build user at a time, ended while they run, over
+   and over.  Each round nothing of the user may be left: a round that is
+   taken as clean while one listed process has ended before its question
+   would end the user's processes too early.  The one that stays at the end
+   of each chain is made to appear after the two rounds a clean ending
+   takes and before the third, so that a round which did not check what it
+   lost fails here, and the ending that keeps the rounds (the code of
+   before) still finds it.  */
+static void
+check_chains (void)
+{
+  enum { CHAINS = 4, ROUNDS = 50 };
+  char text[160];
+  long each = fork_time_ns ();
+  int forks_after = (int) (12000000L / (each > 0 ? each : 1));
+  if (forks_after < 1)
+    forks_after = 1;
+  if (forks_after > 200)
+    forks_after = 200;
+  printf ("# chains: %ld ns a fork, %d forks after the start, %d chains, %d rounds\n",
+          each, forks_after, CHAINS, ROUNDS);
+
+  for (int round = 0; round < ROUNDS; round++)
+    {
+      if (goonix_hurd_begin_user (BUILD))
+        die ("goonix_hurd_begin_user");
+      int started[2];
+      if (pipe (started))
+        die ("pipe");
+      pid_t heads[CHAINS];
+      for (int c = 0; c < CHAINS; c++)
+        {
+          pid_t head = fork ();
+          if (head < 0)
+            die ("fork");
+          if (head == 0)
+            chain_started (forks_after, started[1]);
+          heads[c] = head;
+        }
+      close (started[1]);
+      for (int c = 0; c < CHAINS; c++)
+        {
+          struct pollfd in = { .fd = started[0], .events = POLLIN };
+          char byte;
+          if (poll (&in, 1, 5000) <= 0 || read (started[0], &byte, 1) != 1)
+            die ("waiting for the chains");
+        }
+      close (started[0]);
+      for (int c = 0; c < CHAINS; c++)
+        waitpid (heads[c], NULL, 0);
+
+      int result = end_user (BUILD, "ending several chains");
+      int seen = 0;
+      for (int i = 0; i < 3 && !seen; i++, usleep (20000))
+        seen += processes_of (BUILD);
+      snprintf (text, sizeof text,
+                "round %d: nothing of the build user is left by its chains",
+                round + 1);
+      ok (result == 0 && seen == 0, text);
+      if (result != 0 || seen != 0)
+        end_user (BUILD, "ending what the chains left");
+    }
+}
+
 static void
 run_settrans (const char *options, const char *node, const char *server,
               const char *argument)
@@ -1200,6 +1483,147 @@ running (int dir, const char *name)
     die ("looking at a node");
   close (fd);
   return (st.st_mode & S_IATRANS) != 0;
+}
+
+static int forker_stop[2] = { -1, -1 };
+
+/* Forks as fast as it can, as root: each child ends at once and is reaped,
+   until the test closes the write end of the pipe.  */
+static void
+rapid_forker (void)
+{
+  close (forker_stop[1]);
+  for (;;)
+    {
+      char byte;
+      ssize_t got = read (forker_stop[0], &byte, 1);
+      if (got == 0)
+        _exit (0);
+      if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+        _exit (94);
+      pid_t child = fork ();
+      if (child == 0)
+        _exit (0);
+      if (child < 0)
+        _exit (95);
+      int status;
+      if (waitpid (child, &status, 0) != child || status != 0)
+        _exit (96);
+    }
+}
+
+static void
+start_forkers (int nfork, pid_t *forkers)
+{
+  if (pipe (forker_stop) || fcntl (forker_stop[0], F_SETFL, O_NONBLOCK))
+    die ("pipe");
+  for (int i = 0; i < nfork; i++)
+    forkers[i] = start (rapid_forker);
+  usleep (200000);
+}
+
+static void
+stop_forkers (int nfork, pid_t *forkers)
+{
+  close (forker_stop[1]);
+  for (int i = 0; i < nfork; i++)
+    waitpid (forkers[i], NULL, 0);
+  close (forker_stop[0]);
+  forker_stop[0] = forker_stop[1] = -1;
+}
+
+/* CALLS endings among fast forking root processes, with a quiet process of
+   the user when WITH_USER is not 0.  Returns whether all returned 0 and the
+   longest took at most LIMIT_NS, and prints the median and longest.  */
+static int
+busy_rounds (int calls, int with_user, long long limit_ns, const char *what)
+{
+  long long times[20];
+  int good = 1;
+  for (int i = 0; i < calls; i++)
+    {
+      pid_t builder = 0;
+      if (with_user)
+        {
+          builder = start (quiet_builder);
+          int ready = 0;
+          for (int tries = 0; tries < 2000 && !ready; tries++)
+            {
+              uid_t owner;
+              if (owner_of (builder, &owner) == 1 && owner == BUILD)
+                ready = 1;
+              else
+                usleep (1000);
+            }
+          if (!ready)
+            {
+              printf ("# %s: quiet builder %d did not take the user's id\n",
+                      what, i + 1);
+              good = 0;
+            }
+        }
+      int result;
+      char diag[256] = "";
+      times[i] = end_user_ns (BUILD, &result, diag, sizeof diag);
+      if (result != 0)
+        {
+          good = 0;
+          printf ("# %s: ending %d of %d returned %d: %s\n",
+                  what, i + 1, calls, result, diag);
+          if (builder != 0)
+            kill (builder, SIGKILL);
+        }
+      if (builder != 0)
+        waitpid (builder, NULL, 0);
+    }
+  print_times (what, times, calls);
+  return good && times[calls - 1] <= limit_ns;
+}
+
+/* A busy system: root processes make short ones without pause while the
+   ending is called.  A loss must not keep it from finishing within the
+   second; when it stays busy it has to give up on losses after its limit
+   and finish within five seconds.  HURD_BUILD_PROCESSES_FORKERS and
+   HURD_BUILD_PROCESSES_CALLS change the count for measurements; the
+   defaults are what runs.  */
+static void
+check_busy (void)
+{
+  enum { CALLS = 20, FORKERS = 4, STAY_CALLS = 5, STAY_FORKERS = 64 };
+  int nfork = FORKERS, calls = CALLS;
+  const char *s = getenv ("HURD_BUILD_PROCESSES_FORKERS");
+  if (s != NULL && atoi (s) > 0)
+    nfork = atoi (s);
+  s = getenv ("HURD_BUILD_PROCESSES_CALLS");
+  if (s != NULL && atoi (s) > 0 && atoi (s) <= CALLS)
+    calls = atoi (s);
+  if (nfork > 64)
+    nfork = 64;
+
+  pid_t forkers[64];
+  start_forkers (nfork, forkers);
+  ok (busy_rounds (calls, 0, 1000 * 1000000LL,
+                   "busy, no process of the user, calls"),
+      "ending among fast forking processes finishes within a second, "
+      "without a process of the user");
+  ok (busy_rounds (calls, 1, 1000 * 1000000LL,
+                   "busy, one process of the user, calls"),
+      "ending among fast forking processes finishes within a second, "
+      "with one process of the user");
+  stop_forkers (nfork, forkers);
+
+  /* More forkers than processors: a loss in most rounds.  The call must
+     stop asking again at once after LOST_LIMIT_MS and end with the pauses. */
+  start_forkers (STAY_FORKERS, forkers);
+  ok (busy_rounds (STAY_CALLS, 0, 5000 * 1000000LL,
+                   "busy system, no process of the user, calls"),
+      "ending among a system that stays busy finishes within five seconds, "
+      "without a process of the user");
+  ok (busy_rounds (STAY_CALLS, 1, 5000 * 1000000LL,
+                   "busy system, one process of the user, calls"),
+      "ending among a system that stays busy finishes within five seconds, "
+      "with one process of the user");
+  stop_forkers (STAY_FORKERS, forkers);
 }
 
 static void
@@ -1349,6 +1773,8 @@ main (int argc, char **argv)
   check_processes ();
   check_group ();
   check_namespaces ();
+  check_chains ();
+  check_busy ();
   check_nodes (argv[1]);
 
   printf ("1..%d\n", cases);

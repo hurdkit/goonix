@@ -10,6 +10,34 @@
    own, by its process group.  goonix_hurd_plain_node tells a node without a
    translator from one with.
 
+   A call goes in rounds.  A round lists the system's pids, asks the proc
+   server about each, ends those of UID, and ends tasks without an owner
+   when no other build is noted.  The list is made from the kernel's tasks,
+   and a task of the user is only made by a task of the user.  So a round
+   which found none of the user's, left nothing pending, quiet or unasked,
+   and lost no process proves that the user had none left at the time of
+   its list.  Two such rounds in a row end the call: a setuid exec changes
+   a pid's task and owner under the same id, and the second round asks
+   again and sees it.
+
+   A process is lost when no round before had asked it and found it dead
+   or somebody else's, and between the list and its question it ends or
+   its task changes.  Such a process may have made a child of the user
+   since; the round proves nothing, and is asked again at once.  A process
+   asked before and found dead or somebody else's cannot have made a child
+   of the user since, and is no loss now.  A round with losses only counts
+   for nothing; it does not take back what an earlier round proved.  After
+   LOST_LIMIT_MS of the call a loss is no loss any more and the three clean
+   rounds with their pauses count, as before: that is what is left of the
+   old rule, and it cannot see a chain that forks between the list and the
+   question.  An answer which changes between a pid's two questions counts
+   as one found.
+
+   When a round found the user's processes, asked one again later or heard
+   no answer from one, or waited for an owner, the call takes three clean
+   rounds in a row with a pause between them; the pauses stay until that is
+   so, for the processes just ended need a while to go.
+
    A process is UID's when the proc server says that UID owns it: one that has
    taken another effective user through a setuid program is that user's.  All
    of this is done as root, without changing user.
@@ -55,9 +83,11 @@
    and once one has been; how long after the last process of the user that
    could be seen one that does not answer is waited for before it is left
    alone; how long a new task without an owner and without a thread that can
-   run is left to get an owner; how many rounds in a row have to find nothing;
-   the pause between rounds.  */
+   run is left to get an owner; how long a call that keeps losing processes
+   asks again at once before a loss counts no more; how many rounds in a row
+   have to find nothing; the pause between rounds.  */
 #define END_LIMIT_MS 120000
+#define LOST_LIMIT_MS 2000
 #define NOTICE_MS 10000
 #define ANSWER_MS 1000
 #define NEXT_ANSWER_MS 50
@@ -317,6 +347,30 @@ listed (const struct pids *pids, pid_t pid)
   return 0;
 }
 
+/* PID was asked and is not the user's: dead, or somebody else's.  It goes
+   into NOW, what the next round knows.  */
+static void
+remember (struct pids *now, pid_t pid)
+{
+  if (!listed (now, pid)
+      && !grow ((void **) &now->v, &now->cap, now->n + 1, sizeof *now->v))
+    now->v[now->n++] = pid;
+}
+
+/* PID has just been found dead: gone at its question, without a task, or
+   with another task than the one that was noted.  It is a loss only if the
+   round before did not ask it and find it dead or somebody else's: such a
+   one cannot have made a child of the user since.  The same number for
+   another process between two rounds needs 30000 new processes in that
+   time.  */
+static void
+found_dead (struct pids *known, struct pids *now, pid_t pid, int *lost)
+{
+  if (!listed (known, pid))
+    *lost = 1;
+  remember (now, pid);
+}
+
 static void
 drop_baseline (struct baseline *baseline)
 {
@@ -556,6 +610,10 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
   struct pids pids = { 0 };
   struct pids ended = { 0 };    /* for the parent of a task without owner */
   struct pids groups = { 0 };   /* the process groups the user has been in */
+  struct pids known = { 0 };    /* pids the round before asked and found
+                                   dead or somebody else's */
+  struct pids known_now = { 0 }; /* pids this round asked and found dead
+                                    or somebody else's */
   struct pending pending = { 0 };
   struct silents silent = { 0 };
   long long start = now_ms ();
@@ -564,10 +622,13 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
   int wait_ms = ANSWER_MS;
   unsigned round = 0;
   int clean = 0, found = 0, told = 0, result = -1;
+  int plain = 0;        /* rounds in a row that proved the user has none */
+  int slow = 0;         /* a round found or waited for the user's: the pauses stay */
 
   for (;;)
     {
       int found_before = found;
+      int lost = 0;       /* a process no round knew was lost since the list */
       found = 0;                /* those that are seen to be the user's */
       round++;
       note->used = 0;
@@ -624,7 +685,10 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
               wait_ms = NEXT_ANSWER_MS;
               unanswered += now_ms () - when;
               if (task == MACH_PORT_NULL)
-                continue;
+                {
+                  found_dead (&known, &known_now, pid, &lost);
+                  continue;
+                }
               if (quiet != NULL)
                 {
                   release (task);
@@ -645,7 +709,10 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
           if (quiet != NULL)
             drop_silent (&silent, quiet);
           if (err == ESRCH)
-            continue;
+            {
+              found_dead (&known, &known_now, pid, &lost);
+              continue;
+            }
           if (err)
             {
               found++;
@@ -658,7 +725,11 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
               ? answer.owner != uid
               : !unowned_too || !(answer.ppid == 1
                                   || listed (&ended, answer.ppid)))
-            continue;
+            {
+              /* Asked and not the user's: no loss if it is gone next time. */
+              remember (&known_now, pid);
+              continue;
+            }
 
           /* The group, of which the proc server never asks another.  */
           if (owned && !proc_getpgrp (proc, pid, &group)
@@ -675,10 +746,15 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
               continue;
             }
           if (task == MACH_PORT_NULL)
-            continue;
+            {
+              found_dead (&known, &known_now, pid, &lost);
+              continue;
+            }
           if (!owned && held (&before->tasks, task))
             {
+              /* Not this build's, and asked: no loss if it is gone next time. */
               release (task);
+              remember (&known_now, pid);
               continue;
             }
 
@@ -693,7 +769,9 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
                   : !(again.ppid == 1 || listed (&ended, again.ppid))))
             {
               release (task);
-              if (err != ESRCH)
+              if (err == ESRCH)
+                found_dead (&known, &known_now, pid, &lost);
+              else
                 {
                   found++;
                   say (note, " %d (changing)", (int) pid);
@@ -755,7 +833,9 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
           if (!listed (&pids, quiet->pid)
               || !same_task (proc, quiet->pid, quiet->task))
             {
+              pid_t gone = quiet->pid;
               drop_silent (&silent, quiet);
+              found_dead (&known, &known_now, gone, &lost);
               continue;
             }
           if (!proc_getpgrp (proc, quiet->pid, &group)
@@ -769,8 +849,41 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
           i++;
         }
 
-      clean = found || unheard ? 0 : clean + 1;
-      if (clean >= CLEAN_ROUNDS && pending.n == 0 && unasked == 0)
+      /* What this round asked and found dead or somebody else's is what
+         the next round knows.  */
+      struct pids earlier = known;
+      known = known_now;
+      known_now = earlier;
+      known_now.n = 0;
+
+      /* A lost process (gone at its question, lost its task, or a
+         different answer) makes the round prove nothing; one that found,
+         heard or waited for the user's keeps the clean rounds with their
+         pauses, as does a quiet or unasked one.  A round with losses only
+         counts for nothing, and does not take back what an earlier round
+         proved: it leaves CLEAN and PLAIN as they are and is repeated at
+         once.  The header says the rest.  */
+      /* A system that stays busy cannot keep a call proving nothing for
+         ever: after LOST_LIMIT_MS a loss is no loss any more and the three
+         clean rounds with their pauses count, as before.  */
+      if (lost && now_ms () - start >= LOST_LIMIT_MS)
+        {
+          lost = 0;
+          slow = 1;
+        }
+      int proved = !found && !unheard && !lost && pending.n == 0
+        && silent.n == 0 && unasked == 0;
+      int lost_only = lost && !found && !unheard && pending.n == 0
+        && silent.n == 0;
+      if (!proved && !lost_only)
+        slow = 1;
+      if (!lost_only)
+        {
+          plain = proved && !slow ? plain + 1 : 0;
+          clean = found || unheard || lost ? 0 : clean + 1;
+        }
+      if ((proved && !slow && plain >= 2)
+          || (clean >= CLEAN_ROUNDS && pending.n == 0 && unasked == 0))
         {
           result = 0;
           break;
@@ -779,7 +892,8 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
           && (found || unheard || pending.n))
         break;
       notice (&told, start, note);
-      usleep (ROUND_PAUSE_US);
+      if (!(lost_only || (proved && !slow)))
+        usleep (ROUND_PAUSE_US);
     }
 
   if (result == 0 && silent.n > 0)
@@ -799,6 +913,8 @@ end_processes (uid_t uid, const struct baseline *before, struct note *note)
   free (groups.v);
   free (pending.v);
   free (ended.v);
+  free (known.v);
+  free (known_now.v);
   free (pids.v);
   release (proc);
   return result;
