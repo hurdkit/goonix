@@ -11,6 +11,7 @@ module Goonix.Build.Users
   , parseGroup
   , allocateUsers
   , createUserPool
+  , userCapacity
   , acquireUser
   , releaseLease
   , withBuildUser
@@ -24,7 +25,7 @@ module Goonix.Build.Users
   , userLease
   ) where
 
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, writeTVar)
+import Control.Concurrent.STM (STM, TVar, atomically, modifyTVar', newTVarIO, readTVar, writeTVar)
 import Control.Exception (SomeAsyncException, SomeException, catch, finally, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Monad (forM_)
 import qualified Data.ByteString as B
@@ -61,7 +62,7 @@ data BuildUser = BuildUser
 -- through the builder, output registration, and the final UID cleanup.
 data UserLease = UserLease !BuildUser !(IO ())
 -- The users in the order of the group, and those of them that are free here.
-data UserPool = UserPool !B.ByteString ![BuildUser] !(TVar [BuildUser])
+data UserPool = UserPool !B.ByteString ![BuildUser] !(TVar [BuildUser]) !(TVar Int)
 
 -- Unrelated system entries are deliberately ignored.  Only the selected build
 -- group and its members are part of the daemon's contract.
@@ -132,6 +133,13 @@ loadUserPool state group
 
 createUserPool :: B.ByteString -> [BuildUser] -> IO UserPool
 createUserPool directory users = UserPool directory users <$> newTVarIO users
+  <*> newTVarIO (Set.size (Set.fromList (map buildUserUid users)))
+
+-- | Count distinct identities, including those leased here: the scheduler
+-- already counts each such builder against its limit.  A retired identity
+-- is lost for good.  Other daemons still compete for the actual file locks.
+userCapacity :: UserPool -> STM Int
+userCapacity (UserPool _ _ _ capacity) = readTVar capacity
 
 -- As C++, the first user of the group that is free is taken.  A derivation
 -- that is built again after the daemon was killed then gets the user it ran
@@ -162,11 +170,11 @@ acquireUser pool = mask $ \_ -> acquireSkipping Set.empty
                 Nothing -> do
                   releaseUser user
                   acquireSkipping (Set.insert (buildUserUid user) skipped)
-    UserPool directory _ available = pool
+    UserPool directory _ available _ = pool
     releaseUser = putBack pool
 
 putBack :: UserPool -> BuildUser -> IO ()
-putBack (UserPool _ order available) user = atomically $ do
+putBack (UserPool _ order available _) user = atomically $ do
   users <- readTVar available
   writeTVar available [other | other <- order, other == user || other `elem` users]
 
@@ -314,8 +322,12 @@ withBuildUserUsing sweep pool action = mask $ \restore -> do
       -- A user whose processes cannot be ended is given to no other build of
       -- this daemon, and its lock stays held.
       retire :: SomeException -> IO ()
-      retire exception = forgetUser user >> logLine ("guix-daemon: build user `"
-        <> buildUserName user <> "' is not used again: " <> failureText exception)
+      retire exception = do
+        let UserPool _ _ _ capacity = pool
+        atomically (modifyTVar' capacity (subtract 1))
+        forgetUser user
+        logLine ("guix-daemon: build user `"
+          <> buildUserName user <> "' is not used again: " <> failureText exception)
   sweep user `catch` \(exception :: SomeException) -> do
     -- A build that is cancelled here says nothing about its user.
     if isJust (fromException exception :: Maybe SomeAsyncException)

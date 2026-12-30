@@ -5,6 +5,7 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, throwTo, yield)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.STM (atomically)
 import Control.Exception (AsyncException (ThreadKilled), SomeException, try)
 import Control.Monad (unless)
 import qualified Data.ByteString.Char8 as C
@@ -49,6 +50,7 @@ main = do
   pool <- createUserPool (C.pack state) selected
   first <- acquireUser pool
   second <- acquireUser pool
+  check "leased users count toward capacity" . (== 2) =<< atomically (userCapacity pool)
   check "distinct concurrent identities" (buildUserUid (userLease first) /= buildUserUid (userLease second))
   blocked <- try (acquireUser pool) :: IO (Either SomeException UserLease)
   check "exhausted pool reports an error" (case blocked of Left _ -> True; Right _ -> False)
@@ -141,6 +143,7 @@ main = do
   outcome' <- try (withBuildUserUsing failing retiring (putMVar retired . buildUserUid)) :: IO (Either SomeException ())
   check "the failed sweep is reported" (case outcome' of Left _ -> True; Right _ -> False)
   gone <- takeMVar retired
+  check "retirement reduces capacity" . (== 1) =<< atomically (userCapacity retiring)
   only <- acquireUser retiring
   check "the other identity is given out" (buildUserUid (userLease only) /= gone)
   none <- try (acquireUser retiring) :: IO (Either SomeException UserLease)

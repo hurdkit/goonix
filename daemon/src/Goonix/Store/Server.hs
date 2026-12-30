@@ -22,7 +22,7 @@ module Goonix.Store.Server
   , writeFrame
   ) where
 
-import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, throwTo, yield)
+import Control.Concurrent (forkFinally, forkIO, getNumCapabilities, killThread, myThreadId, throwTo, yield)
 import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar', newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTVar)
 import Control.Exception (Exception (displayException), Handler (..), IOException, SomeAsyncException, SomeException, bracket, bracket_, catch, catches, finally, fromException, handle, throwIO, toException, try)
 import Control.Monad (forM_, unless, when)
@@ -58,8 +58,8 @@ import Goonix.Store.Socket
 import Goonix.Store.Substitute (substitutablePaths, substitutableInfos)
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
 import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath, repairBySubstitute)
-import Goonix.Build.Users (loadUserPool)
-import Goonix.Build.Shared (Shared, goalWorkers, newShared)
+import Goonix.Build.Users (loadUserPool, userCapacity)
+import Goonix.Build.Shared (Shared, goalWorkers, newShared, newSharedWithDefault)
 import Goonix.Store.Hash (algorithmFromName, Hash (..), HashAlgorithm (..))
 import Goonix.Store.Wire
 import Goonix.Store.Writing
@@ -248,11 +248,17 @@ serveListener :: ServerConfig -> Lifecycle -> Socket -> IO ()
 serveListener config lifecycle listener = do
   initialiseState config
   users <- loadUserPool (configStateDirectory config) (setting "build-users-group" "" (configDefaultSettings config))
-  -- HS-12: one shared scheduler per daemon process — one job limit and one goal
-  -- per derivation across all clients.  The daemon-wide build-max-jobs comes
-  -- from the default settings; a client's own --max-jobs still bounds its
-  -- request, but the shared limit bounds the whole process.
-  shared <- newShared (settingInt "build-max-jobs" 1 (configDefaultSettings config))
+  -- Without an explicit limit each request gets one job of its own.
+  -- If every user has been retired let one job report the exhaustion
+  -- through acquireUser instead of leaving all requests queued forever.
+  let defaults = configDefaultSettings config
+  shared <- if Map.member "build-max-jobs" (values defaults)
+    then newShared (settingInt "build-max-jobs" 1 defaults)
+    else do
+      caps <- getNumCapabilities
+      newSharedWithDefault $ case users of
+        Nothing -> pure caps
+        Just pool -> max 1 . min caps <$> userCapacity pool
   let sharedConfig = config { configBuildUsers = users, configSharedScheduler = Just shared }
   -- Whether it has been said that clients have to wait, and still holds.
   failing <- newIORef False

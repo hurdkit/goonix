@@ -24,6 +24,7 @@
 module Goonix.Build.Shared
   ( Shared
   , newShared
+  , newSharedWithDefault
   , sharedSlots
   , withLimits
   , GoalResult (..)
@@ -64,12 +65,10 @@ import Goonix.Store.ReadOnly (storeError)
 data Shared = Shared
   { sharedRunning :: !(TVar Int)
   -- ^ Number of jobs running across all clients (the shared job limit).
-  , sharedLimit :: !(TVar Int)
-  -- ^ The daemon's own build-max-jobs.
+  , sharedDefault :: !(STM Int)
+  -- ^ The daemon's build-max-jobs or, by default, its available capacity.
   , sharedAsked :: !(TVar Asked)
-  -- ^ What the requests running now ask for with build-max-jobs.  The limit
-  -- across all clients is the most of these and the daemon's own, so it is
-  -- never tighter than a running request.
+  -- ^ Explicit build-max-jobs settings of the requests running now.
   , sharedGoals :: !(TVar (Map.Map ByteString Goal))
   -- ^ One goal per derivation, with the clients waiting on it.
   , sharedWorkers :: !(TVar Int)
@@ -158,7 +157,11 @@ data Goal = Goal
 data GoalResult = GoalSucceeded | GoalFailed SomeException
 
 newShared :: Int -> IO Shared
-newShared limit = Shared <$> newTVarIO 0 <*> newTVarIO (max 0 limit) <*> newTVarIO Map.empty <*> newTVarIO Map.empty
+newShared limit = newSharedWithDefault (pure (max 0 limit))
+
+newSharedWithDefault :: STM Int -> IO Shared
+newSharedWithDefault capacity = Shared <$> newTVarIO 0 <*> pure capacity
+  <*> newTVarIO Map.empty <*> newTVarIO Map.empty
   <*> newTVarIO 0 <*> newTVarIO 0 <*> newTVarIO Map.empty <*> newTVarIO (Line Map.empty Map.empty)
   <*> newTVarIO (Line Map.empty Map.empty) <*> newTVarIO 0
 
@@ -174,7 +177,7 @@ sharedSlots :: Shared -> IO Int
 sharedSlots shared = atomically (buildLimit shared)
 
 buildLimit :: Shared -> STM Int
-buildLimit shared = atLeast <$> readTVar (sharedLimit shared) <*> readTVar (sharedAsked shared)
+buildLimit shared = atLeast <$> sharedDefault shared <*> readTVar (sharedAsked shared)
 
 downloadLimit :: Shared -> STM Int
 downloadLimit shared = atLeast ownDownloadLimit <$> readTVar (sharedDownloadsAsked shared)
@@ -182,14 +185,14 @@ downloadLimit shared = atLeast ownDownloadLimit <$> readTVar (sharedDownloadsAsk
 atLeast :: Int -> Asked -> Int
 atLeast own asked = maybe own (max own . fst) (Map.lookupMax asked)
 
--- | Run a request which asks for BUILDS jobs and DOWNLOADS substituters at
--- once: the daemon-wide limits are at least that while it runs.  A limit which
--- falls again stops nothing that runs.
-withLimits :: Shared -> Int -> Int -> IO a -> IO a
+-- | Each request has its own job limit, one by default.  A higher limit
+-- raises the shared bound while the request runs.  A lower one applies
+-- only to the request that named it.  A falling bound stops no builder.
+withLimits :: Shared -> Maybe Int -> Int -> IO a -> IO a
 withLimits shared builds downloads = bracket_ (change 1) (change (-1))
   where
     change n = atomically $ do
-      modifyTVar' (sharedAsked shared) (count n (max 0 builds))
+      forM_ builds $ \limit -> modifyTVar' (sharedAsked shared) (count n (max 0 limit))
       modifyTVar' (sharedDownloadsAsked shared) (count n (max 0 downloads))
       serveLine shared
     count n = Map.alter (\held -> case maybe n (+ n) held of

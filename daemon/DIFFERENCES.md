@@ -238,11 +238,15 @@ derivation across all clients. The C++ daemon has neither: it serves each
 connection in a process of its own, whose `build-max-jobs` bounds that client's
 builds and substitutions and no one else's.
 
-- One build limit: the builders of all clients together are bounded by the
-  daemon's `build-max-jobs`, or by the most that a request running now asks
-  for, if that is more. With `build-max-jobs` 1 this means that one user's long
-  build holds up everybody's builds, where C++ runs them side by side. Each
-  request still bounds its own jobs by its `build-max-jobs`.
+- Without a daemon `build-max-jobs` setting, the default shared limit is
+  the number of runtime capabilities, capped by the number of usable build
+  users when there is a build users group. Each request still gets one
+  job by default. This changes HS-12 so that independent clients can
+  build side by side as in C++.
+- The greater of the daemon's limit (configured or default) and the
+  highest limit of any running request applies to all builders together.
+  Each request also bounds its own jobs. A client asking for one job
+  cannot lower the limit for others. A falling limit stops no running builder.
 - Substituters take nothing of the build limit. They have a daemon-wide limit
   of their own, eight, or the most that a running request asks for with
   `build-max-download-jobs`, so a fetch never waits for another client's build.

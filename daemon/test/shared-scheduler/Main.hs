@@ -48,6 +48,7 @@ main = do
   finalRunning <- runningJobs shared
   check "all shared slots released" (finalRunning == 0)
 
+  limitProperties
   lineProperties
   turnProperties
   manyPlacesProperties
@@ -170,6 +171,32 @@ main = do
     isRight (Right _) = True
     isRight _ = False
 
+-- | A request can raise the limit for other clients, never lower it.
+-- Keep counting the usable build users while such a request runs.
+limitProperties :: IO ()
+limitProperties = do
+  capacity <- newTVarIO 3
+  shared <- newSharedWithDefault (readTVar capacity)
+  let expect name n = sharedSlots shared >>= check name . (== n)
+      request jobs = withLimits shared jobs 1
+  request Nothing $ do
+    expect "one slot per capability by default" 3
+    request (Just 1) $ do
+      first <- newTicket
+      second <- newTicket
+      withSlot shared first BuildPool False $
+        withSlot shared second BuildPool False $
+          runningJobs shared >>= check "one builder for each client" . (== 2)
+      expect "one client cannot lower the default" 3
+      request (Just 5) (expect "the highest explicit limit counts" 5)
+      expect "the default is back" 3
+      atomically (writeTVar capacity 2)
+      expect "fewer build users now" 2
+    expect "no explicit limit remains" 2
+  fixed <- newShared 1
+  withLimits fixed Nothing 1 $
+    sharedSlots fixed >>= check "daemon's explicit one still holds" . (== 1)
+
 -- | Those who find no slot wait in one line.
 lineProperties :: IO ()
 lineProperties = do
@@ -257,7 +284,7 @@ lineProperties = do
     case ninth of
       Left (NoSlotFree DownloadPool _) -> pure ()
       _ -> die "FAIL: eight substituters at once, and no more"
-    withLimits shared5 0 9 $ download (pure ())
+    withLimits shared5 (Just 0) 9 $ download (pure ())
 
   -- A request's limit counts while it runs: who waited is served when it
   -- comes, and what runs when it goes is left running.
@@ -271,7 +298,7 @@ lineProperties = do
     waitForSlot shared6 (head others) BuildPool False
     putMVar turnCame ()
   waitLine shared6 1
-  withLimits shared6 3 0 $ do
+  withLimits shared6 (Just 3) 0 $ do
     takeMVar turnCame
     mapM_ (\ticket -> waitForSlot shared6 ticket BuildPool False) (drop 1 others)
   runningJobs shared6 >>= \n -> check "what runs outlives the raised limit" (n == 3)

@@ -523,11 +523,11 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
   let dependenciesFailed path count = traceError trace
         ("cannot build derivation `" <> path <> "': " <> C.pack (show count)
          <> " dependencies couldn't be built")
-  -- HS-12: while this request runs the daemon-wide limits are at least what it
-  -- asks for, so they are never tighter than a running request (the C++ daemon
-  -- reads the connection's settings).
-  let asked = case shared of
-        Just scheduler -> withLimits scheduler maxJobs (settingInt "build-max-download-jobs" 1 settings)
+  -- Do not turn the request's implicit one job into an explicit limit
+  -- on other clients.  Settings include the daemon's own options.
+  let jobs = if Map.member "build-max-jobs" (values settings) then Just maxJobs else Nothing
+      asked = case shared of
+        Just scheduler -> withLimits scheduler jobs (settingInt "build-max-download-jobs" 1 settings)
         Nothing -> id
   asked $ runScheduledReporting dependenciesFailed shared jobSlots separateDownloads (keepGoing settings) (discover inputMode) specs cancel
 

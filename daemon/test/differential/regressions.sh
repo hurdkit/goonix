@@ -170,7 +170,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run child-descriptors bash "$root/daemon/test/child-descriptors.sh"
   run stale-sandboxes bash "$root/daemon/test/stale-sandboxes.sh"
   run build-log-close bash "$root/daemon/test/build-log-close.sh"
-  for scenario in valid-first waiter-free owner-gone lock-held zero-limit \
+  for scenario in default-jobs mixed-jobs valid-first waiter-free owner-gone lock-held zero-limit \
                   queued-substitute queue-order queue-turns queue-gone \
                   download-free queue-own-download limit-client limit-falls; do
     run "build-slots-$scenario" env HS_BUILD_SLOTS_SCENARIO=$scenario \

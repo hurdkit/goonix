@@ -79,6 +79,7 @@ test-suite build-users
         bytestring,
         containers,
         directory,
+        stm,
         guix-daemon-hs
 
 executable guix-daemon

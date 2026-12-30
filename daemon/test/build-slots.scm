@@ -109,6 +109,26 @@
                             (store-protocol-error-message condition))))
     (build-derivations s (list drv))))
 (case (string->symbol scenario)
+  ;; With no daemon limit, each client gets a builder even if the first
+  ;; sets its own limit to one.  Neither can finish until both have run.
+  ((default-jobs mixed-jobs)
+   (define x (blocked-builder "x"))
+   (define y (blocked-builder "y"))
+   (define a (open-slots (and (string=? scenario "mixed-jobs") 1)))
+   (define b (open-slots #f))
+   (define t-a (begin-thread (build a x)))
+   (wait-for "x-started" 30)
+   (define t-b (begin-thread (build b y)))
+   (wait-for "y-started" 30)
+   (release "x")
+   (release "y")
+   (join-thread t-a)
+   (join-thread t-b)
+   (unless (and (valid-path? warm (derivation->output-path x))
+                (valid-path? warm (derivation->output-path y))
+                (= 1 (runs-count "x")) (= 1 (runs-count "y")))
+     (error "expected two successful builds, once each"))
+   (format #t "build slots: clients build side by side by default: PASS~%"))
   ;; Limit 1: A builds X, blocked.  B asks for Y, already valid (built
   ;; beforehand): B returns while A is still blocked.
   ((valid-first)

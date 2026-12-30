@@ -31,8 +31,11 @@ export HS_BUILD_SLOTS_FIXTURE="$fixture" GUILE_AUTO_COMPILE=0
 mkdir -p "$NIX_STORE_DIR" "$GUIX_DATABASE_DIRECTORY" "$GUIX_STATE_DIRECTORY"
 mkfifo "$fixture/tick"
 exec 9<>"$fixture/tick"
-zero_limit=
-test "${HS_BUILD_SLOTS_SCENARIO:-}" = zero-limit && zero_limit=--max-jobs=0
+options=(--max-jobs=1)
+case ${HS_BUILD_SLOTS_SCENARIO:-} in
+  zero-limit) options=(--max-jobs=0) ;;
+  default-jobs|mixed-jobs) options=(+RTS -N2 -RTS) ;;
+esac
 # The scenarios which fetch a substitute have one in a directory.
 substitutes=--no-substitutes
 case ${HS_BUILD_SLOTS_SCENARIO:-} in
@@ -42,7 +45,7 @@ case ${HS_BUILD_SLOTS_SCENARIO:-} in
     mkdir -p "$fixture/substituter-data" "$fixture/cache"
     substitutes=--substitute-urls=$GUIX_BINARY_SUBSTITUTE_URL ;;
 esac
-goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot "$substitutes" $zero_limit --listen="$GUIX_DAEMON_SOCKET" >"$out/daemon.log" 2>&1
+goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot "$substitutes" "${options[@]}" --listen="$GUIX_DAEMON_SOCKET" >"$out/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
