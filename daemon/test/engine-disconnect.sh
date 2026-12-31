@@ -36,8 +36,8 @@ test -S "$GUIX_DAEMON_SOCKET"
 # Timeout is a failed test, not permission to leave builders running.
 goonix_start_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/engine-disconnect.scm" >"$out/client.log" 2>&1
 client=$GOONIX_TEST_PID client_scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 1500); do
-  test -s "$fixture/disconnect-left.pid" && test -s "$fixture/disconnect-right.pid" && break
+for i in $(seq 1 1500); do  # A builder writes the ID of its child last.
+  test -s "$fixture/disconnect-left.child.pid" && test -s "$fixture/disconnect-right.child.pid" && break
   kill -0 "$client"
   sleep .01
 done
@@ -70,14 +70,16 @@ for child in "$left" "$right" "$left_child" "$right_child"; do
     exit 1
   fi
 done
+# The daemon removes what is left of a build after its processes have ended.
+for i in $(seq 1 1000); do
+  if test ! -e "$left_output" && test ! -e "$right_output" &&
+     test -z "$(find "$fixture/var/temproots" -mindepth 1 -maxdepth 1 -type f -print -quit)" &&
+     test -z "$(find "$fixture/store" -name '*.lock' -print -quit)"; then break; fi
+  sleep .01
+done
 for output in "$left_output" "$right_output"; do
   test ! -e "$output" || { echo "partial output survived disconnect: $output" >&2; exit 1; }
   test ! -e "$output.lock" || { echo "output lock file survived disconnect: $output.lock" >&2; exit 1; }
-done
-for i in $(seq 1 1000); do
-  if test -z "$(find "$fixture/var/temproots" -mindepth 1 -maxdepth 1 -type f -print -quit)" &&
-     test -z "$(find "$fixture/store" -name '*.lock' -print -quit)"; then break; fi
-  sleep .01
 done
 test -z "$(find "$fixture/var/temproots" -mindepth 1 -maxdepth 1 -type f -print -quit)" || { echo 'client temporary roots survived disconnect cleanup' >&2; exit 1; }
 test -z "$(find "$fixture/store" -name '*.lock' -print -quit)" || { echo 'store lock files survived disconnect cleanup' >&2; exit 1; }
