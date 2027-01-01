@@ -37,4 +37,9 @@ for i in $(seq 1 600); do
   sleep .05
 done
 test -S "$GUIX_DAEMON_SOCKET"
-goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/store-operations.scm"
+status=0
+for suite in store-operations build-operations; do
+  goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
+    "$root/daemon/test/$suite.scm" || status=1
+done
+exit "$status"

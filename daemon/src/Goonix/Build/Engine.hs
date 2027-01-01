@@ -1013,8 +1013,10 @@ buildWithHook config userPool rootFd store settings trace pool mode originalPath
           when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
           withSlot' $ do
             runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
-            when (mode == Normal) $ replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
-              runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
+            -- A fixed output is checked against its declared hash once.
+            when (mode == Normal && any (B.null . outputHash) (outputs drv)) $
+              replicateM_ (max 0 (settingInt "build-repeat" 0 settings)) $
+                runBuilder userPool rootFd store settings trace Check originalPath drvPath drv
       withOutputLocks action =
         foldr (\path inner -> traceHolding trace (HeldLock (path <> ".lock")) (withPathLock path inner))
           action (map outputPath (Map.elems (outputs drv)))
