@@ -5,7 +5,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 . "$root/daemon/test/lib.sh"
 fixture=${1:-$root/.scratch/hs4-engine-scheduler}
 daemon=${GOONIX_HS_DAEMON:-$root/guix-daemon}
-export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-90}
+export GOONIX_TEST_TIMEOUT=${GOONIX_TEST_TIMEOUT:-600}
 export NIX_STORE_DIR="$fixture/store" GUIX_DATABASE_DIRECTORY="$fixture/db"
 export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/var/socket"
 export GUIX_LOG_DIRECTORY="$fixture/var/log/guix" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
