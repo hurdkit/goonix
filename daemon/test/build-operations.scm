@@ -183,5 +183,32 @@
            (equal? (contents (derivation->output-path drv)) "same")
            (= 1 (length (list-matches "@ build-succeeded " output)))))))
 
+(check 'two-content-outputs
+  (lambda ()
+    (define (make name)
+      (recipe name "printf lib > \"$lib\"; printf %s \"$lib\" > \"$out\""
+              #:outputs '("lib" "out") #:addressing 'content))
+    (rounds 1)
+    (let ((good (make "complete-ca")) (bad (make "partial-ca")))
+      (build-derivations store (list good))
+      (format #t "good ~s~%" (items "complete-ca"))
+      ;; Stop the second output in either order.  Only the new store made
+      ;; for this test has the trigger.
+      (with-db
+       (lambda (db)
+         (sqlite-exec db
+          "create trigger stop_second before insert on ValidPaths
+             when (new.path glob '*-partial-ca' or new.path glob '*-partial-ca-lib')
+              and exists (select 1 from ValidPaths
+                            where path glob '*-partial-ca' or path glob '*-partial-ca-lib')
+             begin select raise(abort,'second output refused'); end;")))
+      (let ((message (failure-message bad)))
+        (and (= 2 (length (items "complete-ca")))
+             (valid-path? store (realised-output-path store good "out"))
+             (valid-path? store (realised-output-path store good "lib"))
+             message (string-contains message "second output refused")
+             (unpublished? "partial-ca")
+             (null? (items "partial-ca")))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

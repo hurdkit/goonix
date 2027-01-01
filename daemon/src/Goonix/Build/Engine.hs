@@ -2666,18 +2666,19 @@ prepareCaBuiltOutputs atExit buildUser settings rootFd store trace repairing ori
         deduplicateTree storeDir built
       enforceReferencePolicy store drv path (Set.toList refs)
       size <- narSize built
-      pure [(path, (output, Item path built hash size (Set.toList refs) drvPath))]
-  let table = Map.fromList ordinary
-  order <- siblingOrder [(path, itemReferences item) | (path, (_, item)) <- ordinary]
-  let other = map (table Map.!) order
-      record (output, item) = recordGoonixOutput store originalPath drvPath output (itemPath item) "local"
+      pure [(output, Item path built hash size (Set.toList refs) drvPath)]
+  -- Like goonixRegisterValidPaths, publish the entire set in one
+  -- transaction.  A fact or choice must never name an output from a
+  -- registration that rolled back.
+  let entries = content ++ ordinary
+      table = Map.fromList [(itemPath item, item) | (_, item) <- entries]
+  order <- siblingOrder [(path, itemReferences item) | (path, item) <- Map.toList table]
+  let items = map (table Map.!) order
       register = do
-        forM_ content $ \entry -> do
-          registerItems store (traceOutput trace) [snd entry]
-          record entry
-        registerItems store (traceOutput trace) (map snd other)
-        mapM_ record other
-  pure (map snd (content ++ other), register)
+        registerItems store (traceOutput trace) items
+        forM_ entries $ \(output, item) ->
+          recordGoonixOutput store originalPath drvPath output (itemPath item) "local"
+  pure (items, register)
   where
     -- A repair builds a content-addressed output for the path chosen for it:
     -- another result is not that item.  It fails when the chosen one is
