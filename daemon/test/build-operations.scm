@@ -271,5 +271,32 @@
     (and (missing-query "with-ref" (build-mode normal) #t)
          (asked? "-with-ref.drv-input"))))
 
+(define (cached name mode ready?)
+  (let* ((marker (string-append fixture "/" name))
+         (drv (recipe name "printf x >> \"$marker\"; printf data > \"$out\""
+                      #:env-vars (list (cons "marker" marker))))
+         (path (derivation->output-path drv)))
+    (when ready? (build-derivations store (list drv)))
+    (with-db
+      (lambda (db)
+        (let ((stmt (sqlite-prepare db "insert into FailedPaths values (?,1)")))
+          (dynamic-wind (const #t)
+                        (lambda () (sqlite-bind-arguments stmt path) (sqlite-step stmt))
+                        (lambda () (sqlite-finalize stmt))))))
+    (let ((failed? (guard (c ((store-protocol-error? c) #t))
+                     (build-derivations store (list drv) mode)
+                     #f)))
+      (and failed? (if ready? (equal? "x" (contents marker))
+                       (not (file-exists? marker)))))))
+
+(check 'cached-normal
+  (lambda () (cached "cached-normal" (build-mode normal) #f)))
+
+(check 'cached-check
+  (lambda () (cached "cached-check" check-mode #t)))
+
+(check 'cached-repair
+  (lambda () (cached "cached-repair" (build-mode repair) #f)))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

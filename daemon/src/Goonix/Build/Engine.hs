@@ -104,7 +104,7 @@ import Goonix.Build.Seccomp (nativeArchitecture, slirpSeccompFilter)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Posix.Env.ByteString (getEnv)
 -- goonix: content addressing (HS-11).
-import Goonix.Store.Ca (goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
+import Goonix.Store.Ca (isReservedStorePath, goonixAddressed, resolvedDerivation, addressingOf, Addressing (..), tokenPath, selfToken)
 import Goonix.Store.DeepScan (checkDeepOutput)
 import Goonix.Store.CaBuild (resolveDerivation, checkInputAddressedPolicy, contentOutputOrder, finaliseContentOutput, Finalised (..), removeGoonixEnvironment, materialiseGoonixFiles, checkResolvedDerivation, isStorePathStrict)
 import Goonix.Store.CaStore (derivationFromPath, chosenOutputForCurrentGraph, realisedOutputPath, Selection (..), selectGoonixOutput, selectGoonixOutputs, writeResolvedDerivation, recordGoonixOutput, recordBuild, resolvedHashOf, initCaRecords)
@@ -708,15 +708,9 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         bytes <- readPlainFile path
         pure (either (const Nothing) Just (parseDerivation bytes))
     buildDerivationMissing requestedPaths drvPath drv = do
-      failed <- if mode == Normal && settingBool "build-cache-failures" False settings
-        then filterM (hasPathFailed store) (map outputPath (Map.elems (outputs drv)))
-        else pure []
-      forM_ (take 1 failed) $ \path -> do
-        let message = "builder for `" <> path <> "' failed previously (cached)"
-        traceError trace message
-        traceFailed trace drvPath "cached"
-        throwIO (GoalFailure message True False)
-      invalid <- filterM (fmap not . isValidPath store) requestedPaths
+      let good = if mode == Repair then pathContentsGood store else isValidPath store
+      invalid <- filterM (fmap not . good) requestedPaths
+      checkFailureCache settings store trace drvPath (Set.toAscList (Set.fromList invalid))
       -- A check of outputs that are all there has nothing to fetch.
       let allowed = settingBool "build-use-substitutes" False settings
               && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
@@ -742,7 +736,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           -- damaged.
           case config of
             Just serverConfig | mode == Repair && allowed ->
-              forM_ requestedPaths $ \path -> do
+              forM_ invalid $ \path -> do
                 registered <- isValidPath store path
                 _ <- if registered
                   then repairBySubstitute serverConfig rootFd store settings trace path
@@ -987,6 +981,20 @@ tolerantTrace trace = BuildTrace
   where
     swallow action = action `catch` (\(_ :: SomeException) -> pure ())
 
+-- A failure belongs to an actual output, never to a placeholder shared
+-- by unrelated derivations.  Check only the outputs wanted before asking
+-- for substitutes, then all outputs once the build holds their locks.
+checkFailureCache :: Settings -> Store -> BuildTrace -> ByteString -> [ByteString] -> IO ()
+checkFailureCache settings store trace drvPath paths =
+  when (settingBool "build-cache-failures" False settings) $
+    forM_ paths $ \path -> unless (isReservedStorePath (storeDirectory store) path) $ do
+      failed <- hasPathFailed store path
+      when failed $ do
+        let message = "builder for `" <> path <> "' failed previously (cached)"
+        traceError trace message
+        traceFailed trace drvPath "cached"
+        throwIO (GoalFailure message True False)
+
 buildWithHook :: Maybe ServerConfig -> Maybe UserPool -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> ByteString -> ByteString -> Derivation -> IO ()
 buildWithHook config userPool rootFd store settings trace pool mode originalPath drvPath drv = do
   -- The shared slot is taken here, where a builder actually starts:
@@ -1012,25 +1020,29 @@ buildWithHook config userPool rootFd store settings trace pool mode originalPath
           withSlot scheduler ticket BuildPool mustBuildLocally action
         Nothing -> action
       localBuild = do
-        intact <- if mode == Repair then nothingToRepair store originalPath drv else pure False
-        unless intact $ do
-          when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
-          withSlot' $ runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
+        when (noSlots && not mustBuildLocally) $ throwIO (storeError noBuildSlots)
+        withSlot' $ runBuilder userPool rootFd store settings trace mode originalPath drvPath drv
       withOutputLocks action =
         foldr (\path inner -> traceHolding trace (HeldLock (path <> ".lock")) (withPathLock path inner))
           action (map outputPath (Map.elems (outputs drv)))
       -- C++ tryToBuild under the output locks: goonixRecheckRealised first,
       -- then the validity of the outputs.
       realisedUnderLocks = do
-        recorded <- if mode == Normal then recordedRealisation rootFd store originalPath drv else pure False
-        if recorded then pure True else allOutputsValid store drv
+        ready <- case mode of
+          Normal -> do
+            recorded <- recordedRealisation rootFd store originalPath drv
+            if recorded then pure True else allOutputsValid store drv
+          Repair -> nothingToRepair store originalPath drv
+          Check -> pure False
+        unless ready $ checkFailureCache settings store trace drvPath (map outputPath (Map.elems (outputs drv)))
+        pure ready
       tryBuild Nothing = withOutputLocks $ do
         ready <- realisedUnderLocks
-        if ready && mode == Normal then pure () else localBuild
+        unless ready localBuild
       tryBuild (Just currentPool)
         | mode /= Normal || willBuildLocally settings drv = withOutputLocks $ do
             ready <- realisedUnderLocks
-            if ready && mode == Normal then pure () else localBuild
+            unless ready localBuild
         -- A hook is in the pool only when no goal has it: from taking it to
         -- handing it back after a refusal, a goal holds it alone and stops it
         -- on every other way out.  Stopping one cannot be interrupted, and no
@@ -1082,7 +1094,7 @@ buildWithHook config userPool rootFd store settings trace pool mode originalPath
                 -- to it").
                 restore $ do
                   ready <- realisedUnderLocks
-                  if ready && mode == Normal then pure () else localBuild
+                  unless ready localBuild
       offer hook = do
         ready <- realisedUnderLocks
         if ready then pure BuildLocally else do

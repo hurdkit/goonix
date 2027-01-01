@@ -23,7 +23,7 @@ chmod 400 "$fixture/etc/signing-key.sec"
 cp "$root/daemon/test/store-operations-helper.sh" "$fixture/helper"
 chmod +x "$fixture/helper"
 goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/helper" "$daemon" \
-  --disable-chroot --no-offload --substitute-urls=file:///offline \
+  --disable-chroot --no-offload --cache-failures --substitute-urls=file:///offline \
   --lose-logs --listen="$GUIX_DAEMON_SOCKET" \
   > "$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
