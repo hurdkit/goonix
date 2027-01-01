@@ -186,6 +186,7 @@ data Substitution = SubstitutionSucceeded | NoSubstituters | IncompleteClosure |
 -- tries the outputs' substitution once more after them, as after an
 -- incomplete closure), then for the second substitution goals.
 data OutputGoals = OutputsUntried | OutputsWaited | InputsWaited Bool | OutputsRetried
+  | ClosureWaited [ByteString]
   deriving (Eq, Show)
 
 type Dependency = (ByteString, Set.Set ByteString, JobKind)
@@ -381,6 +382,10 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                         invalid <- filterM (fmap not . isValidPath store) (map outputPath (Map.elems
                           (if Set.null requested then outputs drv else Map.restrictKeys (outputs drv) requested)))
                         case goals of
+                          ClosureWaited damaged -> do
+                            repaired <- allM (pathContentsGood store) damaged
+                            unless repaired $ throwIO (closureFailure path)
+                            pure Done
                           OutputsUntried ->
                             buildDerivation outputGoals (discover inputMode) graphRequested
                               substitutionSettled (topGoal path) jobConfig rootFd store settings trace hook
@@ -743,21 +748,41 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
                   else trySubstitute serverConfig rootFd store settings trace path
                 pure ()
             _ -> pure ()
-          -- C++ repairClosure: a repair of outputs that are as registered, as
-          -- is all that they refer to, has nothing to build, its inputs
-          -- included.  Inputs are repaired with the same mode, so this also
-          -- keeps a repair from realising what only an input was built with.
-          sound <- if mode == Repair then closureSound requestedPaths else pure False
-          if sound then pure Done else do
+          intact <- if mode == Repair then allM (pathContentsGood store) requestedPaths else pure False
+          if intact then repairClosure requestedPaths drv else do
             -- This Need is the non-substituting input-wait boundary. The next
             -- pass must enter inputsRealised, not request valid inputs again.
             writeIORef outputGoals (InputsWaited False)
             Need <$> inputGoals store drv
-    closureSound paths = do
-      good <- allM (pathContentsGood store) paths
-      if not good then pure False else do
-        closure <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) paths
-        allM (pathContentsGood store) closure
+    -- C++ repairClosure: only the damaged references of the requested
+    -- outputs need work.  Find their producers in the derivation closure,
+    -- leaving build-time inputs that do not occur in the result alone.
+    repairClosure paths drv = do
+      closure <- Set.fromList . concat <$> mapM (referenceClosure store) paths
+      let own = Set.fromList (map outputPath (Map.elems (outputs drv)))
+      broken <- filterM (fmap not . pathContentsGood store) (Set.toAscList (Set.difference closure own))
+      if null broken then pure Done else do
+        inputs <- referenceClosure store drvPath
+        producers <- fmap (Map.fromList . concat) $ forM (filter (".drv" `B.isSuffixOf`) inputs) $ \input -> do
+          producer <- derivationFromPath store input
+          pure [(outputPath out, input) | out <- Map.elems (outputs producer)]
+        forM_ broken $ \path -> do
+          traceError trace ("found corrupted or missing path `" <> path
+            <> "' in the output closure of `" <> drvPath <> "'")
+          when (Map.notMember path producers) $ do
+            repaired <- case config of
+              Just serverConfig | settingBool "build-use-substitutes" False settings ->
+                repairBySubstitute serverConfig rootFd store settings trace path
+              _ -> pure False
+            unless repaired $ throwIO (closureFailure drvPath)
+        let jobs = Set.fromList [producer | path <- broken, Just producer <- [Map.lookup path producers]]
+        if Set.null jobs then pure Done else do
+          writeIORef outputGoals (ClosureWaited broken)
+          pure (Need [(producer, Set.empty, BuildJob) | producer <- Set.toAscList jobs])
+
+closureFailure :: ByteString -> StoreError
+closureFailure path = storeError ("some paths in the output closure of derivation `"
+  ++ C.unpack path ++ "' could not be repaired")
 
 -- | C++ goonixEarlierResults: what a --check compares OUTPUT of the derivation
 -- at DRVPATH with.  That is its choice (True), or, where it has none, as for a

@@ -322,5 +322,44 @@
 (check 'trace-on
   (lambda () (substitute-trace "trace-on" #t 3)))
 
+(check 'repair-closure
+  (lambda ()
+    (let* ((leaf (add-text-to-store store "leaf" "original"))
+           (middle (add-text-to-store store "middle" leaf (list leaf)))
+           (drv (derivation store "closure" shell
+                            (list "-ec" "printf %s \"$middle\" > \"$out\"")
+                            #:sources (list shell middle)
+                            #:env-vars (list (cons "middle" middle))))
+           (out (derivation->output-path drv)))
+      (build-derivations store (list drv))
+      (chmod leaf #o644)
+      (call-with-output-file leaf (lambda (p) (display "changed" p)))
+      (chmod leaf #o444)
+      (and (member middle (references store out))
+           (member leaf (references store middle))
+           (guard (c ((store-protocol-error? c) #t))
+             (build-derivations store (list drv) (build-mode repair))
+             #f)))))
+
+(check 'repair-producer
+  (lambda ()
+    (rounds 1)
+    (let* ((child (recipe "needed" "printf needed > \"$out\""))
+           (other (recipe "unused" "printf unused > \"$out\""))
+           (path (derivation->output-path child))
+           (unused (derivation->output-path other))
+           (parent (recipe "parent" "printf %s \"$child\" > \"$out\""
+                           #:inputs (map derivation-input (list child other))
+                           #:env-vars (list (cons "child" path)))))
+      (build-derivations store (list parent))
+      (for-each (lambda (item)
+                  (chmod item #o644)
+                  (call-with-output-file item (lambda (p) (display "changed" p)))
+                  (chmod item #o444))
+                (list path unused))
+      (build-derivations store (list parent) (build-mode repair))
+      (and (equal? "needed" (contents path))
+           (equal? "changed" (contents unused))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))
