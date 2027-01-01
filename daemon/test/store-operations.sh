@@ -20,7 +20,7 @@ printf 7 > "$fixture/db/schema"
 printf '%s\n' '#!/bin/sh' 'test "$1 $2" = "gc --list-busy"' > "$fixture/busy"
 chmod +x "$fixture/busy"
 goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/busy" "$daemon" \
-  --disable-chroot --no-offload --no-substitutes --listen="$GUIX_DAEMON_SOCKET" \
+  --disable-chroot --no-offload --no-substitutes --lose-logs --listen="$GUIX_DAEMON_SOCKET" \
   > "$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 cleanup() {

@@ -1052,7 +1052,6 @@ buildWithHook config userPool rootFd store settings trace pool mode originalPath
                     inputs <- Set.toList . Set.fromList . concat <$> mapM (referenceClosure store) (drvPath:inputRoots)
                     let outputPaths = map outputPath (Map.elems (outputs drv))
                     logPath <- buildLogPath settings store drvPath
-                    mkdirParents (C.pack (takeDirectory (C.unpack logPath)))
                     traceStarted trace drvPath (platform drv) logPath (fromIntegral (hookPid hook))
                     acceptOffload hook inputs outputPaths
                     bracket (openLog settings logPath) closeLog $ \logHandle -> do
@@ -1555,7 +1554,6 @@ runBuilderWithUser buildUser rootFd store settings trace mode originalPath drvPa
   let materialisedDrv = actualDrv { args = materialisedArgs }
   env <- builderEnvironment store settings work materialisedDrv
   logPath <- buildLogPath settings store drvPath
-  mkdirParents (C.pack (takeDirectory (C.unpack logPath)))
   -- The log is closed however the goal ends, also where it is stopped from
   -- outside, as C++ closes it where it destroys a goal.  Not while the copy of
   -- the output of processes that are left has it.
@@ -2309,6 +2307,7 @@ checkBuiltOutputs store drvPath replacements retain = forM_ replacements $ \(ori
             ++ if retain then " from `" ++ C.unpack original ++ "-check'" else "")))
 
 buildLogPath :: Settings -> Store -> ByteString -> IO RawFilePath
+buildLogPath settings _ _ | not (settingBool "build-keep-logs" True settings) = pure B.empty
 buildLogPath settings store drvPath = do
   -- C++ nixLogDir = canonPath(getEnv("GUIX_LOG_DIRECTORY", NIX_LOG_DIR))
   -- (globals.cc:63): the configured log directory (NIX_LOG_DIR, /var/log/guix),
@@ -2322,7 +2321,9 @@ buildLogPath settings store drvPath = do
         "none" -> ""
         "bzip2" -> ".bz2"
         _ -> ".gz"
-  pure (base <> "/drvs/" <> B.take 2 basename <> "/" <> B.drop 2 basename <> suffix)
+      path = base <> "/drvs/" <> B.take 2 basename <> "/" <> B.drop 2 basename <> suffix
+  mkdirParents (C.pack (takeDirectory (C.unpack path)))
+  pure path
 
 -- | A build log, and its handle while it is open.  The thread which copies a
 -- builder's output can still be at work when the goal closes the log, so a
@@ -2337,6 +2338,10 @@ foreign import ccall safe "goonix_close_log"
   c_close_log :: Ptr () -> CInt -> IO CInt
 
 openLog :: Settings -> RawFilePath -> IO LogWriter
+-- With --lose-logs the trace has an empty name and the writer is
+-- closed from the start.  Output still goes to the client and counts
+-- towards the limit.
+openLog _ path | B.null path = LogWriter 0 <$> newMVar Nothing
 openLog settings path = do
   let kind = logKind settings
   writer <- B.useAsCString path (\path' -> c_open_log path' kind)

@@ -104,5 +104,19 @@
                  (equal? cores "7"))))
         (lambda () (close-port port))))))
 
+(check 'lose-logs
+  (lambda ()
+    (rounds 1)
+    (let* ((drv (recipe "lose-logs" "echo output >&2; printf probe > \"$out\""))
+           (name (basename (derivation-file-name drv)))
+           (stem (string-append (getenv "GUIX_LOG_DIRECTORY")
+                                "/drvs/" (string-take name 2) "/" (string-drop name 2))))
+      (build-derivations store (list drv))
+      (and (registered? drv)
+           (equal? (contents (derivation->output-path drv)) "probe")
+           (not (file-exists? stem))
+           (not (file-exists? (string-append stem ".gz")))
+           (not (file-exists? (string-append stem ".bz2")))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))
