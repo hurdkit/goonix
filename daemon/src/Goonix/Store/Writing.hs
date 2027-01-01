@@ -6,6 +6,7 @@ module Goonix.Store.Writing
   ( addNarToStore
   , addTextToStore
   , registerPath
+  , registrationStore
   , Item (..)
   , registerItems
   , pathContentsGood
@@ -40,7 +41,7 @@ import Goonix.Store.Nar
 import Goonix.Store.Path
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.ReadOnly
-import Goonix.Store.Settings (Settings, deduplicateOnRegistration)
+import Goonix.Store.Settings (Settings, deduplicateOnRegistration, settingBool)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import System.Posix.Types (Fd)
 
@@ -192,12 +193,21 @@ pathContentsGood store path = do
         | otherwise -> pure False
       Right hash -> pure (unknownNarHash expected || hashDigest hash == expected)
 
+-- | Use the settings of the current request, including in a detached goal
+-- with its own database handle.
+registrationStore :: Settings -> Store -> Store
+registrationStore settings store = store
+  { syncBeforeRegistering = settingBool "sync-before-registering" False settings }
+
+foreign import ccall safe "sync" syncFilesystems :: IO ()
+
 -- | C++ registerValidPaths: all of ITEMS in one transaction.  A path that is
 -- valid already gets the new hash, size and references.
 registerPaths :: Store -> [Item] -> IO ()
 registerPaths store items = do
   forM_ items $ \item -> case itemHash item of
     Hash algorithm _ -> when (algorithm /= SHA256) (throwIO (storeError "store registration requires SHA-256"))
+  when (syncBeforeRegistering store) syncFilesystems
   retryBusy $ withRegistration (database store) $ mapM_ (registerItem store) items
 
 registerItem :: Store -> Item -> IO ()

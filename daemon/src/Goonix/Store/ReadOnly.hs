@@ -61,6 +61,7 @@ data Store = Store
   , storeDatabasePath :: !FilePath
   , storeStateDirectory :: !ByteString
   , database :: !Database
+  , syncBeforeRegistering :: !Bool
   , statementValidPath :: !Statement
   , statementAllPaths :: !Statement
   , statementReferences :: !Statement
@@ -126,7 +127,7 @@ openStore directory databasePath state = withSchemaLock $ do
     -- C++ writes the file in place; an empty one is refused for good.
     when new $ replaceFile schemaFile (C.pack (show schemaVersion))
     let prepare' = prepare db
-    Store directory databasePath state db
+    Store directory databasePath state db False
       <$> prepare' "select id, hash, registrationTime, deriver, narSize from ValidPaths where path = ?;"
       <*> prepare' "select path from ValidPaths"
       <*> prepare' "select path from Refs join ValidPaths on reference = id where referrer = ?;"

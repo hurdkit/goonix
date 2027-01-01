@@ -365,15 +365,32 @@
     (let ((infos (substitutable-path-info store candidates)))
       (equal? (list candidates candidates) (map substitutable-references infos)))))
 
+(define (option name value)
+  (let ((port (store-connection-socket store)))
+    (for-each (lambda (n) (write-int n port)) '(19 0 0 0 0 0 0 0 0 1 1))
+    (write-string name port)
+    (write-string value port)
+    (eq? #t (answer port 100))))
+
+(check 'sync-before-registering
+  (lambda ()
+    (define (count)
+      (stat:size (stat (string-append (getenv "TEST_DIRECTORY") "/sync"))))
+    (and (zero? (count))
+         (option "sync-before-registering" "true")
+         (add-text-to-store store "with-sync" "one")
+         (= 1 (count))
+         (add-text-to-store store "with-sync" "one")
+         (= 1 (count))
+         (option "sync-before-registering" "false")
+         (add-text-to-store store "without-sync" "two")
+         (= 1 (count)))))
+
 (check 'empty-override
   (lambda ()
     ;; The local test client is trusted, so name the override explicitly.
     (define (override urls)
-      (let ((port (store-connection-socket store)))
-        (for-each (lambda (n) (write-int n port)) '(19 0 0 0 0 0 0 0 0 1 1))
-        (write-string "untrusted-substitute-urls" port)
-        (write-string urls port)
-        (and (eq? #t (answer port 100)) (substitute-urls store))))
+      (and (option "untrusted-substitute-urls" urls) (substitute-urls store)))
     (and (equal? '("file:///custom") (override "file:///custom"))
          (equal? '("file:///offline") (override "")))))
 

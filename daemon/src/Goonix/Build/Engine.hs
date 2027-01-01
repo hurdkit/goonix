@@ -915,7 +915,8 @@ daemonOwnedPrepared config userPool settings trace hook mode wanted original drv
         tolerant = tolerantTrace trace
     withTempRootFile rootPath gcPath $ \goalRootFd ->
       bracket (openStore (configStore serverConfig) (configDatabase serverConfig) (configStateDirectory serverConfig)) closeStore $ \goalStore ->
-        buildDerivationPrepared userPool config goalRootFd goalStore settings tolerant hook mode wanted original drv path
+        buildDerivationPrepared userPool config goalRootFd (registrationStore settings goalStore)
+          settings tolerant hook mode wanted original drv path
 
 buildDerivationNow :: Maybe UserPool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO ()
 buildDerivationNow userPool config rootFd store settings trace hook mode wanted drvPath = do
@@ -981,7 +982,8 @@ daemonOwnedBuild config userPool settings trace hook mode wanted drvPath = case 
         tolerant = tolerantTrace trace
     withTempRootFile rootPath gcPath $ \goalRootFd ->
       bracket (openStore (configStore serverConfig) (configDatabase serverConfig) (configStateDirectory serverConfig)) closeStore $ \goalStore ->
-        buildDerivationNow userPool config goalRootFd goalStore settings tolerant hook mode wanted drvPath
+        buildDerivationNow userPool config goalRootFd (registrationStore settings goalStore)
+          settings tolerant hook mode wanted drvPath
 
 -- | The temporary-roots directory of a store, as the server uses it.
 tempRootsDir :: ServerConfig -> ByteString

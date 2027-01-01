@@ -137,6 +137,7 @@ EXTRA_DIST += \
   daemon/test/gc-listing.scm daemon/test/gc-listing.sh \
   daemon/test/store-operations.scm daemon/test/store-operations.sh \
   daemon/test/store-operations-helper.sh daemon/test/build-operations.scm \
+  daemon/test/store-operations-sync.c \
   daemon/test/upload-work.sh \
   daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \

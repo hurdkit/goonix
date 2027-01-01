@@ -747,8 +747,9 @@ handleConnection config session store client clientVersion settingsRef rootFd ro
           ended <- bracket_ (adjustBusy session 1) (adjustBusy session (-1)) $ do
             -- An operation reads the database before it answers, so a line
             -- about a wait can go among its messages.
+            settings <- readIORef settingsRef
             result <- try $ withWaiter (Waiter (hasHungUp client) (stderrEmit client) False) $
-              dispatch config session store client settingsRef rootFd rootPath clientVersion operation
+              dispatch config session (registrationStore settings store) client settingsRef rootFd rootPath clientVersion operation
             case result of
               Left exception -> do
                 reportOperation (show operation) exception

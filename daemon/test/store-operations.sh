@@ -22,7 +22,14 @@ cp "$root/tests/keys/openpgp/signing-key."{sec,pub} "$fixture/etc/"
 chmod 400 "$fixture/etc/signing-key.sec"
 cp "$root/daemon/test/store-operations-helper.sh" "$fixture/helper"
 chmod +x "$fixture/helper"
-goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/helper" "$daemon" \
+: > "$fixture/sync"
+shim=${GOONIX_TEST_SYNC_SHIM:-$fixture/sync.so}
+if test -z "${GOONIX_TEST_SYNC_SHIM:-}"; then
+  goonix_run_capped "${CC:-cc}" -shared -fPIC -o "$shim" \
+    "$root/daemon/test/store-operations-sync.c"
+fi
+goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/helper" \
+  GOONIX_TEST_SYNC="$fixture/sync" LD_PRELOAD="$shim" "$daemon" \
   --disable-chroot --no-offload --cache-failures --substitute-urls=file:///offline \
   --lose-logs --listen="$GUIX_DAEMON_SOCKET" \
   > "$fixture/daemon.log" 2>&1
