@@ -48,7 +48,7 @@ import Goonix.Store.Base32 (decodeBase16, decodeBase32, encodeBase16, encodeBase
 import Goonix.Store.Derivation
 import Goonix.Store.Files
 import Goonix.Store.Hash
-import Goonix.Store.Nar (hashNar, narSize)
+import Goonix.Store.Nar (hashNar, hashNarWithAlgorithm, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
 import Goonix.Store.Path (storePathToName, validateStoreName)
@@ -2762,7 +2762,7 @@ verifyFixedOutput trace output path built = do
     Right digest | B.length digest == digestLength algorithm -> pure digest
     _ -> throwIO (storeError ("invalid " ++ C.unpack (C.map toUpperAscii (algorithmName algorithm)) ++ " hash"))
   hash <- if "r:" `B.isPrefixOf` outputHashAlgo output
-    then hashNar built
+    then hashNarWithAlgorithm algorithm built
     else do
       -- C++ looks at what is there before it reads it.
       status <- Files.getSymbolicLinkStatus built

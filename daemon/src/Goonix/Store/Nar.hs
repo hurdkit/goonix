@@ -6,6 +6,7 @@ module Goonix.Store.Nar
   ( dumpNar
   , dumpNarToHandle
   , hashNar
+  , hashNarWithAlgorithm
   , hashNarSize
   , narSize
   , hashNarWith
@@ -156,8 +157,11 @@ dumpNar path = do
   B.concat . reverse <$> readIORef chunks
 
 hashNar :: RawFilePath -> IO Hash
-hashNar path = do
-  sink <- newHashSink SHA256
+hashNar = hashNarWithAlgorithm SHA256
+
+hashNarWithAlgorithm :: HashAlgorithm -> RawFilePath -> IO Hash
+hashNarWithAlgorithm algorithm path = do
+  sink <- newHashSink algorithm
   dumpNarToHandle path (updateHashSink sink)
   finishHashSink sink
 

@@ -1,6 +1,7 @@
 ;; With the shell from the test seed, count builder invocations without
 ;; relying on the order or the timing of the trace messages.
 (use-modules (guix store) (guix derivations)
+             ((guix hash) #:select (file-hash*))
              (gcrypt hash) (rnrs bytevectors) (srfi srfi-34)
              (ice-9 format) (ice-9 textual-ports))
 
@@ -48,6 +49,19 @@
       (format #t "fixed rounds ~s~%" (contents marker))
       (and (registered? drv) (equal? (contents marker) "x")
            (equal? (contents (derivation->output-path drv)) "probe")))))
+
+(check 'recursive-sha1
+  (lambda ()
+    (rounds 1)
+    (let ((sample (string-append fixture "/sample")))
+      (call-with-output-file sample (lambda (p) (display "probe" p)))
+      (let ((drv (recipe "recursive-sha1" "printf probe > \"$out\""
+                         #:hash (file-hash* sample #:recursive? #t
+                                            #:algorithm (hash-algorithm sha1))
+                         #:hash-algo 'sha1 #:recursive? #t)))
+        (build-derivations store (list drv))
+        (and (registered? drv)
+             (equal? (contents (derivation->output-path drv)) "probe"))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
