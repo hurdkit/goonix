@@ -319,6 +319,44 @@
     (and (equal? '("file:///custom") (override "file:///custom"))
          (equal? '("file:///offline") (override "")))))
 
+(check 'specific-unregistered
+  (lambda ()
+    (let ((path (item "interrupted")))
+      (put-file path "partial")
+      (and (not (valid-path? store path))
+           (equal? (delete-paths store (list path)) (list path))
+           (not (file-exists? path))))))
+
+(check 'specific-absent
+  (lambda ()
+    (let ((path (item "never-made")))
+      (and (null? (delete-paths store (list path)))
+           (begin (register path)
+                  (null? (delete-paths store (list path))))
+           (not (valid-path? store path))))))
+
+(check 'specific-active
+  (lambda ()
+    (let* ((other (open-connection socket-name))
+           (held (item "held"))
+           (lock (string-append held ".lock"))
+           (dead (item "abandoned")))
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (add-temp-root other held)
+          (put-file lock "")
+          (put-file dead "old")
+          ;; The collector visits the set in path order, so it removes
+          ;; the abandoned file before it comes to the active lock.
+          (and (guard (c ((store-protocol-error? c)
+                          (string-contains (store-protocol-error-message c)
+                                           "still alive")))
+                 (delete-paths store (list lock dead dead))
+                 #f)
+               (not (file-exists? dead)) (file-exists? lock)))
+        (lambda () (close-connection other))))))
+
 (check 'directory-time
   (lambda ()
     (let* ((dir (string-append (getenv "TEST_DIRECTORY") "/source"))

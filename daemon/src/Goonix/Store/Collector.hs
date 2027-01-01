@@ -250,19 +250,27 @@ sweepInvalidEntries roots temporary maximumFreed totals store requester gone = d
     keepValid path = do
       checkClientGone gone
       valid <- isValidPath store path
-      unless valid $ do
-        announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
-        let held = Set.union temporary announced
-            inUse = Set.union roots announced
-            name = snd (B.breakEnd (== 47) path)
-        unless (activeTempFile held path || Set.member path inUse) $ do
-          let threshold = if isStoreEntryName name then 2 else 1
-          mask_ $ do
-            modifyIORef' (totalsDeleted totals) (Set.insert path)
-            deleteGarbageEntry totals store 0 threshold path
-            amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
-            when (amount' > maximumFreed) $ throwIO GCLimitReached
-      pure valid
+      if valid then pure True else do
+        _ <- deleteInvalidEntry roots temporary maximumFreed totals store requester path
+        pure False
+
+-- False means the entry belongs to a root.  A sweep skips that entry,
+-- whereas a client asking for its deletion must be told it is still live.
+deleteInvalidEntry :: Set.Set ByteString -> Set.Set ByteString -> Word64
+  -> GCTotals -> Store -> ByteString -> ByteString -> IO Bool
+deleteInvalidEntry roots temporary maximumFreed totals store requester path = do
+  announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
+  let held = Set.union temporary announced
+      inUse = Set.union roots announced
+      name = snd (B.breakEnd (== 47) path)
+  if activeTempFile held path || Set.member path inUse
+    then pure False
+    else mask_ $ do
+      let threshold = if isStoreEntryName name then 2 else 1
+      deleteGarbageEntry totals store 0 threshold path
+      amount <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
+      when (amount > maximumFreed) $ throwIO GCLimitReached
+      pure True
 
 -- | The collector's two C++ accumulators (gc.cc): bytesFreed counts what
 -- deletePath/_deletePathAt freed (link-count-thresholded st_size per file,
@@ -356,9 +364,12 @@ canReachRootMemo settings roots store totals path = do
   writeIORef (totalsReach totals) next
   pure live
 
-deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
-deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
+deleteSpecificPaths :: Settings -> [ByteString] -> [ByteString] -> [ByteString]
+  -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
+deleteSpecificPaths settings roots temporary paths maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
+      held = Set.fromList temporary
+      stillAlive path = throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
   mapM_ (assertStorePath store) paths
   totals <- newTotals
   prepareTrash totals store
@@ -366,11 +377,16 @@ deleteSpecificPaths settings roots paths maximumFreed store requester gone = do
   -- collection, so an explicit deletion which passes the limit gives the
   -- client no result: the server ends the connection, and the next
   -- collection empties the trash.
-  forM_ paths $ \path -> do
+  forM_ (Set.toAscList (Set.fromList paths)) $ \path -> do
     checkClientGone gone
-    live <- canReachRootMemo settings rootSet store totals path
-    when live $ throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
-    deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
+    valid <- isValidPath store path
+    if valid then do
+      live <- canReachRootMemo settings rootSet store totals path
+      when live (stillAlive path)
+      deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
+    else do
+      dead <- deleteInvalidEntry rootSet held maximumFreed totals store requester path
+      unless dead (stillAlive path)
   finishCollection totals store
 
 -- | C++ deletePathRecursive: the referrers of a path first.  ABOVE holds the
@@ -406,16 +422,14 @@ deleteRecursive settings roots maximumFreed totals store requester above path go
           info <- queryPathInfo store path
           -- Masked: ClientGone (thrown by the disconnect watcher) must not
           -- land between invalidating this path and deleting its files --
-          -- the path would stay invalid-but-present, and nothing walks
-          -- invalid entries.  The flag check above already stopped the
-          -- collection promptly between paths; a pending ClientGone is
+          -- the path would stay invalid until the next sweep.  The flag
+          -- check stops the collection between paths.  A pending ClientGone is
           -- delivered when the mask lifts at the next check.  C++ gets the
           -- same synchrony from checkInterrupt being called only at chosen
           -- points.
           mask_ $ do
             -- C++ invalidates and schedules deletion without checking maxFreed.
             invalidatePathChecked store path
-            modifyIORef' (totalsDeleted totals) (Set.insert path)
             -- Keep the shared liveness memo true: the path just deleted is
             -- dead now, whatever it was memoised as.
             modifyIORef' (totalsReach totals) $ \reach -> reach
@@ -447,8 +461,12 @@ deleteGarbageEntry totals store narSize threshold path = do
   case status of
     Left error' | isDoesNotExistError error' -> pure ()
                 | otherwise -> throwIO (error' :: IOException)
-    Right st
-      | Files.isDirectory st -> do
+    Right st -> do
+      -- A registration without an item can be invalidated, but contributes
+      -- no name to the list of files removed.
+      modifyIORef' (totalsDeleted totals) (Set.insert path)
+      if Files.isDirectory st
+        then do
           let trashDir = trashDirectory store
           -- Move only into a trash directory of the daemon's own.
           move <- (&&) <$> readIORef (totalsMoveToTrash totals) <*> ownDirectory trashDir
@@ -467,7 +485,7 @@ deleteGarbageEntry totals store narSize threshold path = do
                 | errnoOf error' == eNOSPC || errnoOf error' == eXDEV ->
                     deleteInPlace totals path
                 | otherwise -> throwIO error'
-      | otherwise -> deleteInPlace totals path
+        else deleteInPlace totals path
   where
     deleteInPlace totals' p = do
       counted <- deleteTreeCounted threshold p
