@@ -193,8 +193,8 @@ checkClientGone gone = do
   isGone <- readIORef gone
   when isGone $ throwIO ClientGone
 
-collectPaths :: Settings -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
-collectPaths settings roots maximumFreed store requester gone = do
+collectPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
+collectPaths settings roots temporary maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
   totals <- newTotals
   prepareTrash totals store
@@ -204,7 +204,7 @@ collectPaths settings roots maximumFreed store requester gone = do
     -- is not valid and not in use (gc.cc:736-756), before the valid
     -- paths: invalid entries are preferred for --max-freed because
     -- unreachable valid paths could become reachable again.
-    paths <- sweepInvalidEntries rootSet maximumFreed totals store requester gone
+    paths <- sweepInvalidEntries rootSet (Set.fromList temporary) maximumFreed totals store requester gone
     forM_ paths $ \path -> do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
@@ -224,7 +224,7 @@ isStoreEntryName name =
 -- as C++ tryToDelete does for invalid paths (gc.cc):
 --
 --   * ".links" and "trash" are never touched;
---   * a ".lock" or ".chroot" sibling of a rooted path is kept
+--   * a ".lock" or ".chroot" sibling of a temporarily rooted path is kept
 --     (isActiveTempFile);
 --   * a rooted path itself is kept -- the roots snapshot plus the other
 --     connections' STM announcements, re-read per entry, so a path a
@@ -241,9 +241,9 @@ isStoreEntryName name =
 -- deletes in place at threshold 2 for store-shaped names, 1 otherwise.
 -- The -F limit is checked per entry, after the deletion step, under the
 -- same mask as deleteRecursive's per-path step.
-sweepInvalidEntries :: Set.Set ByteString -> Word64 -> GCTotals
+sweepInvalidEntries :: Set.Set ByteString -> Set.Set ByteString -> Word64 -> GCTotals
   -> Store -> ByteString -> IORef Bool -> IO [ByteString]
-sweepInvalidEntries roots maximumFreed totals store requester gone = do
+sweepInvalidEntries roots temporary maximumFreed totals store requester gone = do
   paths <- storeEntries store
   filterM keepValid paths
   where
@@ -252,9 +252,10 @@ sweepInvalidEntries roots maximumFreed totals store requester gone = do
       valid <- isValidPath store path
       unless valid $ do
         announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
-        let inUse = Set.union roots announced
+        let held = Set.union temporary announced
+            inUse = Set.union roots announced
             name = snd (B.breakEnd (== 47) path)
-        unless (activeTempFile inUse path || Set.member path inUse) $ do
+        unless (activeTempFile held path || Set.member path inUse) $ do
           let threshold = if isStoreEntryName name then 2 else 1
           mask_ $ do
             modifyIORef' (totalsDeleted totals) (Set.insert path)

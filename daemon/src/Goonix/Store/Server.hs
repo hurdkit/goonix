@@ -917,7 +917,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
         let rootPaths = map snd roots ++ busy ++ temporary
         case action of
           3 -> Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
-          2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
+          2 -> Collector.collectPaths settings rootPaths temporary minFreed store rootPath gone
           _ | action <= 1 && minFreed == 0 -> pure ([], 0)
           _ | action <= 1 -> do
             (alive, dead) <- Collector.listPaths settings rootPaths temporary store rootPath
