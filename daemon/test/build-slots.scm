@@ -108,6 +108,12 @@
                      (error "build failed"
                             (store-protocol-error-message condition))))
     (build-derivations s (list drv))))
+;; A client whose connection ends: shutdown(2) ends the socket itself, where a
+;; close(2) of a port another thread is reading does not - the blocked read
+;; keeps the socket open, and the daemon sees no end until it returns.
+(define (disconnect s)
+  (guard (ignored (#t #t)) (shutdown (store-connection-socket s) 2))
+  (guard (ignored (#t #t)) (close-connection s)))
 (case (string->symbol scenario)
   ;; With no daemon limit, each client gets a builder even if the first
   ;; sets its own limit to one.  Neither can finish until both have run.
@@ -179,15 +185,14 @@
    (define z (blocked-builder "z"))
    (define a (open-slots 2))
    (define b (open-slots 2))
-   ;; A's thread stays blocked in its build read after the close
-   ;; (close(2) from another thread does not wake a blocked recv),
-   ;; so disconnect synchronization is the close itself plus a
-   ;; margin for the daemon's prompt EOF detection, not A's death.
+   ;; A's connection ends here: shutdown(2) sends the end at once, where
+   ;; a close(2) of a port another thread is reading leaves the socket
+   ;; open until that read returns.  The margin is for the daemon.
    (define t-a (begin-thread (build a x)))
    (wait-for "x-started" 30)
    (define t-b (begin-thread (build b x)))
    (usleep 500000)
-   (guard (ignored (#t #t)) (close-connection a))
+   (disconnect a)
    (usleep 2000000)
    (define c (open-slots 2))
    (define t-c (begin-thread (build c x)))
@@ -369,7 +374,7 @@
    (wait-for "x-started" 30)
    (define t-b (begin-thread (guard (ignored (#t #t)) (build b y))))
    (usleep 2000000)
-   (guard (ignored (#t #t)) (close-connection b))
+   (disconnect b)
    (usleep 2000000)
    (define t-c (begin-thread (build c z)))
    (usleep 1000000)
