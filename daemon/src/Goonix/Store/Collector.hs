@@ -33,7 +33,7 @@ import Goonix.Failure (failureText)
 import Goonix.Store.Open (pathExists)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
-import Goonix.Store.Settings (Settings, settingBool)
+import Goonix.Store.Settings (Settings, settingBool, deduplicateOnRegistration)
 import System.Exit (ExitCode (..))
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
@@ -196,7 +196,7 @@ checkClientGone gone = do
 collectPaths :: Settings -> [ByteString] -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
 collectPaths settings roots temporary maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
-  totals <- newTotals
+  totals <- newTotals settings
   prepareTrash totals store
   -- A zero limit still empties the trash and cleans the links directory.
   when (maximumFreed > 0) $ handle (\GCLimitReached -> pure ()) $ do
@@ -210,14 +210,6 @@ collectPaths settings roots temporary maximumFreed store requester gone = do
       live <- canReachRootMemo settings rootSet store totals path
       unless live $ deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
   finishCollection totals store
-
--- | Is this store-directory entry named like a store path (a 32-character
--- hash part, a dash, then a name)?  C++ isStorePath (store-api.cc:27):
--- inside the store and no further slash.  The sweep only sees top-level
--- names, so the slash half is automatic.
-isStoreEntryName :: ByteString -> Bool
-isStoreEntryName name =
-  B.length name > 33 && B.index name 32 == 45
 
 -- | The invalid-entry sweep: walk the store directory once; for every
 -- entry that is not a valid path, delete it unless it is in use, exactly
@@ -237,8 +229,7 @@ isStoreEntryName name =
 --
 -- Counting mirrors deletePathRecursive for an invalid path: a directory
 -- moves to the trash with narSize 0 counted as bytesInvalidated (its
--- files are counted at threshold 1 when the trash is deleted), a file
--- deletes in place at threshold 2 for store-shaped names, 1 otherwise.
+-- files are counted when the trash is deleted), a file deletes in place.
 -- The -F limit is checked per entry, after the deletion step, under the
 -- same mask as deleteRecursive's per-path step.
 sweepInvalidEntries :: Set.Set ByteString -> Set.Set ByteString -> Word64 -> GCTotals
@@ -262,12 +253,10 @@ deleteInvalidEntry roots temporary maximumFreed totals store requester path = do
   announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
   let held = Set.union temporary announced
       inUse = Set.union roots announced
-      name = snd (B.breakEnd (== 47) path)
   if activeTempFile held path || Set.member path inUse
     then pure False
     else mask_ $ do
-      let threshold = if isStoreEntryName name then 2 else 1
-      deleteGarbageEntry totals store 0 threshold path
+      deleteGarbageEntry totals store 0 path
       amount <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
       when (amount > maximumFreed) $ throwIO GCLimitReached
       pure True
@@ -278,7 +267,11 @@ deleteInvalidEntry roots temporary maximumFreed totals store requester path = do
 -- counts the narSize of directories moved to the trash, which counts
 -- toward the maxFreed limit but is never reported as freed.
 data GCTotals = GCTotals
-  { totalsFreed :: IORef Word64
+  { -- C++ deleteGarbage (gc.cc:397): isStorePath accepts every immediate
+    -- child of the store, including the trash directory.  Its whole tree
+    -- inherits the same threshold.
+    totalsLinkThreshold :: Word64
+  , totalsFreed :: IORef Word64
   , totalsInvalidated :: IORef Word64
   -- | C++ GCState::moveToTrash: false only when the trash directory could
   -- not be created (ENOSPC, gc.cc:708-711); directories are then deleted
@@ -294,8 +287,9 @@ data GCTotals = GCTotals
   , totalsReach :: IORef Reachability
   }
 
-newTotals :: IO GCTotals
-newTotals = GCTotals <$> newIORef 0 <*> newIORef 0 <*> newIORef True
+newTotals :: Settings -> IO GCTotals
+newTotals settings = GCTotals (if deduplicateOnRegistration settings then 2 else 1)
+  <$> newIORef 0 <*> newIORef 0 <*> newIORef True
   <*> newIORef Set.empty <*> newIORef (Reachability Set.empty Set.empty)
 
 -- | Prepare the trash directory at the start of a deleting collection, as
@@ -321,10 +315,9 @@ trashDirectory store = storeDirectory store <> "/trash"
 -- | Remove what is under the trash directory's name, C++ deleteGarbage
 -- (gc.cc:704,793): a directory with what it holds, anything else as what it
 -- is itself; no symbolic link is followed, and nothing there is no error.
--- Files count at threshold 1: the trash directory is not a store path.
 removeTrash :: GCTotals -> ByteString -> IO ()
 removeTrash totals trashDir = do
-  counted <- deleteTreeCounted 1 trashDir
+  counted <- deleteTreeCounted (totalsLinkThreshold totals) trashDir
   modifyIORef' (totalsFreed totals) (+ counted)
 
 -- | Whether PATH itself is a directory of the daemon's own.
@@ -371,7 +364,7 @@ deleteSpecificPaths settings roots temporary paths maximumFreed store requester 
       held = Set.fromList temporary
       stillAlive path = throwIO (storeError ("cannot delete path `" ++ C.unpack path ++ "' since it is still alive"))
   mapM_ (assertStorePath store) paths
-  totals <- newTotals
+  totals <- newTotals settings
   prepareTrash totals store
   -- GCLimitReached is not caught here.  C++ catches it only around a whole
   -- collection, so an explicit deletion which passes the limit gives the
@@ -435,28 +428,15 @@ deleteRecursive settings roots maximumFreed totals store requester above path go
             modifyIORef' (totalsReach totals) $ \reach -> reach
               { liveSet = Set.delete path (liveSet reach)
               , deadSet = Set.insert path (deadSet reach) }
-            deleteGarbagePath totals store info path
+            deleteGarbageEntry totals store (infoNarSize info) path
             amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
             when (amount' > maximumFreed) $ throwIO GCLimitReached
 
--- | Delete one invalidated store path's files the way C++ deletePathRecursive
--- does (gc.cc:404): a directory is moved into the trash directory and its
--- narSize counted as bytesInvalidated (the files are counted when the trash
--- is deleted at the end, at threshold 1); anything else is deleted in place
--- at threshold 2 (a deduplicated store file has its store link plus its
--- .links link, gc.cc:395-399; the Haskell daemon deduplicates on every
--- write).  A failed trash move falls back to deleting in place, as C++ does
--- on ENOSPC/EXDEV (gc.cc:451-457).
-deleteGarbagePath :: GCTotals -> Store -> ValidPathInfo -> ByteString -> IO ()
-deleteGarbagePath totals store info path =
-  deleteGarbageEntry totals store (infoNarSize info) 2 path
-
--- | As deleteGarbagePath, for one entry the sweep found in the store
--- directory: 'narSize' is the bytesInvalidated estimate (0 for an invalid
--- entry, as in C++ deletePathRecursive), and 'threshold' is the C++
--- link-count threshold (2 for store paths, 1 otherwise, gc.cc:395-399).
-deleteGarbageEntry :: GCTotals -> Store -> Word64 -> Word64 -> ByteString -> IO ()
-deleteGarbageEntry totals store narSize threshold path = do
+-- | Delete a store entry (gc.cc:404).  A directory moves to the trash,
+-- counting narSize (zero for an invalid entry) towards the collection
+-- limit.  Its contents count as freed when the trash is deleted.
+deleteGarbageEntry :: GCTotals -> Store -> Word64 -> ByteString -> IO ()
+deleteGarbageEntry totals store narSize path = do
   status <- try (Files.getSymbolicLinkStatus path)
   case status of
     Left error' | isDoesNotExistError error' -> pure ()
@@ -488,7 +468,7 @@ deleteGarbageEntry totals store narSize threshold path = do
         else deleteInPlace totals path
   where
     deleteInPlace totals' p = do
-      counted <- deleteTreeCounted threshold p
+      counted <- deleteTreeCounted (totalsLinkThreshold totals') p
       modifyIORef' (totalsFreed totals') (+ counted)
     baseName = snd . B.breakEnd (== 47)
 

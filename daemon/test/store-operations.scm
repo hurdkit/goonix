@@ -394,6 +394,35 @@
     (and (equal? '("file:///custom") (override "file:///custom"))
          (equal? '("file:///offline") (override "")))))
 
+;; A second name outside the store keeps the link count at two until
+;; deletion.  Only a sweep can collect a short name, since an explicit
+;; deletion request must contain strictly valid store paths.
+(check 'gc-shared
+  (lambda ()
+    ;; Exclude debris from earlier cases from the number of bytes freed.
+    (collect-garbage store)
+    (let* ((file (string-append (%store-prefix) "/short"))
+           (dir (item "shared-dir"))
+           (inner (string-append dir "/inner")))
+      (mkdir dir)
+      (put-file file "one")
+      (put-file inner "two")
+      (link file (string-append (getenv "TEST_DIRECTORY") "/file"))
+      (link inner (string-append (getenv "TEST_DIRECTORY") "/inner"))
+      (let-values (((paths freed) (collect-garbage store)))
+        (and (member file paths) (member dir paths) (= 6 freed))))))
+
+(check 'gc-no-deduplication
+  (lambda ()
+    (let ((path (item "shared-file")))
+      (put-file path "three")
+      (link path (string-append (getenv "TEST_DIRECTORY") "/shared-file"))
+      (register path)
+      (and (option "auto-optimise-store" "false")
+           (let-values (((paths freed) (delete-paths store (list path))))
+             (and (option "auto-optimise-store" "true")
+                  (member path paths) (zero? freed)))))))
+
 (check 'specific-unregistered
   (lambda ()
     (let ((path (item "interrupted")))
