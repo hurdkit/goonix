@@ -582,7 +582,7 @@ breakLastColon path = case B.break (== 58) (B.reverse path) of
   _ -> Nothing
 
 handleClient :: ServerConfig -> Session -> Socket -> IO ()
-handleClient config session client = do
+handleClient config session client = handle report $ do
   isTcpClient <- isTcp client
   credential <- peerUid client
   group <- peerGid client
@@ -591,9 +591,9 @@ handleClient config session client = do
       user = if isTcpClient then Nothing
         else (\u g -> (fromIntegral u, fromIntegral g)) <$> credential <*> group
       settings = (configDefaultSettings config) { trusted = isTrusted, remote = isTcpClient, clientUser = user }
+  (clientVersion, reserve) <- greet client
   settingsRef <- newIORef settings
   pid <- getProcessID
-  credentialId <- pure (maybe 0 id credential)
   let rootName = C.pack (show pid <> "-" <> show (sessionNumber session))
   refused <- newIORef False
   -- Whether the client has had the answer to its greeting, or is about to get
@@ -602,8 +602,12 @@ handleClient config session client = do
   -- A wait for the database ends with the client it is for.  Before the
   -- greeting is answered there is nowhere for a line about it to go, and a stop
   -- ends it at once: clients wait in line for the store to be opened.
-  withWaiter (Waiter (hasHungUp client) (const (pure ())) True) $ handle (unserved answered)
-    (withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
+  withWaiter (Waiter (hasHungUp client) (const (pure ())) True) $ handle (unserved clientVersion answered) $ do
+    let dbDir = C.pack (takeDirectory (configDatabase config))
+    mkdirParents dbDir
+    B.useAsCString (dbDir <> "/reserved") $ \file ->
+      c_reserve_space file (if reserve then 1 else 0)
+    withTempRootFile (temporaryRootsPath config <> "/" <> rootName) (storeGcLockPath config) $ \rootFd ->
       bracket (try (openStore (configStore config) (configDatabase config) (configStateDirectory config)))
         (either (\(_ :: StoreError) -> pure ()) closeStore) $ \case
           -- As C++ processConnection: a client whose store cannot be opened
@@ -611,13 +615,13 @@ handleClient config session client = do
           Left failure -> do
             report (toException failure)
             writeIORef answered True
-            refuseClient client failure
+            tellRefusal client clientVersion (storeErrorMessage failure)
           Right store -> do
             -- goonix: the records tables are created if absent (HS-11).
             initCaRecords store
             writeIORef answered True
-            catch (handleConnection config session store client settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
-                    >>= writeIORef refused) report)
+            catch (handleConnection config session store client clientVersion settingsRef rootFd (temporaryRootsPath config <> "/" <> rootName)
+                    >>= writeIORef refused) report
   -- Here the roots of the session are gone, as with the C++ process.
   dropRest <- readIORef refused
   when dropRest (discardInput client `catch` report)
@@ -626,11 +630,11 @@ handleClient config session client = do
     -- What the session needs before it can serve, its temporary roots or the
     -- tables of records: the client is told what could not be had, as one is
     -- whose store cannot be opened, and as C++ tells it.
-    unserved answered exception = do
+    unserved clientVersion answered exception = do
       report exception
       had <- readIORef answered
       unless (had || isJust (fromException exception :: Maybe SomeAsyncException)) $
-        refuseClient client (StoreError (failureText exception) 1) `catch` report
+        tellRefusal client clientVersion (failureText exception) `catch` report
 
 reportOperation :: String -> SomeException -> IO ()
 reportOperation where' exception = logLine
@@ -681,8 +685,12 @@ discardInput client = do
     Just bytes | not (B.null bytes) -> discardInput client
     _ -> pure ()
 
--- | Exchange the greeting, and return the client's version.
-greet :: Socket -> IO Word32
+foreign import ccall safe "goonix_reserve_space"
+  c_reserve_space :: CString -> CInt -> IO ()
+
+-- | Get the client's version and reservation request before opening
+-- the database.  A collector needs the space for the open itself.
+greet :: Socket -> IO (Word32, Bool)
 greet client = do
   magic <- readIntSocket client
   unless (magic == workerMagic1) (throwIO (userError "protocol mismatch"))
@@ -693,15 +701,8 @@ greet client = do
   when (minor >= 14) $ do
     affinity <- readIntSocket client
     when (affinity /= 0) (void (readIntSocket client))
-  when (minor >= 11) (void (readIntSocket client))
-  pure clientVersion
-
--- | Greet a client who is not to be served, and send FAILURE where the client
--- waits for the end of the greeting.
-refuseClient :: Socket -> StoreError -> IO ()
-refuseClient client (StoreError message _) = do
-  clientVersion <- greet client
-  tellRefusal client clientVersion message
+  reserve <- if minor >= 11 then (/= 0) <$> readIntSocket client else pure True
+  pure (clientVersion, reserve)
 
 -- | Send MESSAGE as the refusal of a greeted client.
 tellRefusal :: Socket -> Word32 -> ByteString -> IO ()
@@ -711,9 +712,8 @@ tellRefusal client clientVersion message =
 
 -- | Serve the operations of one client.  True when the connection is to end
 -- because a request was refused and not read to its end.
-handleConnection :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> IO Bool
-handleConnection config session store client settingsRef rootFd rootPath = do
-  clientVersion <- greet client
+handleConnection :: ServerConfig -> Session -> Store -> Socket -> Word32 -> IORef Settings -> Fd -> ByteString -> IO Bool
+handleConnection config session store client clientVersion settingsRef rootFd rootPath = do
   -- The client's profile directory, made before the greeting ends.
   user <- clientUser <$> readIORef settingsRef
   made <- (Right <$> maybe (pure Nothing) (createClientProfile (configStateDirectory config) . fromIntegral . fst) user)
@@ -731,9 +731,9 @@ handleConnection config session store client settingsRef rootFd rootPath = do
       startup <- try (writeFrame client stderrLast)
       case startup of
         Left exception -> throwIO (exception :: IOException)
-        Right () -> loop clientVersion
+        Right () -> loop
   where
-    loop clientVersion = do
+    loop = do
       next <- try (readIntSocket client)
       case next of
         Left (_ :: IOError) -> pure False
@@ -776,7 +776,7 @@ handleConnection config session store client settingsRef rootFd rootPath = do
                         Nothing -> fail' (failureText exception) 1
                       pure Nothing
               Right () -> pure Nothing
-          maybe (loop clientVersion) pure ended
+          maybe loop pure ended
 
 dispatch :: ServerConfig -> Session -> Store -> Socket -> IORef Settings -> Fd -> ByteString -> Word32 -> Word32 -> IO ()
 dispatch config session store client settingsRef rootFd rootPath clientVersion operation = case operation of

@@ -889,6 +889,42 @@ int goonix_write_all(int fd, const unsigned char *data, uint64_t length) {
   return 0;
 }
 
+/* Like LocalStore, keep space beside the database so a collector can
+   release it before opening SQLite.  Failure to reserve is harmless.  */
+void goonix_reserve_space(const char *path, int reserve) {
+  if (!reserve) {
+    unlink(path);
+    return;
+  }
+  const off_t size = 8 * 1024 * 1024;
+  struct stat st;
+  if (lstat(path, &st) == 0 && st.st_size == size) return;
+  int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                0600);
+  if (fd < 0) return;
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1) {
+    /* A failed allocation can mean there is too little space even to
+       open the database.  Only fall back to writing if the allocation
+       operation itself is unavailable.  */
+    int error = ENOSYS;
+#if defined(_POSIX_ADVISORY_INFO) && _POSIX_ADVISORY_INFO >= 0
+    error = posix_fallocate(fd, 0, size);
+#endif
+    if (error == ENOSYS || error == EOPNOTSUPP) {
+      static const unsigned char block[65536] = { 0 };
+      for (off_t pos = 0; pos < size; pos += sizeof block) {
+        if (goonix_write_all(fd, block, sizeof block) < 0) {
+          /* A partial reservation must not fill the filesystem either. */
+          if (st.st_size < size) ftruncate(fd, st.st_size);
+          break;
+        }
+      }
+    }
+    if (st.st_size > size) ftruncate(fd, size);
+  }
+  close(fd);
+}
+
 int goonix_make_executable(int fd) {
   return fchmod(fd, 0755);
 }

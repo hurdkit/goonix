@@ -57,6 +57,18 @@
          message))
       (else (error "bad response frame")))))
 
+(check 'reserve
+  (lambda ()
+    (let ((path (string-append (getenv "GUIX_DATABASE_DIRECTORY") "/reserved")))
+      (and (file-exists? path)
+           (= #o600 (stat:perms (stat path)))
+           (= (* 8 1024 1024) (stat:size (stat path)))
+           (let ((other (open-connection socket-name #:reserve-space? #f)))
+             (close-connection other)
+             (not (file-exists? path)))
+           (begin (close-connection (open-connection socket-name))
+                  (= (* 8 1024 1024) (stat:size (stat path))))))))
+
 (check 'export-unknown-hash
   (lambda ()
     (let ((path (add-text-to-store store "export" "file")))
