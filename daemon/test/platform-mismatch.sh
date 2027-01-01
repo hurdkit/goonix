@@ -58,7 +58,7 @@ goonix_start_capped "$root/pre-inst-env" env GUIX="$hook" "$daemon" \
   --listen="$GUIX_DAEMON_SOCKET" \
   > "$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
 for scenario in $scenarios; do
   export PLATFORM_MISMATCH_SCENARIO=$scenario

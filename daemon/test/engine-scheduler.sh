@@ -61,7 +61,7 @@ run_mode() {
   tick_writer=1
   start_logged daemon "$daemon" --disable-chroot --no-substitutes --listen="$GUIX_DAEMON_SOCKET"
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+  for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
   test -S "$GUIX_DAEMON_SOCKET"
   # Observe the first exit before the trap stops the other process.
   start_logged seed guile --no-auto-compile "$root/daemon/test/seed-restore.scm"

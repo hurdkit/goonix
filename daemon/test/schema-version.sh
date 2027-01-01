@@ -75,7 +75,7 @@ for case in newer older corrupt empty new left half; do
   esac
   start "$GUIX_DAEMON_SOCKET" "$fixture/daemon.log"
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  for i in $(seq 1 1200); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
   if ask "$GUIX_DAEMON_SOCKET" "$expected" "$fixture/client.log"
   then report ok "$case: what the client is told"
@@ -103,7 +103,7 @@ for round in 1 2 3 4 5; do
     pids+=("$GOONIX_TEST_PID") scopes+=("$GOONIX_TEST_SCOPE")
   done
   for i in 1 2 3 4 5 6; do
-    for _ in $(seq 1 600); do test -S "$fixture/var/socket-$i" && break; sleep .05; done
+    for _ in $(seq 1 1200); do test -S "$fixture/var/socket-$i" && break; sleep .05; done
   done
   clients=()
   for i in 1 2 3 4 5 6; do

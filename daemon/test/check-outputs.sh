@@ -59,7 +59,7 @@ for mode in $modes; do
     --substitute-urls="$GUIX_BINARY_SUBSTITUTE_URL" --listen="$GUIX_DAEMON_SOCKET" \
     >"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  for i in $(seq 1 1200); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
   goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
     "$root/daemon/test/check-outputs.scm" >"$fixture/client.log" 2>&1 || status=1

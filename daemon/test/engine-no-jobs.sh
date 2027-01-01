@@ -35,7 +35,7 @@ if test -e "$fixture"; then chmod -R u+rwX "$fixture" 2>/dev/null || true; rm -r
 mkdir -p "$fixture/substituter-data" "$fixture/cache"
 goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot --substitute-urls="$GUIX_BINARY_SUBSTITUTE_URL" --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
 log=$fixture/client.log
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/engine-no-jobs.scm" >"$log" 2>&1

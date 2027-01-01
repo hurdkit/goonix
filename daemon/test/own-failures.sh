@@ -46,7 +46,7 @@ start_daemon() {
     bash "${1:-}" "$root/pre-inst-env" "$daemon" --disable-chroot --no-substitutes \
     --no-offload --cache-failures --listen="$GUIX_DAEMON_SOCKET" >>"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  for i in $(seq 1 1200); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
 }
 

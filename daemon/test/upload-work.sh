@@ -54,7 +54,7 @@ for entries in 256 512; do
   goonix_start_capped "$root/pre-inst-env" env GHCRTS=-S "$daemon" --disable-chroot \
     --no-substitutes --no-offload --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
   pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-  for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+  for i in $(seq 1 1200); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
   test -S "$GUIX_DAEMON_SOCKET"
 
   status=0

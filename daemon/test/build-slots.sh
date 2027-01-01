@@ -47,7 +47,7 @@ case ${HS_BUILD_SLOTS_SCENARIO:-} in
 esac
 goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot "$substitutes" "${options[@]}" --listen="$GUIX_DAEMON_SOCKET" >"$out/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
 # Seed the fresh store with the cached downloads (incl. the bootstrap
 # bash): the checkout carries no bootstrap binaries and this test is

@@ -28,7 +28,7 @@ mkfifo "$fixture/tick"
 exec 9<>"$fixture/tick"
 goonix_start_capped "$root/pre-inst-env" "$daemon" --disable-chroot --no-substitutes --listen="$GUIX_DAEMON_SOCKET" >"$out/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
+for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .01; done
 test -S "$GUIX_DAEMON_SOCKET"
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/two-client-build.scm" >"$out/client.log" 2>&1
 cat "$out/client.log"

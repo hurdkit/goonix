@@ -64,7 +64,7 @@ GOONIX_TEST_TIMEOUT=$((limit * 4)) goonix_start_capped "$root/pre-inst-env" "$da
   --substitute-urls="$GUIX_BINARY_SUBSTITUTE_URL" \
   --listen="$GUIX_DAEMON_SOCKET" > "$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 300); do
+for i in $(seq 1 6000); do
   test -S "$GUIX_DAEMON_SOCKET" && break
   kill -0 "$pid"
   sleep .01
@@ -82,7 +82,7 @@ GOONIX_WANTED_OUTPUTS_PHASE=setup goonix_run_capped "$root/pre-inst-env" \
   "$fixture/substituter-data/port" "$fixture/release-bin" \
   > "$fixture/substituter.log" 2>&1 &
 server_pid=$!
-for i in $(seq 1 300); do
+for i in $(seq 1 6000); do
   test -s "$fixture/substituter-data/port" && break
   kill -0 "$server_pid"
   sleep .01

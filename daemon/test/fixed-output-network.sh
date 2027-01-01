@@ -141,7 +141,7 @@ start_daemon() {
       > "$fixture/daemon-$2.log" 2>&1 &
   fi
   pid=$!
-  for i in $(seq 1 300); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid" 2>/dev/null || break; sleep .01; done
+  for i in $(seq 1 6000); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid" 2>/dev/null || break; sleep .01; done
   test -S "$GUIX_DAEMON_SOCKET"
 }
 

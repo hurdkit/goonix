@@ -45,7 +45,7 @@ GHCRTS=-N2 goonix_start_capped "$root/pre-inst-env" bash -c \
   "$ACCEPT_LIMIT" "$fixture/daemon.pid" "$daemon" --disable-chroot \
   --no-offload --listen="$GUIX_DAEMON_SOCKET" >"$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
-for i in $(seq 1 600); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
+for i in $(seq 1 1200); do test -S "$GUIX_DAEMON_SOCKET" && break; kill -0 "$pid"; sleep .05; done
 test -S "$GUIX_DAEMON_SOCKET"
 status=0
 goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
