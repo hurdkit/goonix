@@ -1,6 +1,6 @@
 #!/bin/sh
-# Only the two items in the ordering tests are substitutable.  Return
-# them in reverse order, with repeated, unsorted references.
+# Report a missing input of a derivation.  For the ordering tests, return
+# the two items in reverse order, with repeated, unsorted references.
 case "$1" in
   authenticate) exec guix "$@" ;;
   gc) test "$2" = --list-busy; exit $? ;;
@@ -9,6 +9,9 @@ case "$1" in
 esac
 while read -r command first second; do
   printf '%s %s %s\n' "$command" "$first" "$second" >> "${0%/*}/queries"
+  case "$first" in
+    *-with-ref.drv) printf '%s\n\n1\n%s-input\n5\n10\n' "$first" "$first" ;;
+  esac
   case "$first $second" in
     *-first\ *-second)
       case "$command" in

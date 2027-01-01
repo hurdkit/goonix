@@ -414,8 +414,22 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                           OutputsRetried | null invalid -> pure Done
                           _ -> buildPhase jobConfig requested
                   else do
-                    writeIORef phase True
-                    buildDerivation outputGoals (discover inputMode) graphRequested substitutionSettled (topGoal path) jobConfig rootFd store settings trace hook jobMode requested path }
+                    -- A derivation file is itself a substitution goal, in
+                    -- every build mode.  Let that goal realise its references
+                    -- before reading the file (DerivationGoal::init).
+                    appendTempRoot rootFd path
+                    valid <- isValidPath store path
+                    if valid then do
+                      writeIORef phase True
+                      buildDerivation outputGoals (discover inputMode) graphRequested
+                        substitutionSettled (topGoal path) jobConfig rootFd store settings trace hook
+                        jobMode requested path
+                    else do
+                      seen <- readIORef substitutions
+                      if isJust config && settingBool "build-use-substitutes" False settings
+                          && Map.notMember path seen
+                        then pure (Need [(downloadJobId path, Set.empty, DownloadJob)])
+                        else throwIO (storeError ("cannot build missing derivation `" ++ C.unpack path ++ "'")) }
           where
             -- Whether a job of this client may wait for a build slot.
             mayWait = settingInt "build-max-jobs" 1 settings > 0
@@ -566,17 +580,6 @@ buildThings rootFd store settings things mode =
 
 buildDerivation :: IORef OutputGoals -> (ByteString -> Set.Set ByteString -> JobKind -> IO JobSpec) -> IORef Bool -> IORef Bool -> Bool -> Maybe ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> Maybe HookPool -> BuildMode -> Set.Set ByteString -> ByteString -> IO (Outcome [Dependency])
 buildDerivation outputGoals discover graphRequested substitutionSettled topGoal config rootFd store settings trace hook mode wanted drvPath = do
-  appendTempRoot rootFd drvPath
-  valid <- isValidPath store drvPath
-  unless valid $ case config of
-    Just serverConfig | mode == Normal -> do
-      -- As in DerivationGoal::init, a missing derivation may itself be
-      -- substitutable.  Failure to find it is reported by the caller.
-      _ <- trySubstitute serverConfig rootFd store settings trace drvPath
-      pure ()
-    _ -> pure ()
-  stillValid <- isValidPath store drvPath
-  unless stillValid $ throwIO (storeError ("cannot build missing derivation `" ++ C.unpack drvPath ++ "'"))
   bytes <- readPlainFile drvPath
   drv <- either (throwIO . storeError) pure (parseDerivation bytes)
   mapM_ (appendTempRoot rootFd . outputPath) (Map.elems (outputs drv))
@@ -1295,8 +1298,8 @@ trySubstitute config rootFd store settings trace path = do
         -- Throwing a store-protocol-error here aborted the whole client request
         -- (tests/guix-ca-files.sh) instead of letting the build proceed.
         -- The engine's substitution goals (DownloadJob) realise the missing
-        -- references first; this function, for the derivation file, a repair
-        -- and ensurePath, does not.
+        -- references first; this function, for a repair and ensurePath,
+        -- does not.
         if not (and present)
           then do
             traceOutput trace ("@ substituter-failed " <> path <> " incomplete-closure\n")

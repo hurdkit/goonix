@@ -7,6 +7,7 @@
              (ice-9 format) (ice-9 textual-ports) (ice-9 ftw) (ice-9 regex)
              (sqlite3))
 
+(define check-mode (build-mode check))
 (define failures 0)
 (define (check name test)
   (let ((ok? (guard (c ((store-protocol-error? c)
@@ -239,6 +240,36 @@
 
 (check 'repair-local
   (lambda () (output-query "repair-local" (build-mode repair) #f)))
+
+(define (missing-query name mode enabled?)
+  (let ((drv (string-append (%store-prefix) "/" (make-string 32 #\0)
+                            "-" name ".drv"))
+        (other (client enabled?)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (and (guard (c ((store-protocol-error? c) #t))
+               (build-derivations other (list drv) mode)
+               #f)
+             (eq? enabled? (and (asked? drv) #t))))
+      (lambda () (close-connection other)))))
+
+(check 'missing-normal
+  (lambda () (missing-query "missing-normal" (build-mode normal) #t)))
+
+(check 'missing-disabled
+  (lambda () (missing-query "missing-disabled" (build-mode normal) #f)))
+
+(check 'missing-repair
+  (lambda () (missing-query "missing-repair" (build-mode repair) #t)))
+
+(check 'missing-check
+  (lambda () (missing-query "missing-check" check-mode #t)))
+
+(check 'missing-reference
+  (lambda ()
+    (and (missing-query "with-ref" (build-mode normal) #t)
+         (asked? "-with-ref.drv-input"))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
