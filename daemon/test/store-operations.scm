@@ -256,5 +256,21 @@
         (let ((reply (answer port 7)))
           (and (string? reply) (string-contains reply "ignore liveness")))))))
 
+(define candidates (list (item "first") (item "second")))
+(set-build-options store #:use-substitutes? #t)
+
+(check 'substitutable-order
+  (lambda () (equal? candidates (substitutable-paths store candidates))))
+
+(check 'info-order
+  (lambda ()
+    (let ((infos (substitutable-path-info store candidates)))
+      (equal? candidates (map substitutable-path infos)))))
+
+(check 'info-references
+  (lambda ()
+    (let ((infos (substitutable-path-info store candidates)))
+      (equal? (list candidates candidates) (map substitutable-references infos)))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

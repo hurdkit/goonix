@@ -19,6 +19,7 @@ import GHC.Conc (threadWaitReadSTM)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.ByteString (ByteString)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -144,10 +145,13 @@ requireAsked :: Set.Set ByteString -> ByteString -> IO ()
 requireAsked asked path = unless (Set.member path asked) $
   throwIO (storeError ("got unexpected path `" ++ C.unpack path ++ "' from substituter"))
 
+-- The wire replies are ordered by path, independently of the order
+-- in which the substituter answered.  Removing each reply from 'asked'
+-- rejects duplicate paths before sorting.
 readPaths :: ByteString -> Set.Set ByteString -> Agent -> [ByteString] -> IO [ByteString]
 readPaths directory asked agent acc = do
   line <- receiveLine agent
-  if B.null line then pure (reverse acc) else do
+  if B.null line then pure (sort acc) else do
     requireItem directory line
     requireAsked asked line
     readPaths directory (Set.delete line asked) agent (line:acc)
@@ -155,14 +159,15 @@ readPaths directory asked agent acc = do
 readInfos :: ByteString -> Set.Set ByteString -> Agent -> [SubstitutableInfo] -> IO [SubstitutableInfo]
 readInfos directory asked agent acc = do
   path <- receiveLine agent
-  if B.null path then pure (reverse acc) else do
+  if B.null path then pure (sort acc) else do
     requireAsked asked path
     requireItem directory path
     deriver <- receiveLine agent
     unless (B.null deriver) (requireItem directory deriver)
     count <- readCount agent
-    references <- mapM (const (receiveLine agent)) [1 .. count]
-    mapM_ (requireItem directory) references
+    refs <- mapM (const (receiveLine agent)) [1 .. count]
+    mapM_ (requireItem directory) refs
+    let references = Set.toAscList (Set.fromList refs)
     downloadSize <- readCount agent
     narSize <- readCount agent
     readInfos directory (Set.delete path asked) agent

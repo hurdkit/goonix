@@ -20,11 +20,11 @@ printf 7 > "$fixture/db/schema"
 # The daemon signs the records of content-addressed builds.
 cp "$root/tests/keys/openpgp/signing-key."{sec,pub} "$fixture/etc/"
 chmod 400 "$fixture/etc/signing-key.sec"
-printf '%s\n' '#!/bin/sh' 'if test "$1" = authenticate; then exec guix "$@"; fi' \
-  'test "$1 $2" = "gc --list-busy"' > "$fixture/busy"
-chmod +x "$fixture/busy"
-goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/busy" "$daemon" \
-  --disable-chroot --no-offload --no-substitutes --lose-logs --listen="$GUIX_DAEMON_SOCKET" \
+cp "$root/daemon/test/store-operations-helper.sh" "$fixture/helper"
+chmod +x "$fixture/helper"
+goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/helper" "$daemon" \
+  --disable-chroot --no-offload --substitute-urls=file:///offline \
+  --lose-logs --listen="$GUIX_DAEMON_SOCKET" \
   > "$fixture/daemon.log" 2>&1
 pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
 cleanup() {
