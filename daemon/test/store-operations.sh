@@ -17,7 +17,11 @@ export XDG_CACHE_HOME="$fixture/cache"
 export TEST_DIRECTORY="$fixture"
 sqlite3 "$fixture/db/db.sqlite" < "$root/guix/store/schema.sql"
 printf 7 > "$fixture/db/schema"
-printf '%s\n' '#!/bin/sh' 'test "$1 $2" = "gc --list-busy"' > "$fixture/busy"
+# The daemon signs the records of content-addressed builds.
+cp "$root/tests/keys/openpgp/signing-key."{sec,pub} "$fixture/etc/"
+chmod 400 "$fixture/etc/signing-key.sec"
+printf '%s\n' '#!/bin/sh' 'if test "$1" = authenticate; then exec guix "$@"; fi' \
+  'test "$1 $2" = "gc --list-busy"' > "$fixture/busy"
 chmod +x "$fixture/busy"
 goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/busy" "$daemon" \
   --disable-chroot --no-offload --no-substitutes --lose-logs --listen="$GUIX_DAEMON_SOCKET" \

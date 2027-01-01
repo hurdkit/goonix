@@ -4,7 +4,8 @@
              (guix remote-procedures) (guix serialization)
              ((guix hash) #:select (file-hash*))
              (gcrypt hash) (rnrs bytevectors) (srfi srfi-34)
-             (ice-9 format) (ice-9 textual-ports))
+             (ice-9 format) (ice-9 textual-ports) (ice-9 ftw) (ice-9 regex)
+             (sqlite3))
 
 (define failures 0)
 (define (check name test)
@@ -117,6 +118,70 @@
            (not (file-exists? stem))
            (not (file-exists? (string-append stem ".gz")))
            (not (file-exists? (string-append stem ".bz2")))))))
+
+(define (with-db proc)
+  (let ((db (sqlite-open (string-append (getenv "GUIX_DATABASE_DIRECTORY")
+                                       "/db.sqlite"))))
+    (dynamic-wind (const #t) (lambda () (proc db)) (lambda () (sqlite-close db)))))
+
+(define (items name)
+  (scandir (%store-prefix) (lambda (item)
+                             (or (string-suffix? (string-append "-" name) item)
+                                 (string-suffix? (string-append "-" name "-lib") item)))))
+
+;; Check all three tables even if cleanup has already removed the files.
+(define (unpublished? name)
+  (with-db
+   (lambda (db)
+     (let ((stmt (sqlite-prepare db
+                   "select count(*) from
+                      (select path from ValidPaths
+                       union all select path from GoonixBuildRecords
+                       union all select path from GoonixChoices)
+                    where path glob ? or path glob ?")))
+       (dynamic-wind
+         (const #t)
+         (lambda ()
+           (sqlite-bind-arguments stmt (string-append "*-" name)
+                                       (string-append "*-" name "-lib"))
+           (zero? (vector-ref (sqlite-step stmt) 0)))
+         (lambda () (sqlite-finalize stmt)))))))
+
+(define (failure-message drv)
+  (guard (c ((store-protocol-error? c) (store-protocol-error-message c)))
+    (build-derivations store (list drv))
+    #f))
+
+;; A changing output must fail the build without making the first result
+;; valid.  An explicit check of a content output would keep both results.
+(define (different-rounds name . options)
+  (rounds 2)
+  (let* ((marker (string-append fixture "/" name))
+         (drv (apply recipe name
+                     "printf x >> \"$marker\"; printf %s \"$(< \"$marker\")\" > \"$out\""
+                     #:env-vars (list (cons "marker" marker)) options))
+         (message (failure-message drv)))
+    (format #t "rounds ~a ~s ~s~%" name (contents marker) message)
+    (and (equal? (contents marker) "xx") message
+         (if (null? options) (not (registered? drv)) (unpublished? name)))))
+
+(check 'different-rounds (lambda () (different-rounds "different-rounds")))
+(check 'repeat-content (lambda () (different-rounds "rounds-ca" #:addressing 'content)))
+(check 'discarded-content (lambda () (null? (items "rounds-ca"))))
+
+(check 'agree
+  (lambda ()
+    (rounds 3)
+    (let* ((marker (string-append fixture "/agree"))
+           (drv (recipe "agree" "printf x >> \"$marker\"; printf same > \"$out\""
+                        #:env-vars (list (cons "marker" marker))))
+           (output (call-with-output-string
+                     (lambda (port)
+                       (parameterize ((current-build-output-port port))
+                         (build-derivations store (list drv)))))))
+      (and (registered? drv) (equal? (contents marker) "xxx")
+           (equal? (contents (derivation->output-path drv)) "same")
+           (= 1 (length (list-matches "@ build-succeeded " output)))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
