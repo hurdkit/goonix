@@ -145,6 +145,7 @@ foreign import ccall safe "goonix_lock_shared" c_lock_shared :: CString -> CInt 
 foreign import ccall safe "goonix_lock_upgrade" c_lock_upgrade :: CInt -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_lock_nonblocking" c_lock_nonblocking :: CInt -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_write_at_end" c_write_at_end :: CInt -> Ptr () -> Word64 -> IO CInt
+foreign import ccall unsafe "goonix_restore_mtime" c_restore_mtime :: CString -> CInt -> IO CInt
 foreign import ccall unsafe "goonix_dedup_link" c_dedup_link :: CString -> CString -> CString -> CSize -> IO CInt
 
 -- | A descriptor which a function of files.c opened.
@@ -819,14 +820,21 @@ deduplicateTree store path = do
               -- corrupting adjacent heap (the CI evacuate segfault).  Allocate
               -- the prefix plus 32 bytes for the suffix and pass the capacity.
               tempCap = B.length temporary + 32
-          result <- withMVar dedupGate $ \() ->
+          withMVar dedupGate $ \() ->
             withCStringBytes p $ \p' -> withCStringBytes linkPath $ \link' ->
             allocaBytes tempCap $ \temp' -> do
               B.useAsCStringLen temporary $ \(src, len) ->
                 copyBytes temp' (castPtr src) len
               pokeByteOff temp' (B.length temporary) (0 :: Word8)
-              c_dedup_link p' link' temp' (fromIntegral tempCap)
-          when (result < 0) (errnoIO "cannot deduplicate store file")
+              mask_ $ do
+                result <- c_dedup_link p' link' temp' (fromIntegral tempCap)
+                when (result < 0) (errnoIO "cannot deduplicate store file")
+                -- A rename changed the containing directory's timestamp.
+                -- Restore it inside an item, never on the store itself.
+                when (result == 2 && parent p /= store) $
+                  withCStringBytes (parent p) $ \dir -> do
+                    restored <- c_restore_mtime dir 1
+                    when (restored < 0) (errnoIO "cannot restore store directory timestamp")
 
 -- | A process-wide counter for temporary names.  The daemon serves every client
 -- in a THREAD of one process (Server.hs forkFinally handleClient), so getpid()

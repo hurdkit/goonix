@@ -284,5 +284,18 @@
     (and (equal? '("file:///custom") (override "file:///custom"))
          (equal? '("file:///offline") (override "")))))
 
+(check 'directory-time
+  (lambda ()
+    (let* ((dir (string-append (getenv "TEST_DIRECTORY") "/source"))
+           (data (make-string 10000 #\x)))
+      (mkdir dir)
+      (put-file (string-append dir "/a") data)
+      (put-file (string-append dir "/b") data)
+      (let ((path (add-to-store store "duplicate" #t "sha256" dir)))
+        (and (= (stat:ino (stat (string-append path "/a")))
+                (stat:ino (stat (string-append path "/b"))))
+             (= #o555 (stat:perms (stat path)))
+             (= 1 (stat:mtime (stat path))))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))
