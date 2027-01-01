@@ -54,7 +54,7 @@ import Goonix.Store.Open (readPlainFile)
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
-import Goonix.Store.Substitute (substitutablePaths, substitutableInfos)
+import Goonix.Store.Substitute (substitutablePaths, substitutableInfo, substitutableInfos)
 import Goonix.Store.Archive (exportPathTo, importPathsFrom)
 import Goonix.Build.Engine (BuildMode (..), BuildTrace (..), Held (..), buildThings, buildThingsWithCancel, ensureStorePath, repairBySubstitute)
 import Goonix.Build.Users (loadUserPool, userCapacity)
@@ -968,6 +968,20 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       then substitutablePaths config settings (stderrEmit client) [path] else pure []
     writeFrame client stderrLast
     writeSocket client (encodeBool (path `elem` result))
+  -- The single-path operation predates the list reply.  The name is
+  -- implicit and clients before 1.7 expect only the download size.
+  21 -> do
+    path <- readStringSocket client >>= absPath
+    _ <- assertStorePathStrict store path
+    settings <- readIORef settingsRef
+    info <- if settingBool "build-use-substitutes" False settings
+      then substitutableInfo config settings (stderrEmit client) path else pure Nothing
+    writeFrame client stderrLast
+    writeSocket client $ case info of
+      Nothing -> encodeInt 0
+      Just (deriver, refs, download, size) ->
+        encodeInt 1 <> encodeString deriver <> encodeStrings refs <> encodeWord64 download
+          <> (if clientVersion .&. 0xff >= 7 then encodeWord64 size else B.empty)
   30 -> do
     paths <- readSubstitutablePaths store client
     settings <- readIORef settingsRef

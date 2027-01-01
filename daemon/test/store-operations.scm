@@ -1,6 +1,9 @@
 ;; Run with store-operations.sh.  Report each failure even when more
 ;; than one request has a different result.
-(use-modules (guix store) (ice-9 format) (srfi srfi-11) (srfi srfi-34) (sqlite3))
+(use-modules (guix store) (guix serialization)
+             (ice-9 format) (srfi srfi-11) (srfi srfi-34) (sqlite3))
+
+(sigaction SIGPIPE SIG_IGN)
 
 (define failures 0)
 (define (check name test)
@@ -86,6 +89,25 @@
              (last (query-failed-paths store)))
         (and cleared reset (= 3 (length all)) (equal? left (list other))
              (null? last))))))
+
+(check 'substitutable-path-info
+  (lambda ()
+    (let* ((client (open-connection socket-name))
+           (port (store-connection-socket client)))
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (write-int 21 port)
+          (write-string (item "unknown") port)
+          (force-output port)
+          (let loop ()
+            (case (read-int port)
+              ((#x6f6c6d67) (read-maybe-utf8-string port) (loop))
+              ((#x616c7473)
+               (and (zero? (read-int port))
+                    (not (valid-path? client (item "unknown")))))
+              (else #f))))
+        (lambda () (close-connection client))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
