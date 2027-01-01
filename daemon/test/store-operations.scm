@@ -1,0 +1,53 @@
+;; Run with store-operations.sh.  Report each failure even when more
+;; than one request has a different result.
+(use-modules (guix store) (ice-9 format) (srfi srfi-11) (srfi srfi-34) (sqlite3))
+
+(define failures 0)
+(define (check name test)
+  (let ((ok? (guard (c ((store-protocol-error? c)
+                        (display (store-protocol-error-message c))
+                        (newline)
+                        #f))
+               (test))))
+    (unless ok? (set! failures (+ failures 1)))
+    (format #t "~a ~a~%" (if ok? "PASS" "FAIL") name)))
+
+(define socket-name (getenv "GUIX_DAEMON_SOCKET"))
+(define database (string-append (getenv "GUIX_DATABASE_DIRECTORY") "/db.sqlite"))
+(define (sql statement . args)
+  (let ((db (sqlite-open database)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (let ((stmt (sqlite-prepare db statement)))
+          (dynamic-wind
+            (const #t)
+            (lambda ()
+              (apply sqlite-bind-arguments stmt args)
+              (sqlite-step stmt))
+            (lambda () (sqlite-finalize stmt)))))
+      (lambda () (sqlite-close db)))))
+
+(define (item name)
+  (string-append (%store-prefix) "/" (make-string 32 #\0) "-" name))
+(define (put-file path data)
+  (call-with-output-file path (lambda (p) (display data p))))
+(define (register path)
+  (sql "insert into ValidPaths(path,hash,registrationTime) values (?,?,1)"
+       path (string-append "sha256:" (make-string 64 #\0))))
+(define store (open-connection socket-name))
+
+(check 'zero-limit
+  (lambda ()
+    ;; Give the path no temporary root.  A positive limit would delete it.
+    (let ((path (item "zero-limit")))
+      (put-file path "keep me")
+      (register path)
+      (let-values (((paths freed) (collect-garbage store 0)))
+        (and (null? paths) (zero? freed)
+             (valid-path? store path) (file-exists? path)
+             (member path (dead-paths store))
+             (null? ((@@ (guix store) run-gc) store 1 '() 0)))))))
+
+(close-connection store)
+(exit (if (zero? failures) 0 1))

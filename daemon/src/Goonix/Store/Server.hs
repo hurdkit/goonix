@@ -915,10 +915,11 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
       busy <- Collector.busyItems store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
         let rootPaths = map snd roots ++ busy ++ temporary
-        if action == 3
-          then do
-            Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
-          else do
+        case action of
+          3 -> Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
+          2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
+          _ | action <= 1 && minFreed == 0 -> pure ([], 0)
+          _ -> do
             allPaths <- queryAllValidPaths store
             case action of
               -- C++ gcReturnLive / gcReturnDead return state.alive / state.dead,
@@ -934,7 +935,6 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
                 alive <- Set.fromList <$> Collector.livePathsWithSettings settings rootPaths store
                 (_, left) <- Collector.invalidEntries temporary store rootPath allPaths
                 pure (Set.toAscList (Set.fromList (filter (`Set.notMember` alive) allPaths ++ left)), 0)
-              2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
               _ -> throwIO (storeError "unsupported garbage-collection action"))
       `finally` killThread watcher
     writeFrame client stderrLast

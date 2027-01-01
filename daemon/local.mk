@@ -135,6 +135,7 @@ EXTRA_DIST += \
   daemon/test/import-interrupted.scm daemon/test/import-interrupted.sh \
   daemon/test/long-lists.scm daemon/test/long-lists.sh \
   daemon/test/gc-listing.scm daemon/test/gc-listing.sh \
+  daemon/test/store-operations.scm daemon/test/store-operations.sh \
   daemon/test/upload-work.sh \
   daemon/test/upload-answers.scm daemon/test/upload-answers.sh \
   daemon/test/wanted-outputs.scm daemon/test/wanted-outputs.sh \

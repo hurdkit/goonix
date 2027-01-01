@@ -206,10 +206,11 @@ checkClientGone gone = do
 collectPaths :: Settings -> [ByteString] -> Word64 -> Store -> ByteString -> IORef Bool -> IO ([ByteString], Word64)
 collectPaths settings roots maximumFreed store requester gone = do
   let rootSet = Set.fromList roots
-  paths <- queryAllValidPaths store
   totals <- newTotals
   prepareTrash totals store
-  handle (\GCLimitReached -> finishCollection totals store) $ do
+  -- A zero limit still empties the trash and cleans the links directory.
+  when (maximumFreed > 0) $ handle (\GCLimitReached -> pure ()) $ do
+    paths <- queryAllValidPaths store
     -- C++ reads the store directory first and deletes every entry that
     -- is not valid and not in use (gc.cc:736-756), before the valid
     -- paths: invalid entries are preferred for --max-freed because
@@ -219,7 +220,7 @@ collectPaths settings roots maximumFreed store requester gone = do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
       unless live $ deleteRecursive settings rootSet maximumFreed totals store requester Set.empty path gone
-    finishCollection totals store
+  finishCollection totals store
 
 -- | Is this store-directory entry named like a store path (a 32-character
 -- hash part, a dash, then a name)?  C++ isStorePath (store-api.cc:27):

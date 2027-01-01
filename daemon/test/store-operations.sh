@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Usage: bash store-operations.sh [DAEMON] [PARENT]
+# Each run has its own database, roots and socket.
+set -euo pipefail
+root=$(readlink -f "$(dirname "$0")/../..")
+daemon=${1:-${GOONIX_HS_DAEMON:-$root/guix-daemon}}
+base=${2:-$root/.scratch/operations}
+. "$root/daemon/test/lib.sh"
+mkdir -p "$base"
+fixture=$(mktemp -d "$base/test.XXXXXXXX")
+mkdir -p "$fixture"/{store,db,var/gcroots,var/profiles,var/temproots,etc,cache}
+export GUILE_AUTO_COMPILE=0
+export NIX_STORE_DIR="$fixture/store" GUIX_DATABASE_DIRECTORY="$fixture/db"
+export GUIX_STATE_DIRECTORY="$fixture/var" GUIX_DAEMON_SOCKET="$fixture/socket"
+export GUIX_LOG_DIRECTORY="$fixture/log" GUIX_CONFIGURATION_DIRECTORY="$fixture/etc"
+export XDG_CACHE_HOME="$fixture/cache"
+export TEST_DIRECTORY="$fixture"
+sqlite3 "$fixture/db/db.sqlite" < "$root/guix/store/schema.sql"
+printf 7 > "$fixture/db/schema"
+printf '%s\n' '#!/bin/sh' 'test "$1 $2" = "gc --list-busy"' > "$fixture/busy"
+chmod +x "$fixture/busy"
+goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/busy" "$daemon" \
+  --disable-chroot --no-offload --no-substitutes --listen="$GUIX_DAEMON_SOCKET" \
+  > "$fixture/daemon.log" 2>&1
+pid=$GOONIX_TEST_PID scope=$GOONIX_TEST_SCOPE
+cleanup() {
+  result=$?
+  trap - EXIT
+  goonix_stop_capped "$pid" "$scope"
+  if test "$result" != 0; then tail -50 "$fixture/daemon.log"; fi
+  exit "$result"
+}
+trap cleanup EXIT
+for i in $(seq 1 600); do
+  test -S "$GUIX_DAEMON_SOCKET" && break
+  kill -0 "$pid"
+  sleep .05
+done
+test -S "$GUIX_DAEMON_SOCKET"
+goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile "$root/daemon/test/store-operations.scm"
