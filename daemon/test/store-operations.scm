@@ -1,7 +1,8 @@
 ;; Run with store-operations.sh.  Report each failure even when more
 ;; than one request has a different result.
 (use-modules (guix store) (guix serialization) (guix remote-procedures)
-             ((rnrs io ports) #:select (put-bytevector open-bytevector-output-port))
+             ((rnrs io ports) #:select (put-bytevector open-bytevector-output-port
+                                       call-with-bytevector-output-port))
              (ice-9 format) (ice-9 ftw) (srfi srfi-11) (srfi srfi-34) (sqlite3))
 
 (sigaction SIGPIPE SIG_IGN)
@@ -54,6 +55,40 @@
          (when (>= minor 8) (read-int port))
          message))
       (else (error "bad response frame")))))
+
+(check 'export-unknown-hash
+  (lambda ()
+    (let ((path (add-text-to-store store "export" "file")))
+      (define (archive)
+        (call-with-bytevector-output-port
+          (lambda (port) (export-paths store (list path) port #:sign? #f))))
+      (let ((expected (archive)))
+        (sql "update ValidPaths set hash=? where path=?"
+             (string-append "sha256:" (make-string 64 #\0)) path)
+        (equal? expected (archive))))))
+
+(check 'unknown-hash
+  (lambda ()
+    (let* ((path (add-text-to-store store "unknown" "contents"))
+           (before (query-path-hash store path)))
+      (sql "update ValidPaths set hash=?,narSize=NULL where path=?"
+           (string-append "sha256:" (make-string 64 #\0)) path)
+      (and (verify-store store #:check-contents? #t)
+           (positive? (path-info-nar-size (query-path-info store path)))
+           (equal? before (query-path-hash store path))))))
+
+(check 'known-hash-mismatch
+  (lambda ()
+    (let ((path (item "changed")))
+      (put-file path "changed contents")
+      (register path)
+      (sql "update ValidPaths set hash=? where path=?"
+           (string-append "sha256:" (make-string 64 #\1)) path)
+      (and (not (verify-store store #:check-contents? #t))
+           (guard (c ((store-protocol-error? c) #t))
+             (call-with-bytevector-output-port
+               (lambda (port) (export-paths store (list path) port #:sign? #f)))
+             #f)))))
 
 (check 'zero-limit
   (lambda ()

@@ -190,7 +190,7 @@ pathContentsGood store path = do
       Left (failure :: IOException)
         | ioe_errno failure `elem` [Just number | Errno number <- [eMFILE, eNFILE, eNOMEM]] -> throwIO failure
         | otherwise -> pure False
-      Right hash -> pure (hashDigest hash == expected)
+      Right hash -> pure (unknownNarHash expected || hashDigest hash == expected)
 
 -- | C++ registerValidPaths: all of ITEMS in one transaction.  A path that is
 -- valid already gets the new hash, size and references.

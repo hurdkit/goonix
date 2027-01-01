@@ -15,6 +15,7 @@ module Goonix.Store.ReadOnly
   , queryAllValidPaths
   , queryPathInfo
   , queryPathHash
+  , unknownNarHash
   , queryReferences
   , queryReferrers
   , queryDeriver
@@ -308,6 +309,10 @@ queryPathInfo store path = do
 queryReferencesById :: Store -> Int64 -> IO [ByteString]
 queryReferencesById store identifier = sort . concat <$> queryRowsStatement store (statementReferences store)
   [Integer identifier]
+
+-- Older stores used an all-zero SHA256 digest for an unknown NAR hash.
+unknownNarHash :: ByteString -> Bool
+unknownNarHash digest = digest == B.replicate 32 0
 
 queryPathHash :: Store -> ByteString -> IO ByteString
 queryPathHash store = fmap infoHash . queryPathInfo store

@@ -556,17 +556,28 @@ verifyStorePaths checkContents repair report repairPath store paths = do
         report 2 ("checking contents of `" <> path <> "'")
         info <- queryPathInfo store path
         (actualHash, actualSize) <- hashNarSize path
-        if hashDigest actualHash /= infoHash info
+        let missingHash = unknownNarHash (infoHash info)
+            missingSize = infoNarSize info == 0
+        if not missingHash && hashDigest actualHash /= infoHash info
           then do
             report 0 ("path `" <> path <> "' was modified! expected hash `"
                       <> encodeBase16 (infoHash info) <> "', got `"
                       <> encodeBase16 (hashDigest actualHash) <> "'")
             if repair then not <$> tryRepair path else pure True
           else do
-            when (infoNarSize info == 0) $ do
+            when missingHash $
+              report 0 ("fixing missing hash on `" <> path <> "'")
+            when missingSize $
               report 0 ("updating size field on `" <> path <> "' to " <> C.pack (show actualSize))
-              execute (database store) "update ValidPaths set narSize = ? where path = ?;"
-                [Integer (fromIntegral actualSize), Bytes path]
+            -- Fill the missing fields together.  The lock is no longer
+            -- held here, so only change the registration that we read.
+            when (missingHash || missingSize) $
+              execute (database store)
+                "update ValidPaths set hash = ?, narSize = coalesce(nullif(narSize, 0), ?) \
+                \where id = ? and hash = ?;"
+                [Bytes ("sha256:" <> encodeBase16 (hashDigest actualHash)),
+                 Integer (fromIntegral actualSize), Integer (infoId info),
+                 Bytes ("sha256:" <> encodeBase16 (infoHash info))]
             pure False
 
     -- C++ verifyPath reports a repair that fails as a warning.

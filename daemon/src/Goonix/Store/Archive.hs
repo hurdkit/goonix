@@ -89,7 +89,9 @@ exportPathTo store path sign emit = do
   flushBuffer
   narHash <- hashDigest <$> finishHashSink narSink
   storedHash <- queryPathHash store path
-  unless (B.null storedHash || storedHash == narHash) (throwIO (storeError "path changed during export"))
+  unless (unknownNarHash storedHash || storedHash == narHash) $
+    throwIO (StoreError ("hash of path `" <> path <> "' has changed from `"
+      <> encodeBase16 storedHash <> "' to `" <> encodeBase16 narHash <> "'!") 1)
   info <- queryPathInfo store path
   let metadata = encodeInt exportMagic <> encodeString path <> encodeStrings (infoReferences info) <> encodeString (infoDeriver info)
   updateHashSink signedSink metadata
