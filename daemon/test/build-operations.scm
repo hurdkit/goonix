@@ -298,5 +298,29 @@
 (check 'cached-repair
   (lambda () (cached "cached-repair" (build-mode repair) #f)))
 
+(define (substitute-trace name enabled? level)
+  (let ((other (client #t))
+        (item (string-append (%store-prefix) "/" (make-string 32 #\0) "-" name)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (set-build-options other #:print-build-trace enabled?
+                           #:build-verbosity level #:offload? #f)
+        (let ((log (call-with-output-string
+                     (lambda (port)
+                       (parameterize ((current-build-output-port port))
+                         (guard (c ((store-protocol-error? c) #t))
+                           (build-things other (list item))))))))
+          (and (asked? (string-append "substitute " item))
+               (eq? enabled? (and (string-contains log "@ substituter-started ") #t))
+               (eq? enabled? (and (string-contains log "@ substituter-failed ") #t)))))
+      (lambda () (close-connection other)))))
+
+(check 'trace-off
+  (lambda () (substitute-trace "trace-off" #f 0)))
+
+(check 'trace-on
+  (lambda () (substitute-trace "trace-on" #t 3)))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

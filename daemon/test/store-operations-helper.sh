@@ -4,12 +4,20 @@
 case "$1" in
   authenticate) exec guix "$@" ;;
   gc) test "$2" = --list-busy; exit $? ;;
-  substitute) test "$2" = --query || exit 1 ;;
+  substitute)
+    if test "$2" = --substitute; then
+      read -r command first second || exit 1
+      printf '%s %s\n' "$command" "$first" >> "${0%/*}/queries"
+      printf 'failure\n' >&4
+      exit 0
+    fi
+    test "$2" = --query || exit 1 ;;
   *) exit 1 ;;
 esac
 while read -r command first second; do
   printf '%s %s %s\n' "$command" "$first" "$second" >> "${0%/*}/queries"
   case "$first" in
+    *-trace-on|*-trace-off) printf '%s\n\n0\n5\n10\n' "$first" ;;
     *-with-ref.drv) printf '%s\n\n1\n%s-input\n5\n10\n' "$first" "$first" ;;
   esac
   case "$first $second" in

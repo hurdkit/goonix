@@ -264,7 +264,7 @@ buildThingsInternal config rootFd store settings trace hook things mode cancel =
                   -- substitutes are off.
                   infos <- case config of
                     Just serverConfig | not alreadyValid && settingBool "build-use-substitutes" False settings ->
-                      substitutableInfos serverConfig settings (traceOutput trace) [actualPath]
+                      substitutableInfos serverConfig settings (traceNotice trace) [actualPath]
                     _ -> pure []
                   case infos of
                     _ | alreadyValid -> finish SubstitutionSucceeded
@@ -1297,7 +1297,7 @@ trySubstitute :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteSt
 trySubstitute config rootFd store settings trace path = do
   valid <- isValidPath store path
   if valid then pure True else do
-    infos <- substitutableInfos config settings (traceOutput trace) [path]
+    infos <- substitutableInfos config settings (traceNotice trace) [path]
     case infos of
       [] -> pure False
       info@(_, _, references, _, _):_ -> do
@@ -1313,10 +1313,29 @@ trySubstitute config rootFd store settings trace path = do
         -- references first; this function, for a repair and ensurePath,
         -- does not.
         if not (and present)
-          then do
-            traceOutput trace ("@ substituter-failed " <> path <> " incomplete-closure\n")
-            pure False
+          then pure False
           else substituteWith config store settings trace path info
+
+-- The daemon's substitution events follow print-build-trace, even if
+-- the client did not ask for builder output.  The helper's own diagnostics
+-- go to the client independently of either setting.
+substitutionEvent :: Settings -> BuildTrace -> ByteString -> IO ()
+substitutionEvent settings trace line =
+  when (printBuildTrace settings) (traceNotice trace line)
+
+substitutionFailure :: Settings -> BuildTrace -> ByteString -> ByteString -> IO ()
+substitutionFailure settings trace path status = do
+  let mismatch = "hash-mismatch" `B.isPrefixOf` status
+      message
+        | mismatch = "hash mismatch for substituted item `" <> path <> "'"
+        | B.null status = "fetching path `" <> path <> "' (empty status)"
+        | otherwise = "fetching path `" <> path <> "' (status: '" <> status <> "')"
+  case C.words status of
+    ("hash-mismatch":algorithm:expected:actual:_) ->
+      substitutionEvent settings trace ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual)
+    _ -> pure ()
+  when (verbosity settings >= 1) (traceNotice trace message)
+  substitutionEvent settings trace ("@ substituter-failed " <> path <> " " <> status <> " " <> message)
 
 -- | C++ SubstitutionGoal with repair: fetch PATH beside itself, and put it in
 -- place only once the whole of it is there with the hash that the substituter
@@ -1324,7 +1343,7 @@ trySubstitute config rootFd store settings trace path = do
 -- substitute for it or the fetch fails; PATH is then as it was.
 repairBySubstitute :: ServerConfig -> Fd -> Store -> Settings -> BuildTrace -> ByteString -> IO Bool
 repairBySubstitute config rootFd store settings trace path = do
-  infos <- substitutableInfos config settings (traceOutput trace) [path]
+  infos <- substitutableInfos config settings (traceNotice trace) [path]
   case infos of
     [] -> pure False
     (_, deriver, references, _, _):_ -> do
@@ -1344,11 +1363,11 @@ repairBySubstitute config rootFd store settings trace path = do
       appendTempRoot rootFd fetched
       discard
       flip finally discard $ do
-        traceOutput trace ("@ substituter-started " <> path <> " substitute\n")
-        result <- substitutePath config undeduplicated (traceOutput trace) path fetched
+        substitutionEvent settings trace ("@ substituter-started " <> path <> " substitute")
+        result <- substitutePath config undeduplicated (traceNotice trace) path fetched
         case result of
           Left message -> do
-            traceOutput trace ("@ substituter-failed " <> path <> " " <> message <> "\n")
+            substitutionFailure settings trace path message
             pure False
           Right (printedHash, size) -> do
             digest <- case C.break (== ':') printedHash of
@@ -1363,7 +1382,7 @@ repairBySubstitute config rootFd store settings trace path = do
                   deduplicateTree (storeDirectory store) fetched
                 registerItems store (traceOutput trace)
                   [Item path fetched actualHash size references deriver]
-                traceOutput trace ("@ substituter-succeeded " <> path <> "\n")
+                substitutionEvent settings trace ("@ substituter-succeeded " <> path)
                 pure True
 
 -- | A repair builds only when an output is missing or damaged.  The outputs of
@@ -1407,16 +1426,11 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
           validNow <- isValidPath store path
           if validNow then pure True else holdingSlot $ do
             deleteTree path
-            traceOutput trace ("@ substituter-started " <> path <> " substitute\n")
-            result <- substitutePath config settings (traceOutput trace) path path
+            substitutionEvent settings trace ("@ substituter-started " <> path <> " substitute")
+            result <- substitutePath config settings (traceNotice trace) path path
             case result of
               Left message -> do
-                when ("hash-mismatch" `B.isPrefixOf` message) $
-                  case C.words message of
-                    (_:algorithm:expected:actual:_) ->
-                      traceOutput trace ("@ hash-mismatch " <> path <> " " <> algorithm <> " " <> expected <> " " <> actual <> "\n")
-                    _ -> pure ()
-                traceOutput trace ("@ substituter-failed " <> path <> " " <> message <> "\n")
+                substitutionFailure settings trace path message
                 if settingBool "build-fallback" False settings
                   then pure False
                   else throwIO (storeError ("fetching path `" ++ C.unpack path ++ "' failed: " ++ C.unpack message))
@@ -1433,7 +1447,7 @@ substituteWith config store settings trace path (_, deriver, references, _, _) =
                 when (deduplicateOnRegistration settings) $
                   deduplicateTree (storeDirectory store) path
                 registerPath store path actualHash size references deriver
-                traceOutput trace ("@ substituter-succeeded " <> path <> "\n")
+                substitutionEvent settings trace ("@ substituter-succeeded " <> path)
                 pure True
 
 allOutputsValid :: Store -> Derivation -> IO Bool
