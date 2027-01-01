@@ -210,5 +210,35 @@
              (unpublished? "partial-ca")
              (null? (items "partial-ca")))))))
 
+;; Log the substituter's queries, including an allowed request as a control.
+(define (asked? path)
+  (let ((log (string-append fixture "/queries")))
+    (and (file-exists? log) (string-contains (contents log) path))))
+
+(define (client substitutes?)
+  (let ((other (open-connection socket-name)))
+    (set-build-options other #:use-substitutes? substitutes? #:offload? #f)
+    other))
+
+(define (output-query name mode allowed?)
+  (let ((drv (recipe name "printf ok > \"$out\"" #:substitutable? allowed?))
+        (other (client #t)))
+    (dynamic-wind
+      (const #t)
+      (lambda ()
+        (build-derivations other (list drv) mode)
+        (and (registered? drv)
+             (eq? allowed? (and (asked? (derivation->output-path drv)) #t))))
+      (lambda () (close-connection other)))))
+
+(check 'allowed
+  (lambda () (output-query "allowed" (build-mode normal) #t)))
+
+(check 'local-only
+  (lambda () (output-query "local-only" (build-mode normal) #f)))
+
+(check 'repair-local
+  (lambda () (output-query "repair-local" (build-mode repair) #f)))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

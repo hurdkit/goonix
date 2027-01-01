@@ -715,10 +715,11 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
         throwIO (GoalFailure message True False)
       invalid <- filterM (fmap not . isValidPath store) requestedPaths
       -- A check of outputs that are all there has nothing to fetch.
-      let substituting = settingBool "build-use-substitutes" False settings && case mode of
+      let allowed = settingBool "build-use-substitutes" False settings
+              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
+          substituting = allowed && case mode of
             Normal -> True
             Check -> not (null invalid)
-              && Map.findWithDefault "1" "allowSubstitutes" (environment drv) == "1"
             Repair -> False
       case config of
         -- C++ haveDerivation: with substitutes on, a substitution goal for
@@ -737,7 +738,7 @@ buildDerivation outputGoals discover graphRequested substitutionSettled topGoal 
           -- first substitutes what it can of the outputs that are missing or
           -- damaged.
           case config of
-            Just serverConfig | mode == Repair && settingBool "build-use-substitutes" False settings ->
+            Just serverConfig | mode == Repair && allowed ->
               forM_ requestedPaths $ \path -> do
                 registered <- isValidPath store path
                 _ <- if registered

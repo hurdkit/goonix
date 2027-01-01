@@ -8,6 +8,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 while read -r command first second; do
+  printf '%s %s %s\n' "$command" "$first" "$second" >> "${0%/*}/queries"
   case "$first $second" in
     *-first\ *-second)
       case "$command" in
