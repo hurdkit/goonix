@@ -37,7 +37,6 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef, modifyIORef')
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Containers.ListUtils (nubOrd)
-import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (Errno, errnoToIOError, getErrno)
 import Foreign.C.String (CString)
@@ -919,23 +918,10 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
           3 -> Collector.deleteSpecificPaths settings rootPaths paths minFreed store rootPath gone
           2 -> Collector.collectPaths settings rootPaths minFreed store rootPath gone
           _ | action <= 1 && minFreed == 0 -> pure ([], 0)
-          _ -> do
-            allPaths <- queryAllValidPaths store
-            case action of
-              -- C++ gcReturnLive / gcReturnDead return state.alive / state.dead,
-              -- populated by canReachRoot, which honours gc-keep-outputs and
-              -- gc-keep-derivations — not just the forward closure of the roots.
-              -- The store's entries which are not valid are listed too, and
-              -- the answer is in the order of C++'s sets.
-              0 -> do
-                live <- Collector.livePathsWithSettings settings rootPaths store
-                (held, _) <- Collector.invalidEntries temporary store rootPath allPaths
-                pure (Set.toAscList (Set.fromList (live ++ held)), 0)
-              1 -> do
-                alive <- Set.fromList <$> Collector.livePathsWithSettings settings rootPaths store
-                (_, left) <- Collector.invalidEntries temporary store rootPath allPaths
-                pure (Set.toAscList (Set.fromList (filter (`Set.notMember` alive) allPaths ++ left)), 0)
-              _ -> throwIO (storeError "unsupported garbage-collection action"))
+          _ | action <= 1 -> do
+            (alive, dead) <- Collector.listPaths settings rootPaths temporary store rootPath
+            pure (if action == 0 then alive else dead, 0)
+          _ -> throwIO (storeError "unsupported garbage-collection action"))
       `finally` killThread watcher
     writeFrame client stderrLast
     writeSocket client (encodeStrings deleted <> encodeWord64 freed <> encodeWord64 0)

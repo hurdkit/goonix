@@ -2,14 +2,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 module Goonix.Store.Collector
-  ( livePathsWithSettings
+  ( listPaths
   , GCLimitReached (..)
   , ClientGone (..)
   , collectPaths
   , deleteSpecificPaths
   , verifyStorePaths
   , busyItems
-  , invalidEntries
   ) where
 
 import Control.Exception (Exception, IOException, SomeException, finally, handle, mask_, throwIO, try)
@@ -21,7 +20,6 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (partition)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Goonix.Store.Database (Value (Bytes, Integer), execute, retryBusy, withTransaction)
@@ -70,42 +68,34 @@ busyItems store = do
       ++ if code < 0 then "failed due to signal " ++ show (negate code)
          else "failed with exit code " ++ show code))
 
--- | The entries of the store directory which are not VALID items, as C++
--- collectGarbage meets them when it lists: first those which a temporary root
--- names, which are live, then the others, which are dead.  The lock file and
--- the build directory of a path with a temporary root, which is being made,
--- are neither (isActiveTempFile).  TEMPORARY are the temporary roots of the
--- others, REQUESTER the asking connection's.
-invalidEntries :: [ByteString] -> Store -> ByteString -> [ByteString] -> IO ([ByteString], [ByteString])
-invalidEntries temporary store requester valid = do
-  names <- directoryEntries (storeDirectory store)
+-- A collection begins with what is on disk.  A database row left
+-- behind by a missing item is for verification to deal with.
+storeEntries :: Store -> IO [ByteString]
+storeEntries store = do
+  let dir = storeDirectory store
+  names <- directoryEntries dir
+  pure [ dir <> "/" <> name | name <- names, name /= ".links", name /= "trash" ]
+
+activeTempFile :: Set.Set ByteString -> ByteString -> Bool
+activeTempFile held path = any active [".lock", ".chroot"]
+  where
+    active suffix = maybe False (`Set.member` held) (B.stripSuffix suffix path)
+
+-- Return the collector's live and dead sets, including the entries
+-- visited when following referrers.  An invalid entry may itself have a
+-- temporary root.  Its lock and build directory belong to neither set.
+listPaths :: Settings -> [ByteString] -> [ByteString] -> Store -> ByteString
+  -> IO ([ByteString], [ByteString])
+listPaths settings roots temporary store requester = do
+  paths <- storeEntries store
   announced <- announcedRoots (gcPathOf store) requester
   let held = Set.fromList (temporary ++ announced)
-      items = Set.fromList valid
-      beingMade suffix path = maybe False (`Set.member` held) (B.stripSuffix suffix path)
-  pure (partition (`Set.member` held)
-    [ path
-    | name <- names, name /= ".links", name /= "trash"
-    , let path = storeDirectory store <> "/" <> name
-    , Set.notMember path items
-    , not (beingMade ".lock" path || beingMade ".chroot" path)
-    ])
-
--- | The live set as C++ collectGarbage computes it for gcReturnLive /
--- gcReturnDead: every valid path that canReachRoot (which honours
--- gc-keep-outputs and gc-keep-derivations), not just the forward closure of
--- the roots.  With gc-keep-outputs an output whose derivation is rooted is
--- alive even though no root references it directly.
-livePathsWithSettings :: Settings -> [ByteString] -> Store -> IO [ByteString]
-livePathsWithSettings settings roots store = do
-  paths <- queryAllValidPaths store
+      rootSet = Set.union held (Set.fromList roots)
+      step reach path = do
+        skip <- if activeTempFile held path then not <$> isValidPath store path else pure False
+        if skip then pure reach else fst <$> canReachRoot settings rootSet store reach path
   reach <- foldM step (Reachability Set.empty Set.empty) paths
-  pure (Set.toAscList (liveSet reach))
-  where
-    rootSet = Set.fromList roots
-    step reach path = do
-      (next, _) <- canReachRoot settings rootSet store reach path
-      pure next
+  pure (Set.toAscList (liveSet reach), Set.toAscList (deadSet reach))
 
 -- Memoized reverse reachability, as C++ canReachRoot and tryToDelete
 -- (gc.cc).  One set of visited paths serves the whole walk from a path: a path
@@ -210,12 +200,11 @@ collectPaths settings roots maximumFreed store requester gone = do
   prepareTrash totals store
   -- A zero limit still empties the trash and cleans the links directory.
   when (maximumFreed > 0) $ handle (\GCLimitReached -> pure ()) $ do
-    paths <- queryAllValidPaths store
     -- C++ reads the store directory first and deletes every entry that
     -- is not valid and not in use (gc.cc:736-756), before the valid
     -- paths: invalid entries are preferred for --max-freed because
     -- unreachable valid paths could become reachable again.
-    sweepInvalidEntries settings rootSet maximumFreed totals store requester gone
+    paths <- sweepInvalidEntries rootSet maximumFreed totals store requester gone
     forM_ paths $ \path -> do
       checkClientGone gone
       live <- canReachRootMemo settings rootSet store totals path
@@ -252,34 +241,27 @@ isStoreEntryName name =
 -- deletes in place at threshold 2 for store-shaped names, 1 otherwise.
 -- The -F limit is checked per entry, after the deletion step, under the
 -- same mask as deleteRecursive's per-path step.
-sweepInvalidEntries :: Settings -> Set.Set ByteString -> Word64 -> GCTotals
-  -> Store -> ByteString -> IORef Bool -> IO ()
-sweepInvalidEntries settings roots maximumFreed totals store requester gone = do
-  let storeDir = storeDirectory store
-  names <- directoryEntries storeDir
-  forM_ names $ \name -> do
-    checkClientGone gone
-    let path = storeDir <> "/" <> name
-    when (name /= ".links" && name /= "trash") $ do
+sweepInvalidEntries :: Set.Set ByteString -> Word64 -> GCTotals
+  -> Store -> ByteString -> IORef Bool -> IO [ByteString]
+sweepInvalidEntries roots maximumFreed totals store requester gone = do
+  paths <- storeEntries store
+  filterM keepValid paths
+  where
+    keepValid path = do
+      checkClientGone gone
       valid <- isValidPath store path
       unless valid $ do
         announced <- Set.fromList <$> announcedRoots (gcPathOf store) requester
         let inUse = Set.union roots announced
-            baseOf suffix
-              | suffix `B.isSuffixOf` path =
-                  B.take (B.length path - B.length suffix) path
-              | otherwise = path
-            siblingKept =
-              (B.isSuffixOf ".lock" path && Set.member (baseOf ".lock") inUse)
-              || (B.isSuffixOf ".chroot" path && Set.member (baseOf ".chroot") inUse)
-        unless (siblingKept || Set.member path inUse) $ do
-          -- (siblingKept covers the .lock/.chroot of a rooted path)
+            name = snd (B.breakEnd (== 47) path)
+        unless (activeTempFile inUse path || Set.member path inUse) $ do
           let threshold = if isStoreEntryName name then 2 else 1
           mask_ $ do
             modifyIORef' (totalsDeleted totals) (Set.insert path)
             deleteGarbageEntry totals store 0 threshold path
             amount' <- liftM2 (+) (readIORef (totalsFreed totals)) (readIORef (totalsInvalidated totals))
             when (amount' > maximumFreed) $ throwIO GCLimitReached
+      pure valid
 
 -- | The collector's two C++ accumulators (gc.cc): bytesFreed counts what
 -- deletePath/_deletePathAt freed (link-count-thresholded st_size per file,

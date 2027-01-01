@@ -63,5 +63,13 @@
              (not (file-exists? (car paths)))
              (not (file-exists? (cadr paths))))))))
 
+(check 'missing-on-disk
+  (lambda ()
+    (let ((drv (item "absent")))
+      (register drv)
+      (and (valid-path? store drv)
+           (not (member drv (dead-paths store)))
+           (begin (collect-garbage store) (valid-path? store drv))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))
