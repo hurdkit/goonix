@@ -214,8 +214,11 @@ exactly (create the socket directory, chdir and bind the relative `./socket`,
 unlink a stale socket, bind 0666 under `umask(0111)`, chdir back, listen); see
 `daemon/test/differential/socket-startup.sh`.
 
-Recursive NAR uploads and hash rewriting are streamed instead of retaining a
-whole store item in memory (inventory 9.20).
+Both daemons keep the whole NAR in memory for a recursive `AddToStore`
+request (operation 7). Here `readNarSocket` checks the archive as it arrives
+and joins the pieces before calling `addNarToStore`. Rewriting redirected
+output paths in check mode also uses a whole NAR (`rewriteNarPaths`).
+The separate archive import and export operations stream file contents.
 
 The optional `build-separate-download-slots` setting makes a request's download
 jobs count against its `build-max-download-jobs` instead of its
