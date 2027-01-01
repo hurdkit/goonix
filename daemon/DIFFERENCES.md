@@ -144,12 +144,12 @@ under C++; the helpers which the daemon starts for itself keep the raised one.
 
 Because it is one process, the daemon also creates the store and state
 directories once at start-up (`initialiseState`) rather than per client as the
-C++ `LocalStore` constructor does on each connection (inventory 1.1). The
-observable on-disk layout after a connection differs in these incidental ways,
-none of which changes the store's behaviour:
+C++ `LocalStore` constructor does on each connection (inventory 1.1).
+Both daemons take `STATE/gc.lock` exclusively during collection.
+`DB/big-lock` is a separate lock for database maintenance.
 
-- The GC lock is `STATE/gc.lock` here, `DB/big-lock` in C++ (inventory 5.3).
-  Both are process-wide exclusive locks for collection; the path is internal.
+The following differences affect store setup and database access.
+
 - `gcroots/auto` is created at start-up here; C++ creates it lazily when the
   first indirect root is added. Both daemons read it when finding roots.
 - A database in write-ahead-log mode on a system whose SQLite has no shared
