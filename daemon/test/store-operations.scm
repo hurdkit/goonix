@@ -49,5 +49,19 @@
              (member path (dead-paths store))
              (null? ((@@ (guix store) run-gc) store 1 '() 0)))))))
 
+(check 'trash-names
+  (lambda ()
+    ;; Both basenames have the same tail and both directories are nonempty.
+    (let ((paths (map (lambda (s) (string-append (%store-prefix) s))
+                      '("/one" "/tne"))))
+      (for-each (lambda (p)
+                  (mkdir p)
+                  (put-file (string-append p "/file") "contents"))
+                paths)
+      (let ((deleted (collect-garbage store)))
+        (and (member (car paths) deleted) (member (cadr paths) deleted)
+             (not (file-exists? (car paths)))
+             (not (file-exists? (cadr paths))))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

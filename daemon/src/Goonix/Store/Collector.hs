@@ -489,9 +489,7 @@ deleteGarbageEntry totals store narSize threshold path = do
     deleteInPlace totals' p = do
       counted <- deleteTreeCounted threshold p
       modifyIORef' (totalsFreed totals') (+ counted)
-    baseName p = case B.breakEnd (== 47) p of
-      (_, suffix) | B.null suffix -> p
-                  | otherwise -> B.tail suffix
+    baseName = snd . B.breakEnd (== 47)
 
 gcPathOf :: Store -> ByteString
 gcPathOf store = storeGcLockPathOf (storeDirectory store) (storeStateDirectory store)
