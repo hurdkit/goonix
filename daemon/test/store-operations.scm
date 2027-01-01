@@ -71,5 +71,21 @@
            (not (member drv (dead-paths store)))
            (begin (collect-garbage store) (valid-path? store drv))))))
 
+(check 'failed-paths
+  (lambda ()
+    (let ((drv (item "outputs.drv")) (a (item "a"))
+          (b (item "b")) (other (item "other")))
+      (register drv)
+      (sql "insert into DerivationOutputs select id,'out',? from ValidPaths where path=?" a drv)
+      (sql "insert into DerivationOutputs select id,'doc',? from ValidPaths where path=?" b drv)
+      (sql "insert into FailedPaths values (?,1),(?,1),(?,1)" a b other)
+      (let* ((all (query-failed-paths store))
+             (cleared (clear-failed-paths store (list drv)))
+             (left (query-failed-paths store))
+             (reset (clear-failed-paths store '("*")))
+             (last (query-failed-paths store)))
+        (and cleared reset (= 3 (length all)) (equal? left (list other))
+             (null? last))))))
+
 (close-connection store)
 (exit (if (zero? failures) 0 1))

@@ -344,4 +344,7 @@ registerFailedPath store path = do
 clearFailedPaths :: Store -> [ByteString] -> IO ()
 clearFailedPaths store paths = retryBusy $ withTransaction (database store) $
   forM_ paths $ \path ->
-    execute (database store) "delete from FailedPaths where path = ?;" [Bytes path]
+    execute (database store)
+      "delete from FailedPaths where ?1 = '*' or path = ?1 or path in \
+      \(select d.path from DerivationOutputs d join ValidPaths v on d.drv = v.id where v.path = ?1);"
+      [Bytes path]
