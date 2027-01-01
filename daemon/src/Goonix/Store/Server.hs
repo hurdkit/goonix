@@ -1019,12 +1019,11 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     repair <- (/= 0) <$> readIntSocket client
     settings <- readIORef settingsRef
     when (repair && not (trusted settings)) (throwIO (storeError "you are not privileged to repair paths"))
-    paths <- queryAllValidPaths store
     -- C++ printMsg: a message is shown when its level is within the
     -- client's verbosity.
     let report level message = when (level <= verbosity settings) (stderrEmit client message)
     errors <- Collector.verifyStorePaths checkContents repair report
-      (repairStorePath config session rootFd store settings (stderrEmit client) (waitForDisconnect client)) store paths
+      (repairStorePath config session rootFd store settings (stderrEmit client) (waitForDisconnect client)) store
     writeFrame client stderrLast
     writeSocket client (encodeBool errors)
   80 -> do

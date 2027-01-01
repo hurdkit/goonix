@@ -95,6 +95,34 @@
              (begin (put-file drv "producer") (register drv) (restore))
              (equal? drv (path-info-deriver (query-path-info store path))))))))
 
+(check 'verify-non-store
+  (lambda ()
+    (let ((path (string-append state "/unrelated")))
+      (put-file path "leave alone")
+      (register path)
+      (and (verify-store store)
+           (file-exists? path)
+           (not (sql "select 1 from ValidPaths where path=?" path))))))
+
+(check 'verify-continue
+  (lambda ()
+    (let ((bad (item "bad-hash"))
+          (next (item "next")))
+      (put-file bad "first")
+      (put-file next "second")
+      (register bad)
+      (register next)
+      (sql "update ValidPaths set hash='invalid' where path=?" bad)
+      (sql "update ValidPaths set narSize=NULL where path=?" next)
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (and (not (verify-store store #:check-contents? #t))
+               (positive? (path-info-nar-size (query-path-info store next)))))
+        (lambda ()
+          (sql "update ValidPaths set hash=? where path=?"
+               (string-append "sha256:" (make-string 64 #\0)) bad))))))
+
 (check 'known-hash-mismatch
   (lambda ()
     (let ((path (item "changed")))

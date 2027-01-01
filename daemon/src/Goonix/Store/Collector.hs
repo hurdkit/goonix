@@ -11,7 +11,7 @@ module Goonix.Store.Collector
   , busyItems
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, finally, handle, mask_, throwIO, try)
+import Control.Exception (Exception, Handler (..), IOException, SomeException, catches, finally, handle, mask_, throwIO, toException, try)
 import Foreign.C.Error (Errno (..), eNOSPC, eXDEV)
 import GHC.IO.Exception (ioe_errno)
 import Data.Typeable (Typeable)
@@ -520,8 +520,8 @@ data VerifyState = VerifyState
 -- | C++ LocalStore::verifyStore and verifyPath.  REPORT takes a message for
 -- the client and its C++ level (0 lvlError, 1 lvlInfo, 2 lvlTalkative); the
 -- messages are those of C++.
-verifyStorePaths :: Bool -> Bool -> (Int -> ByteString -> IO ()) -> (ByteString -> IO Bool) -> Store -> [ByteString] -> IO Bool
-verifyStorePaths checkContents repair report repairPath store paths = do
+verifyStorePaths :: Bool -> Bool -> (Int -> ByteString -> IO ()) -> (ByteString -> IO Bool) -> Store -> IO Bool
+verifyStorePaths checkContents repair report repairPath store = do
   report 0 "reading the store..."
   -- C++ verifyStore holds the GC lock exclusively while it looks for missing
   -- paths and repairs them.  It is taken here as the collector takes it: a
@@ -531,6 +531,7 @@ verifyStorePaths checkContents repair report repairPath store paths = do
   -- the daemon would then wait for ever.
   state <- withCollectorGCLock (rootLockPath store) $ do
     report 1 "checking path existence..."
+    paths <- queryAllValidPaths store
     foldM verifyExistence (VerifyState Set.empty Set.empty False) paths
   contentErrors <- if checkContents
     then do
@@ -543,6 +544,10 @@ verifyStorePaths checkContents repair report repairPath store paths = do
 
     verifyExistence state path
       | Set.member path (verifyDone state) = pure state
+      | Left message <- storePath store path = do
+          report 0 (C.pack message)
+          invalidatePath store path
+          pure state { verifyDone = Set.insert path (verifyDone state) }
       | otherwise = do
           exists <- pathExists path
           if exists
@@ -567,36 +572,46 @@ verifyStorePaths checkContents repair report repairPath store paths = do
                         else pure next { verifyErrors = True }
                     else pure next { verifyErrors = True }
 
+    -- The collector may have removed this item since the existence
+    -- check.  Report the failure and continue checking the other items.
+    verifyContents path = checkContentsOf path `catches`
+      [ Handler (failed :: StoreError -> IO Bool)
+      , Handler (failed :: IOException -> IO Bool) ]
+      where
+        failed :: Exception e => e -> IO Bool
+        failed exception = do
+          valid <- isValidPath store path
+          let prefix = if valid then "error: " else "warning: "
+          report 0 (prefix <> failureText (toException exception))
+          pure True
 
-    verifyContents path = do
-      registered <- isValidPath store path
-      if not registered then pure False else do
-        report 2 ("checking contents of `" <> path <> "'")
-        info <- queryPathInfo store path
-        (actualHash, actualSize) <- hashNarSize path
-        let missingHash = unknownNarHash (infoHash info)
-            missingSize = infoNarSize info == 0
-        if not missingHash && hashDigest actualHash /= infoHash info
-          then do
-            report 0 ("path `" <> path <> "' was modified! expected hash `"
-                      <> encodeBase16 (infoHash info) <> "', got `"
-                      <> encodeBase16 (hashDigest actualHash) <> "'")
-            if repair then not <$> tryRepair path else pure True
-          else do
-            when missingHash $
-              report 0 ("fixing missing hash on `" <> path <> "'")
-            when missingSize $
-              report 0 ("updating size field on `" <> path <> "' to " <> C.pack (show actualSize))
-            -- Fill the missing fields together.  The lock is no longer
-            -- held here, so only change the registration that we read.
-            when (missingHash || missingSize) $
-              execute (database store)
-                "update ValidPaths set hash = ?, narSize = coalesce(nullif(narSize, 0), ?) \
-                \where id = ? and hash = ?;"
-                [Bytes ("sha256:" <> encodeBase16 (hashDigest actualHash)),
-                 Integer (fromIntegral actualSize), Integer (infoId info),
-                 Bytes ("sha256:" <> encodeBase16 (infoHash info))]
-            pure False
+    checkContentsOf path = do
+      info <- queryPathInfo store path
+      report 2 ("checking contents of `" <> path <> "'")
+      (actualHash, actualSize) <- hashNarSize path
+      let missingHash = unknownNarHash (infoHash info)
+          missingSize = infoNarSize info == 0
+      if not missingHash && hashDigest actualHash /= infoHash info
+        then do
+          report 0 ("path `" <> path <> "' was modified! expected hash `"
+                    <> encodeBase16 (infoHash info) <> "', got `"
+                    <> encodeBase16 (hashDigest actualHash) <> "'")
+          if repair then not <$> tryRepair path else pure True
+        else do
+          when missingHash $
+            report 0 ("fixing missing hash on `" <> path <> "'")
+          when missingSize $
+            report 0 ("updating size field on `" <> path <> "' to " <> C.pack (show actualSize))
+          -- Fill the missing fields together.  The lock is no longer
+          -- held here, so only change the registration that we read.
+          when (missingHash || missingSize) $
+            execute (database store)
+              "update ValidPaths set hash = ?, narSize = coalesce(nullif(narSize, 0), ?) \
+              \where id = ? and hash = ?;"
+              [Bytes ("sha256:" <> encodeBase16 (hashDigest actualHash)),
+               Integer (fromIntegral actualSize), Integer (infoId info),
+               Bytes ("sha256:" <> encodeBase16 (infoHash info))]
+          pure False
 
     -- C++ verifyPath reports a repair that fails as a warning.
     tryRepair path = do
