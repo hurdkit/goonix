@@ -414,7 +414,11 @@ registerImported settings store addRoot item magic path references deriver signa
       narHash <- hashNar path
       when (deduplicateOnRegistration settings) $
         deduplicateTree (storeDirectory store) path
-      registerPath store path narHash (archiveLength item) references deriver
+      -- Check the signed deriver as given, but only record it when the
+      -- receiving store has it too.
+      haveDeriver <- if B.null deriver then pure False else isValidPath store deriver
+      registerPath store path narHash (archiveLength item) references
+        (if haveDeriver then deriver else B.empty)
 
 -- | C++ importPath, for an archive without a signature: the path follows from
 -- what the item holds.  A text or flat item is a file without execute

@@ -2,7 +2,8 @@
 ;; than one request has a different result.
 (use-modules (guix store) (guix serialization) (guix remote-procedures)
              ((rnrs io ports) #:select (put-bytevector open-bytevector-output-port
-                                       call-with-bytevector-output-port))
+                                       call-with-bytevector-output-port
+                                       open-bytevector-input-port))
              (ice-9 format) (ice-9 ftw) (srfi srfi-11) (srfi srfi-34) (sqlite3))
 
 (sigaction SIGPIPE SIG_IGN)
@@ -76,6 +77,23 @@
       (and (verify-store store #:check-contents? #t)
            (positive? (path-info-nar-size (query-path-info store path)))
            (equal? before (query-path-hash store path))))))
+
+(check 'import-deriver
+  (lambda ()
+    (let ((path (add-text-to-store store "archive" "contents"))
+          (drv (item "absent.drv")))
+      (sql "update ValidPaths set deriver=? where path=?" drv path)
+      (let ((archive (call-with-bytevector-output-port
+                       (lambda (port) (export-paths store (list path) port)))))
+        (define (restore)
+          (and (equal? (delete-paths store (list path)) (list path))
+               (equal? (import-paths store (open-bytevector-input-port archive))
+                       (list path))))
+        (and (equal? drv (path-info-deriver (query-path-info store path)))
+             (restore)
+             (not (path-info-deriver (query-path-info store path)))
+             (begin (put-file drv "producer") (register drv) (restore))
+             (equal? drv (path-info-deriver (query-path-info store path))))))))
 
 (check 'known-hash-mismatch
   (lambda ()
