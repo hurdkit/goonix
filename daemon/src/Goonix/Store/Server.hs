@@ -881,7 +881,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     ignoreLiveness <- readIntSocket client
     minFreed <- readWord64Socket client
     _obsolete1 <- readIntSocket client
-    when (clientVersion .&. 0xffff >= 5) $ do
+    when (clientVersion .&. 0xff >= 5) $ do
       _obsolete2 <- readIntSocket client
       _obsolete3 <- readIntSocket client
       pure ()
@@ -892,7 +892,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     when (remote settings) (beforeWork (throwIO (storeError "Garbage collection is disabled for remote hosts.")))
     -- C++ readStorePathsStrict, whatever the action.
     beforeWork (mapM_ (assertStorePathStrict store) paths)
-    when (ignoreLiveness == 1) (throwIO (storeError "you are not allowed to ignore liveness"))
+    when (ignoreLiveness /= 0) (throwIO (storeError "you are not allowed to ignore liveness"))
     -- A client that goes away mid-collection ends it, as in C++ (the
     -- SIGPOLL handler sets _isInterrupted and checkInterrupt() raises
     -- inside the collection, nix-daemon.cc:128 / gc.cc:406).  The watcher

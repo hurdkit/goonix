@@ -1,6 +1,7 @@
 ;; Run with store-operations.sh.  Report each failure even when more
 ;; than one request has a different result.
 (use-modules (guix store) (guix serialization) (guix remote-procedures)
+             ((rnrs io ports) #:select (put-bytevector open-bytevector-output-port))
              (ice-9 format) (ice-9 ftw) (srfi srfi-11) (srfi srfi-34) (sqlite3))
 
 (sigaction SIGPIPE SIG_IGN)
@@ -215,6 +216,45 @@
           (force-output port)
           (let ((frame (read-int port)))
             (and (string? reply) (= frame #x616c7473) (= 0 (read-int port)))))))))
+
+(define (gc-request port ignore)
+  (for-each (lambda (n) (write-int n port)) (list 20 1 0 ignore))
+  (write-long-long (- (expt 2 64) 1) port)
+  (write-int 0 port))
+
+(check 'old-gc
+  (lambda ()
+    (request 4
+      (lambda (port)
+        ;; Send in one write so a buffered reader sees the whole packet.
+        ;; The two sync requests take the place of fields added in 1.5.
+        (put-bytevector port
+          (call-with-values open-bytevector-output-port
+            (lambda (packet get)
+              (gc-request packet 0)
+              (for-each (lambda (n) (write-int n packet)) '(13 13 1))
+              (write-string (item "unavailable") packet)
+              (get))))
+        (and (eq? #t (answer port 4))
+             (list? (read-string-list port))
+             (zero? (read-long-long port))
+             (zero? (read-long-long port))
+             (eq? #t (answer port 4))
+             (= 1 (read-int port))
+             (eq? #t (answer port 4))
+             (= 1 (read-int port))
+             (eq? #t (answer port 4))
+             (zero? (read-int port)))))))
+
+(check 'gc-flag
+  (lambda ()
+    (request 7
+      (lambda (port)
+        (gc-request port 2)
+        (write-int 0 port)
+        (write-int 0 port)
+        (let ((reply (answer port 7)))
+          (and (string? reply) (string-contains reply "ignore liveness")))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
