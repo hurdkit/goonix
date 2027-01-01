@@ -69,7 +69,7 @@ import Goonix.Store.CaStore (initCaRecords, realisedOutputPath, Selection (..), 
 import Goonix.Store.Derivation (parseDerivation)
 import Goonix.Store.Records (queryRecords)
 import System.Posix.Env.ByteString (getEnv)
-import Goonix.Store.Files (withTempRootFile, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock, withGCLock, tryFileLock)
+import Goonix.Store.Files (withTempRootFile, withGCReadLock, withCollectorGCLock, withOtherTemporaryRoots, appendTempRoot, mkdirParents, directoryEntries, deduplicateTree, withPathLock, withGCLock, tryFileLock)
 import System.FilePath (takeDirectory)
 import System.Posix.IO (closeFd, dup, stdError)
 import System.Posix.Resource (Resource (ResourceOpenFiles), ResourceLimit (ResourceLimit), getResourceLimit, softLimit)
@@ -857,6 +857,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   13 -> do
+    withGCReadLock (storeGcLockPath config) (pure ())
     writeFrame client stderrLast
     writeSocket client (encodeInt 1)
   16 -> do

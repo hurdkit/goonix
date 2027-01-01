@@ -16,6 +16,7 @@
     (format #t "~a ~a~%" (if ok? "PASS" "FAIL") name)))
 
 (define socket-name (getenv "GUIX_DAEMON_SOCKET"))
+(define state (getenv "GUIX_STATE_DIRECTORY"))
 (define database (string-append (getenv "GUIX_DATABASE_DIRECTORY") "/db.sqlite"))
 (define (sql statement . args)
   (let ((db (sqlite-open database)))
@@ -39,6 +40,19 @@
   (sql "insert into ValidPaths(path,hash,registrationTime) values (?,?,1)"
        path (string-append "sha256:" (make-string 64 #\0))))
 (define store (open-connection socket-name))
+
+;; Consume diagnostics before returning either success or an error string.
+(define (answer port minor)
+  (force-output port)
+  (let loop ()
+    (case (read-int port)
+      ((#x6f6c6d67) (read-maybe-utf8-string port) (loop))
+      ((#x616c7473) #t)
+      ((#x63787470)
+       (let ((message (read-maybe-utf8-string port)))
+         (when (>= minor 8) (read-int port))
+         message))
+      (else (error "bad response frame")))))
 
 (check 'zero-limit
   (lambda ()
@@ -99,15 +113,27 @@
         (lambda ()
           (write-int 21 port)
           (write-string (item "unknown") port)
-          (force-output port)
-          (let loop ()
-            (case (read-int port)
-              ((#x6f6c6d67) (read-maybe-utf8-string port) (loop))
-              ((#x616c7473)
-               (and (zero? (read-int port))
-                    (not (valid-path? client (item "unknown")))))
-              (else #f))))
+          (and (eq? #t (answer port 100))
+               (zero? (read-int port))
+               (not (valid-path? client (item "unknown")))))
         (lambda () (close-connection client))))))
+
+(check 'sync-with-gc
+  (lambda ()
+    (let* ((lock (string-append state "/gc.lock"))
+           (port (store-connection-socket store)))
+      (define (sync)
+        (write-int 13 port)
+        (let ((result (answer port 100)))
+          (if (eq? result #t) (= (read-int port) 1) result)))
+      (let ((ready? (sync)))
+        (when (file-exists? lock)
+          (rename-file lock (string-append state "/first-lock")))
+        (mkdir lock)
+        (let ((error (sync)))
+          (rename-file lock (string-append state "/obstacle"))
+          (and (eq? ready? #t) (string? error)
+               (eq? #t (sync)) (file-exists? lock)))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
