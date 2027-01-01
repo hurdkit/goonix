@@ -773,7 +773,7 @@ handleConnection config session store client settingsRef rootFd rootPath = do
                     Nothing -> do
                       case fromException exception of
                         Just (StoreError message status) -> fail' message status
-                        Nothing -> writeSocket client (encodeInt stderrError <> encodeString (failureText exception) <> encodeInt 1)
+                        Nothing -> fail' (failureText exception) 1
                       pure Nothing
               Right () -> pure Nothing
           maybe (loop clientVersion) pure ended

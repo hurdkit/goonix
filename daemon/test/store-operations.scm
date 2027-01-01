@@ -1,6 +1,6 @@
 ;; Run with store-operations.sh.  Report each failure even when more
 ;; than one request has a different result.
-(use-modules (guix store) (guix serialization)
+(use-modules (guix store) (guix serialization) (guix remote-procedures)
              (ice-9 format) (ice-9 ftw) (srfi srfi-11) (srfi srfi-34) (sqlite3))
 
 (sigaction SIGPIPE SIG_IGN)
@@ -186,6 +186,35 @@
                  (not (member lock deleted)) (not (member dir deleted))
                  (file-exists? lock) (file-exists? dir))))
         (lambda () (close-connection other))))))
+
+(define (request minor test)
+  (let ((port (socket PF_UNIX SOCK_STREAM 0)))
+    (dynamic-wind
+      (lambda () (connect port AF_UNIX socket-name))
+      (lambda ()
+        (write-int %worker-magic-1 port)
+        (force-output port)
+        (unless (= (read-int port) %worker-magic-2) (error "bad greeting"))
+        (read-int port)
+        (write-int (+ #x100 minor) port)
+        (unless (eq? #t (answer port minor)) (error "greeting refused"))
+        (test port))
+      (lambda () (close-port port)))))
+
+(check 'old-error
+  (lambda ()
+    (request 7
+      (lambda (port)
+        ;; Make a symlink fail, then ask for another result.  An extra
+        ;; status after the error would precede the next frame.
+        (write-int 12 port)
+        (write-string (string-append "/" (make-string 8192 #\a)) port)
+        (let ((reply (answer port 7)))
+          (write-int 1 port)
+          (write-string (item "unavailable") port)
+          (force-output port)
+          (let ((frame (read-int port)))
+            (and (string? reply) (= frame #x616c7473) (= 0 (read-int port)))))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))
