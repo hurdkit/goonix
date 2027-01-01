@@ -133,7 +133,10 @@ applyNumberPairs keys numbers settings = foldl apply settings (zip keys numbers)
 substituteURLs :: Settings -> [ByteString]
 substituteURLs settings
   | not (settingBool "build-use-substitutes" False settings) = []
-  | otherwise = C.words (setting "untrusted-substitute-urls" (setting "substitute-urls" "" settings) settings)
+  | B.null override = C.words (setting "substitute-urls" "" settings)
+  | otherwise = C.words override
+  where
+    override = setting "untrusted-substitute-urls" "" settings
 
 takeField :: [ByteString] -> Either String (ByteString, [ByteString])
 takeField [] = Left "truncated set-options"
