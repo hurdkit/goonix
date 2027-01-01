@@ -1,7 +1,7 @@
 ;; Run with store-operations.sh.  Report each failure even when more
 ;; than one request has a different result.
 (use-modules (guix store) (guix serialization)
-             (ice-9 format) (srfi srfi-11) (srfi srfi-34) (sqlite3))
+             (ice-9 format) (ice-9 ftw) (srfi srfi-11) (srfi srfi-34) (sqlite3))
 
 (sigaction SIGPIPE SIG_IGN)
 
@@ -134,6 +134,22 @@
           (rename-file lock (string-append state "/obstacle"))
           (and (eq? ready? #t) (string? error)
                (eq? #t (sync)) (file-exists? lock)))))))
+
+(check 'stale-auto
+  (lambda ()
+    (let* ((auto (string-append state "/gcroots/auto"))
+           (target (string-append state "/gone"))
+           (dangling (string-append state "/dangling"))
+           (direct (string-append state "/gcroots/manual"))
+           (links (lambda () (scandir auto (lambda (s) (not (member s '("." ".."))))))))
+      (symlink target direct)
+      (add-indirect-root store target)
+      (symlink (item "not-yet-built") dangling)
+      (add-indirect-root store dangling)
+      (and (= 2 (length (links)))
+           (begin (find-roots store) (= 1 (length (links))))
+           (equal? (readlink (string-append auto "/" (car (links)))) dangling)
+           (equal? (readlink direct) target)))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))

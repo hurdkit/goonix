@@ -40,6 +40,7 @@ import qualified Data.ByteString.Char8 as C
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.List (sort)
+import System.IO.Error (tryIOError)
 import System.FilePath (takeDirectory, (</>))
 import Foreign.C.Error (Errno (..), eACCES, eNOENT, eNOTDIR)
 import GHC.IO.Exception (ioe_errno)
@@ -175,10 +176,10 @@ closeStore store = do
 
 -- | The root links under the state directory, each with the store item it
 -- keeps, as C++ findRoots.
-findRoots :: Store -> IO [(ByteString, ByteString)]
-findRoots store = do
+findRoots :: Store -> (ByteString -> IO ()) -> IO [(ByteString, ByteString)]
+findRoots store report = do
   let state = storeStateDirectory store
-  roots <- foldM (scanRoot store) Map.empty
+  roots <- foldM (scanRoot store report) Map.empty
     [state <> "/gcroots", state <> "/manifests", state <> "/profiles"]
   pure (Map.toAscList roots)
 
@@ -186,32 +187,47 @@ findRoots store = do
 -- cannot be read for good (no permission, gone, or a file where a directory is
 -- named) is left out, that entry alone.  Any other error fails the walk: no
 -- collection runs on a part of the roots.
-scanRoot :: Store -> Map.Map ByteString ByteString -> RawFilePath
+scanRoot :: Store -> (ByteString -> IO ()) -> Map.Map ByteString ByteString -> RawFilePath
   -> IO (Map.Map ByteString ByteString)
-scanRoot store roots path = visit `catch` \failure ->
+scanRoot store report roots path = visit `catch` \failure ->
     if permanent failure then pure roots else throwIO failure
   where
     visit = do
       status <- Files.getSymbolicLinkStatus path
       if Files.isDirectory status
         then directoryEntries path >>=
-          foldM (\found name -> scanRoot store found (path <> "/" <> name)) roots
+          foldM (\found name -> scanRoot store report found (path <> "/" <> name)) roots
         else if Files.isSymbolicLink status
           then do
             target <- Files.readSymbolicLink path
-            if inStore target then root path target else do
-              -- An indirect root: the target is a link into the store.
-              let absolute
-                    | B.isPrefixOf "/" target = target
-                    | otherwise = fst (C.breakEnd (== '/') path) <> target
-                  indirect = canonPath absolute
-              indirectStatus <- Files.getSymbolicLinkStatus indirect
-              if not (Files.isSymbolicLink indirectStatus) then pure roots else do
-                second <- Files.readSymbolicLink indirect
-                if inStore second then root indirect second else pure roots
+            if inStore target then root path target else indirectRoot target
           else if Files.isRegularFile status
             then root path (storeDirectory store <> "/" <> snd (C.breakEnd (== '/') path))
             else pure roots
+    indirectRoot target = do
+      -- An indirect root: the target is a link into the store.
+      let absolute
+            | B.isPrefixOf "/" target = target
+            | otherwise = fst (C.breakEnd (== '/') path) <> target
+          indirect = canonPath absolute
+      result <- tryIOError (Files.getSymbolicLinkStatus indirect)
+      case result of
+        Right st | Files.isSymbolicLink st -> do
+          second <- Files.readSymbolicLink indirect
+          if inStore second then root indirect second else pure roots
+        Right _ -> pure roots
+        Left failure
+          | (storeStateDirectory store <> "/gcroots/auto/") `B.isPrefixOf` path
+          , fmap Errno (ioe_errno failure) `elem` [Just eNOENT, Just eNOTDIR] -> do
+              -- Only a missing intermediate makes an automatic root
+              -- stale.  Leave a dangling intermediate symlink alone.
+              current <- Files.readSymbolicLink path
+              when (current == target) $ do
+                report ("removing stale link from `" <> path <> "' to `" <> indirect <> "'")
+                _ <- tryIOError (Files.removeLink path)
+                pure ()
+              pure roots
+          | otherwise -> throwIO failure
     inStore = B.isPrefixOf (storeDirectory store <> "/")
     -- A link to a file inside an item keeps the item.
     root link target = do

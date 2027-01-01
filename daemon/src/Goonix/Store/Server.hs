@@ -910,7 +910,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     -- flag check stops the collection promptly, as C++ checkInterrupt
     -- does.
     (deleted, freed) <- (withCollectorGCLock (storeGcLockPath config) $ do
-      roots <- findRoots store
+      roots <- scanRoots
       -- Items that running processes use are roots too, as in C++.
       busy <- Collector.busyItems store
       withOtherTemporaryRoots (temporaryRootsPath config) rootFd $ \temporary -> do
@@ -940,7 +940,7 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
   4 -> queryStrictPath $ \path -> encodeString . encodeBase16 <$> queryPathHash store path
   5 -> queryItemPath $ \path -> encodeStrings <$> queryReferences store path
   6 -> queryPathOrNothing $ queryReferrers store
-  14 -> queryAll $ \_ -> encodeStringPairs <$> findRoots store
+  14 -> queryAll $ \_ -> encodeStringPairs <$> scanRoots
   18 -> queryStrictPath $ \path -> encodeString <$> queryDeriver store path
   22 -> queryItemPath $ \path -> encodeStrings <$> queryDerivationOutputs store path
   23 -> queryAll $ \_ -> encodeStrings <$> queryAllValidPaths store
@@ -1073,6 +1073,9 @@ dispatch config session store client settingsRef rootFd rootPath clientVersion o
     writeSocket client (encodeStrings report)
   _ -> throwIO (InvalidOperation operation)
   where
+    scanRoots = do
+      settings <- readIORef settingsRef
+      findRoots store $ \message -> when (verbosity settings >= 1) (stderrEmit client message)
     readDerivationFile path = do
       bytes <- readPlainFile path
       either (throwIO . storeError) pure (parseDerivation bytes)
