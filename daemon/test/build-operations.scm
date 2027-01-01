@@ -1,6 +1,7 @@
 ;; With the shell from the test seed, count builder invocations without
 ;; relying on the order or the timing of the trace messages.
 (use-modules (guix store) (guix derivations)
+             (guix remote-procedures) (guix serialization)
              ((guix hash) #:select (file-hash*))
              (gcrypt hash) (rnrs bytevectors) (srfi srfi-34)
              (ice-9 format) (ice-9 textual-ports))
@@ -62,6 +63,46 @@
         (build-derivations store (list drv))
         (and (registered? drv)
              (equal? (contents (derivation->output-path drv)) "probe"))))))
+
+;; Before protocol 1.97, the client wrote the core count as an integer.
+(define (end-of-work port)
+  (force-output port)
+  (let loop ()
+    (case (read-int port)
+      ((#x6f6c6d67) (display (read-maybe-utf8-string port)) (loop))
+      ((#x616c7473) #t)
+      ((#x63787470) (error "daemon error" (read-maybe-utf8-string port)))
+      (else (error "unexpected reply")))))
+
+(check 'legacy-cores
+  (lambda ()
+    (let ((port (socket PF_UNIX SOCK_STREAM 0))
+          (drv (recipe "legacy-cores" "printf %s \"$NIX_BUILD_CORES\" > \"$out\"")))
+      (dynamic-wind
+        (lambda () (connect port AF_UNIX socket-name))
+        (lambda ()
+          (write-int %worker-magic-1 port)
+          (force-output port)
+          (unless (= %worker-magic-2 (read-int port)) (error "bad greeting"))
+          (read-int port)
+          (for-each (lambda (n) (write-int n port)) '(#x160 0 1))
+          (end-of-work port)
+          ;; Explicitly override the jobs field to isolate the core count.
+          (for-each (lambda (n) (write-int n port))
+                    '(19 0 0 0 0 1 0 0 0 0 0 7 0 1))
+          (write-string "build-max-jobs" port)
+          (write-string "1" port)
+          (end-of-work port)
+          (write-int 9 port)
+          (write-string-list (list (derivation-file-name drv)) port)
+          (write-int 0 port)
+          (end-of-work port)
+          (and (= 1 (read-int port))
+               (registered? drv)
+               (let ((cores (contents (derivation->output-path drv))))
+                 (format #t "legacy cores ~s~%" cores)
+                 (equal? cores "7"))))
+        (lambda () (close-port port))))))
 
 (close-connection store)
 (exit (if (zero? failures) 0 1))

@@ -103,7 +103,7 @@ applySetOptions clientVersion fields initial = do
         }
       settings1 = setSetting "build-fallback" (if fallbackValue == zero then "false" else "true") settings0
       settings2 = if minor < 0x61 then applyNumberPairs ["build-max-jobs", "build-max-silent-time"] afterOldJobs settings1 else settings1
-      settings3 = if minor >= 6 && minor < 0x61 then setSetting "build-cores" cores settings2 else settings2
+      settings3 = if minor >= 6 && minor < 0x61 then applyNumberPairs ["build-cores"] [cores] settings2 else settings2
       settings4 = if minor >= 10 && settingBool "build-use-substitutes" True settings3
         then setSetting "build-use-substitutes" (if useSubstitutes == zero then "false" else "true") settings3 else settings3
       settings5 = if minor >= 2
@@ -125,7 +125,10 @@ applySetOptions clientVersion fields initial = do
       | otherwise = setSetting ("untrusted-" <> key) value settings
 
 applyNumberPairs :: [ByteString] -> [ByteString] -> Settings -> Settings
-applyNumberPairs keys numbers settings = foldl (\s (key, value) -> setSetting key value s) settings (zip keys numbers)
+applyNumberPairs keys numbers settings = foldl apply settings (zip keys numbers)
+  where
+    -- Older clients send these as integers before the string overrides.
+    apply s (key, value) = setSetting key (C.pack (show (littleInt value))) s
 
 substituteURLs :: Settings -> [ByteString]
 substituteURLs settings
