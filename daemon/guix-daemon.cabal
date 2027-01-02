@@ -25,6 +25,7 @@ library
         Goonix.Store.Nar
         Goonix.Store.Open
         Goonix.Store.Path
+        Goonix.Store.Plain
         Goonix.Store.ReadOnly
         Goonix.Store.References
         Goonix.Store.Server

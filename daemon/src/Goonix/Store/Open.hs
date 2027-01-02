@@ -8,13 +8,13 @@ module Goonix.Store.Open
   , readPlainFile
   ) where
 
-import Control.Exception (IOException, bracket, onException, throwIO, try)
+import Control.Exception (bracket, onException, throwIO)
 import Control.Monad (unless)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
+import qualified Goonix.Store.Plain as Plain
 import System.IO (Handle, hClose, hFileSize)
-import System.IO.Error (isDoesNotExistError)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
 import System.Posix.IO.ByteString (OpenFileFlags (..), OpenMode (ReadOnly, WriteOnly), closeFd, defaultFileFlags, fdToHandle, openFd)
@@ -23,11 +23,8 @@ import System.Posix.Types (Fd, FileMode)
 -- | C++ pathExists: whether anything has the name PATH.
 pathExists :: RawFilePath -> IO Bool
 pathExists path = do
-  result <- try (Files.getSymbolicLinkStatus path)
-  case result of
-    Right _ -> pure True
-    Left exception | isDoesNotExistError exception -> pure False
-                   | otherwise -> throwIO (exception :: IOException)
+  look <- Plain.lookAt path
+  pure (case look of Plain.NoNode -> False; _ -> True)
 
 -- | Read the regular file PATH.  Anything else is refused, and is not waited
 -- for.

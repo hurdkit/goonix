@@ -51,6 +51,7 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar (hashNar, hashNarWithAlgorithm, narSize)
 import Goonix.Store.Archive (rewriteNarPaths)
 import Goonix.Store.Open (pathExists, readPlainFile)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.Path (storePathToName, validateStoreName)
 import Goonix.Failure (Rejection (..), failureText, logLine, ownFailure, reject)
 import Goonix.Store.ReadOnly
@@ -2866,9 +2867,14 @@ verifyFixedOutput trace output path built = do
   hash <- if "r:" `B.isPrefixOf` outputHashAlgo output
     then hashNarWithAlgorithm algorithm built
     else do
-      -- C++ looks at what is there before it reads it.
-      status <- Files.getSymbolicLinkStatus built
-      unless (Files.isRegularFile status && Files.fileMode status .&. 0o100 == 0) $
+      -- C++ looks at what is there before it reads it.  A node with a
+      -- translator on it is not a regular file; the daemon does not start it.
+      look <- Plain.lookAt built
+      let nonexecutableRegular = case look of
+            Plain.PlainNode status ->
+              Plain.plainRegularFile status && Plain.plainMode status .&. 0o100 == 0
+            _ -> False
+      unless nonexecutableRegular $
         reject ("output path `" ++ C.unpack path ++ "' should be a non-executable regular file")
       hashFile algorithm built
   when (hashDigest hash /= expected) $ do

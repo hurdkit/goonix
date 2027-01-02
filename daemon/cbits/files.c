@@ -330,6 +330,34 @@ static int plain_path(const char *path) {
 #endif
 }
 
+/* What lstat says of the node PATH, asked so that no translator is started on
+   the Hurd: O_NOTRANS holds for the last name of a path, and fstat then tells
+   of the node below the translator.  Fills MODE, SIZE, LINKS and OWNER and
+   returns 0, or 2 when a translator lies on the node; 1 when nothing is at
+   PATH; -1 on an error.  */
+int goonix_plain_stat(const char *path, uint32_t *mode, uint64_t *size,
+                      uint64_t *links, uint32_t *owner) {
+  struct stat st;
+  int answer = 0;
+#if defined(__GNU__)
+  int fd;
+  do fd = open(path, NODE_FLAGS);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) return errno == ENOENT ? 1 : -1;
+  int result = fstat(fd, &st), saved = errno;
+  close(fd);
+  if (result < 0) { errno = saved; return -1; }
+  if (st.st_mode & (S_IPTRANS | S_IATRANS)) answer = 2;
+#else
+  if (lstat(path, &st) < 0) return errno == ENOENT ? 1 : -1;
+#endif
+  *mode = (uint32_t)st.st_mode;
+  *size = (uint64_t)st.st_size;
+  *links = (uint64_t)st.st_nlink;
+  *owner = (uint32_t)st.st_uid;
+  return answer;
+}
+
 /* What a walk does: remove the tree, change what is in it, or copy it.  */
 struct walk {
   int removing, copying;

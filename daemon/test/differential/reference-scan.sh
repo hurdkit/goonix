@@ -17,7 +17,8 @@ gcrypt_libs=$(pkg-config --libs libgcrypt 2>/dev/null || echo "-lgcrypt")
 goonix_run_capped ghc --make -threaded -rtsopts -O2 -XGHC2024 -XBangPatterns \
   -XOverloadedStrings -XStrictData \
   -outputdir "$out/obj" -o "$out/reference-scan" \
-  -i"$root/daemon/src" "$here/reference-scan.hs" $gcrypt_libs
+  -i"$root/daemon/src" "$here/reference-scan.hs" \
+  "$root/daemon/cbits/files.c" $gcrypt_libs
 if test $# -ge 2; then
   # A whole store takes as long as it takes.
   export GOONIX_TEST_TIMEOUT=0

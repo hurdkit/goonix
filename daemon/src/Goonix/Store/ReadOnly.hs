@@ -33,7 +33,7 @@ module Goonix.Store.ReadOnly
   , storeError
   ) where
 
-import Control.Exception (Exception (displayException), bracketOnError, catch, throwIO)
+import Control.Exception (Exception (displayException), bracketOnError, catch, throwIO, try)
 import Control.Monad (foldM, when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -55,6 +55,7 @@ import Goonix.Store.Base32 (decodeBase16, base32Alphabet)
 import Goonix.Store.Database
 import Goonix.Store.Hash
 import Goonix.Store.Path (validateStoreName)
+import qualified Goonix.Store.Plain as Plain
 
 data Store = Store
   { storeDirectory :: !ByteString
@@ -195,15 +196,16 @@ scanRoot store report roots path = visit `catch` \failure ->
     if permanent failure then pure roots else throwIO failure
   where
     visit = do
-      status <- Files.getSymbolicLinkStatus path
-      if Files.isDirectory status
+      -- A directory with roots may be mounted: its roots must not be missed.
+      look <- Plain.lookThroughOwn path
+      if Plain.isDirectory look
         then directoryEntries path >>=
           foldM (\found name -> scanRoot store report found (path <> "/" <> name)) roots
-        else if Files.isSymbolicLink status
+        else if Plain.isSymbolicLink look
           then do
             target <- Files.readSymbolicLink path
             if inStore target then root path target else indirectRoot target
-          else if Files.isRegularFile status
+          else if Plain.isRegularFile look
             then root path (storeDirectory store <> "/" <> snd (C.breakEnd (== '/') path))
             else pure roots
     indirectRoot target = do
@@ -212,23 +214,26 @@ scanRoot store report roots path = visit `catch` \failure ->
             | B.isPrefixOf "/" target = target
             | otherwise = fst (C.breakEnd (== '/') path) <> target
           indirect = canonPath absolute
-      result <- tryIOError (Files.getSymbolicLinkStatus indirect)
+          automatic = (storeStateDirectory store <> "/gcroots/auto/") `B.isPrefixOf` path
+          stale = do
+            -- Only a missing intermediate makes an automatic root stale.
+            -- Leave a dangling intermediate symlink alone.
+            current <- Files.readSymbolicLink path
+            when (current == target) $ do
+              report ("removing stale link from `" <> path <> "' to `" <> indirect <> "'")
+              _ <- tryIOError (Files.removeLink path)
+              pure ()
+            pure roots
+      result <- try (Plain.lookAt indirect)
       case result of
-        Right st | Files.isSymbolicLink st -> do
+        Right (Plain.PlainNode status) | Plain.plainSymbolicLink status -> do
           second <- Files.readSymbolicLink indirect
           if inStore second then root indirect second else pure roots
+        Right Plain.NoNode | automatic -> stale
         Right _ -> pure roots
         Left failure
-          | (storeStateDirectory store <> "/gcroots/auto/") `B.isPrefixOf` path
-          , fmap Errno (ioe_errno failure) `elem` [Just eNOENT, Just eNOTDIR] -> do
-              -- Only a missing intermediate makes an automatic root
-              -- stale.  Leave a dangling intermediate symlink alone.
-              current <- Files.readSymbolicLink path
-              when (current == target) $ do
-                report ("removing stale link from `" <> path <> "' to `" <> indirect <> "'")
-                _ <- tryIOError (Files.removeLink path)
-                pure ()
-              pure roots
+          | automatic
+          , fmap Errno (ioe_errno failure) `elem` [Just eNOENT, Just eNOTDIR] -> stale
           | otherwise -> throwIO failure
     inStore = B.isPrefixOf (storeDirectory store <> "/")
     -- A link to a file inside an item keeps the item.

@@ -51,6 +51,7 @@ import Goonix.Store.Base32 (encodeBase16)
 import Goonix.Store.Config (ServerConfig (..), defaultConfig)
 import Goonix.Failure (failureText, logLine)
 import Goonix.Store.Open (readPlainFile)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.ReadOnly
 import Goonix.Store.Settings
 import Goonix.Store.Socket
@@ -507,14 +508,18 @@ initialiseState config = do
 createUserProfile :: ByteString -> ByteString -> UserID -> IO (Maybe ByteString)
 createUserProfile state name owner = do
   let directory = state <> "/profiles/per-user/" <> name
-  absent <- (Files.getSymbolicLinkStatus directory >> pure False) `catch` \failure ->
-    if isDoesNotExistError failure then pure True else throwIO failure
+  -- The directory is the user's own, and so may be a translator on it: that
+  -- one is not asked.  A link to a directory is followed, as C++ does.
+  present <- Plain.lookAt directory
+  let absent = case present of Plain.NoNode -> True; _ -> False
   made <- if not absent then pure False else do
     mkdirParents (state <> "/profiles/per-user")
     (Directory.createDirectory directory 0o777 >> pure True) `catch` \failure ->
       if isAlreadyExistsError failure then pure False else throwIO failure
-  status <- Files.getFileStatus directory
-  unless (Files.isDirectory status) $
+  isDirectory <- case present of
+    Plain.TranslatorNode _ -> pure False
+    _ -> Files.isDirectory <$> Files.getFileStatus directory
+  unless isDirectory $
     throwIO (storeError ("`" ++ C.unpack directory ++ "' is not a directory"))
   if not made then pure Nothing else do
     Files.setFileMode directory 0o755

@@ -45,6 +45,7 @@ import Goonix.Store.Hash
 import Goonix.Store.Nar (hashNar, narSize)
 import Goonix.Store.Path (makeFixedOutputPath, storePathToName, validateStoreName)
 import Goonix.Store.ReadOnly (Store, isValidPath)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.References (scanReferences)
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.Types (FileMode)
@@ -196,20 +197,31 @@ checkReservedFile path = withFileForReading path $ \handle ->
 checkReservedTree :: RawFilePath -> Int -> ByteString -> IO ()
 checkReservedTree path depth logicalName = do
   when (depth > 1024) (reject "CA tree nesting exceeds limit")
-  status <- Files.getSymbolicLinkStatus path
+  status <- plainAt path
   let name = if depth == 0 && not (B.null logicalName) then logicalName else baseName path
   either reject pure (checkReserved path name)
-  if Files.isDirectory status
+  if Plain.plainDirectory status
     then do
       entries <- directoryEntries path
       forM_ entries $ \entry -> checkReservedTree (path <> "/" <> entry) (depth + 1) ""
-    else if Files.isRegularFile status
+    else if Plain.plainRegularFile status
       then checkReservedFile path
-      else if Files.isSymbolicLink status
+      else if Plain.plainSymbolicLink status
         then do
           target <- Files.readSymbolicLink path
           either reject pure (checkReserved path target)
         else reject ("unsupported CA output file `" ++ C.unpack path ++ "'")
+
+-- | The plain node at PATH.  A node with a translator on it is refused: a CA
+-- output has no such file, and the daemon must not start what lies on it.
+plainAt :: RawFilePath -> IO Plain.PlainStatus
+plainAt path = do
+  look <- Plain.lookAt path
+  case look of
+    Plain.PlainNode status -> pure status
+    Plain.TranslatorNode _ ->
+      reject ("there is a translator on `" ++ C.unpack path ++ "'")
+    Plain.NoNode -> reject ("unsupported CA output file `" ++ C.unpack path ++ "'")
 
 -- | Rewrite a regular file in bounded chunks, retaining enough tail to catch
 -- matches (including UTF-32LE encodings) across read boundaries; restore the
@@ -223,7 +235,7 @@ rewriteRegularFile path from to mode = do
   -- `path`, so the twin keeps whatever this left behind.  Measured against the
   -- C++ daemon: an 0555 executable's twin stays 0555, and a file whose rewrite
   -- is refused stays 0555; chmod 0600 made both 0600.
-  original <- Files.fileMode <$> Files.getSymbolicLinkStatus path
+  original <- Plain.plainMode <$> plainAt path
   when (original .&. 0o400 == 0) (Files.setFileMode path ((original .&. 0o7777) .|. 0o400))
   let temporary = path <> ".goonix-rewrite"
   exists <- pathExists temporary
@@ -292,10 +304,10 @@ rewriteTree path from to = go path 0 True
   where
     go current depth outputRoot = do
       when (depth > 1024) (reject "CA tree nesting exceeds limit")
-      status <- Files.getSymbolicLinkStatus current
-      if Files.isDirectory status
+      status <- plainAt current
+      if Plain.plainDirectory status
         then do
-          let originalMode = Files.fileMode status .&. 0o7777
+          let originalMode = Plain.plainMode status .&. 0o7777
           Files.setFileMode current 0o700
           (do
             entries <- directoryEntries current
@@ -309,11 +321,11 @@ rewriteTree path from to = go path 0 True
             restoreMtime current False
             Files.setFileMode current originalMode)
             `catch` (\(exception :: SomeException) -> Files.setFileMode current originalMode >> throwIO exception)
-        else if Files.isRegularFile status
+        else if Plain.plainRegularFile status
           then do
-            let mode = (Files.fileMode status .&. 0o170000) .|. (if Files.fileMode status .&. 0o100 /= 0 then 0o555 else 0o444)
+            let mode = (Plain.plainMode status .&. 0o170000) .|. (if Plain.plainMode status .&. 0o100 /= 0 then 0o555 else 0o444)
             rewriteRegularFile current from to mode
-          else if Files.isSymbolicLink status
+          else if Plain.plainSymbolicLink status
             then do
               target <- Files.readSymbolicLink current
               target' <- either reject pure (replaceWhole target from to current True)
@@ -321,7 +333,7 @@ rewriteTree path from to = go path 0 True
                 let parentPath0 = C.dropWhileEnd (/= '/') current
                     parentPath = if B.null parentPath0 then "." else B.init parentPath0
                     insideOutput = not outputRoot
-                parentStatus <- Files.getSymbolicLinkStatus parentPath
+                parentStatus <- plainAt parentPath
                 when insideOutput (Files.setFileMode parentPath 0o700)
                 (do
                   let replacement = current <> ".goonix-new-link"
@@ -330,9 +342,9 @@ rewriteTree path from to = go path 0 True
                   Files.createSymbolicLink target' replacement
                   Files.rename replacement current
                   restoreMtime current True
-                  Files.setFileMode parentPath (Files.fileMode parentStatus .&. 0o7777))
+                  Files.setFileMode parentPath (Plain.plainMode parentStatus .&. 0o7777))
                   `catch` (\(exception :: SomeException) ->
-                    Files.setFileMode parentPath (Files.fileMode parentStatus .&. 0o7777) >> throwIO exception)
+                    Files.setFileMode parentPath (Plain.plainMode parentStatus .&. 0o7777) >> throwIO exception)
             else reject ("unsupported CA output file `" ++ C.unpack current ++ "'")
 
 -- | The inverse mapping: rewrite the final hash back to the token (and the
@@ -356,12 +368,12 @@ inverseTree path final token siblings = go path 0
     patterns = final : [hashPart siblingFinal | (_, siblingFinal) <- Map.toList siblings]
     go current depth = do
       when (depth > 1024) (caError "CA tree nesting exceeds 1024 directories")
-      status <- Files.getSymbolicLinkStatus current
-      if Files.isRegularFile status
+      status <- plainAt current
+      if Plain.plainRegularFile status
         then do
           sink <- newHashSink SHA256
-          let executable = if Files.fileMode status .&. 0o100 /= 0 then 1 else 0
-          updateHashSink sink (treeDomain <> B.pack [1, executable] <> put64 (fromIntegral (Files.fileSize status)))
+          let executable = if Plain.plainMode status .&. 0o100 /= 0 then 1 else 0
+          updateHashSink sink (treeDomain <> B.pack [1, executable] <> put64 (fromIntegral (Plain.plainSize status)))
           withFileForReading current $ \handle ->
             let keep = maximum (0 : [B.length p - 1 | p <- patterns])
                 -- Emit up to count0, holding back only a match that STRADDLES
@@ -395,11 +407,11 @@ inverseTree path final token siblings = go path 0
                       loop (B.drop count combined)
             in loop B.empty
           printHash <$> finishHashSink sink
-        else if Files.isSymbolicLink status
+        else if Plain.plainSymbolicLink status
           then do
             target <- Files.readSymbolicLink current
             pure (printHash (Hash SHA256 (sha256 (treeDomain <> B.pack [2] <> putBytes (inverse target)))))
-          else if Files.isDirectory status
+          else if Plain.plainDirectory status
             then do
               entries <- directoryEntries current
               let ordered = sortBy (\a b -> compare (inverse a) (inverse b)) entries

@@ -31,8 +31,9 @@ import qualified Data.Set as Set
 import Goonix.Store.Hash
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.Directory.ByteString (closeDirStream, openDirStream, readDirStream)
-import System.Posix.Files.ByteString (getSymbolicLinkStatus, isDirectory, isRegularFile, isSymbolicLink, readSymbolicLink, fileMode)
-import System.Posix.Files (FileStatus, fileSize)
+import Goonix.Store.Plain (PlainStatus (..))
+import qualified Goonix.Store.Plain as Plain
+import System.Posix.Files.ByteString (readSymbolicLink)
 import System.Posix.IO.ByteString (closeFd, openFd, OpenMode (ReadOnly), defaultFileFlags)
 import System.Posix.IO.ByteString (fdRead)
 
@@ -208,42 +209,42 @@ dumpNarToHandle path emit = do
   dumpNode path emit
   where
     dumpNode p send = do
-      status <- getSymbolicLinkStatus p
+      look <- Plain.lookAt p
       emitString send "("
       emitString send "type"
-      if isSymbolicLink status
-        then do
+      case look of
+        Plain.PlainNode status | Plain.plainSymbolicLink status -> do
           emitString send "symlink"
           target <- readSymbolicLink p
           emitString send "target"
           emitString send target
-        else if isDirectory status
-          then do
-            emitString send "directory"
-            entries <- directoryEntries p
-            forM_ entries $ \entry -> do
-              emitString send "entry"
-              emitString send "("
-              emitString send "name"
-              emitString send entry
-              emitString send "node"
-              dumpNode (p <> "/" <> entry) send
-              emitString send ")"
-          else if isRegularFile status
-            then do
-              emitString send "regular"
-              let executable = fileMode status .&. 0o100 /= 0
-              if executable then emitString send "executable" >> emitString send "" else pure ()
-              emitString send "contents"
-              let size = narFileSize status
-              emitWord64 send size
-              sendFileContents p size send
-              send (B.replicate (padding (fromIntegral size)) 0)
-            else throwIO (userError "unsupported file type")
+        Plain.PlainNode status | Plain.plainDirectory status -> do
+          emitString send "directory"
+          entries <- directoryEntries p
+          forM_ entries $ \entry -> do
+            emitString send "entry"
+            emitString send "("
+            emitString send "name"
+            emitString send entry
+            emitString send "node"
+            dumpNode (p <> "/" <> entry) send
+            emitString send ")"
+        Plain.PlainNode status | Plain.plainRegularFile status -> do
+          emitString send "regular"
+          let executable = Plain.plainMode status .&. 0o100 /= 0
+          if executable then emitString send "executable" >> emitString send "" else pure ()
+          emitString send "contents"
+          let size = narFileSize status
+          emitWord64 send size
+          sendFileContents p size send
+          send (B.replicate (padding (fromIntegral size)) 0)
+        Plain.TranslatorNode _ ->
+          throwIO (userError ("there is a translator on `" ++ C.unpack p ++ "'"))
+        _ -> throwIO (userError "unsupported file type")
       emitString send ")"
 
-narFileSize :: FileStatus -> Word64
-narFileSize = fromIntegral . fileSize
+narFileSize :: PlainStatus -> Word64
+narFileSize = fromIntegral . Plain.plainSize
 
 padding :: Int -> Int
 padding n = (8 - n `mod` 8) `mod` 8

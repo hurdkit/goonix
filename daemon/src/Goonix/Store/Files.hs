@@ -81,8 +81,9 @@ import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable (peek, peekElemOff, poke, pokeByteOff)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Data.Bits ((.&.), (.|.))
-import Goonix.Failure (ownFailure)
+import Goonix.Failure (ownFailure, reject)
 import Goonix.Store.Open (pathExists)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.Nar (Nar (..), hashNar)
 import Goonix.Store.Base32 (encodeBase32)
 import Goonix.Store.Hash (HashAlgorithm (..), hashBytes, hashDigest)
@@ -283,9 +284,13 @@ writeOpened done flags path bytes = bracket (openFd path WriteOnly flags) closeF
 
 canonicaliseTree :: RawFilePath -> IO ()
 canonicaliseTree path = do
-  status <- Files.getSymbolicLinkStatus path
+  look <- Plain.lookAt path
+  case look of
+    Plain.TranslatorNode _ ->
+      reject ("there is a translator on `" ++ C.unpack path ++ "'")
+    _ -> pure ()
   withCStringBytes path (checkIO "cannot canonicalise store item" . c_canonicalize)
-  when (Files.isDirectory status) $ do
+  when (Plain.isDirectory look) $ do
     entries <- directoryEntries path
     forM_ entries $ \entry -> canonicaliseTree (path <> "/" <> entry)
 
@@ -781,21 +786,30 @@ dropDamagedLinks :: RawFilePath -> RawFilePath -> IO ()
 dropDamagedLinks store = walk
   where
     walk p = do
-      status <- Files.getSymbolicLinkStatus p
-      if Files.isDirectory status
+      look <- Plain.lookAt p
+      case look of
+        Plain.TranslatorNode _ ->
+          reject ("there is a translator on `" ++ C.unpack p ++ "'")
+        _ -> pure ()
+      if Plain.isDirectory look
         then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
-        else when (deduplicated status) $ do
+        else when (looksDeduplicated look) $ do
           digest <- contentName p
           let link = store <> "/.links/" <> digest
-          existing <- (Just <$> Files.getSymbolicLinkStatus link) `catchMissing` pure Nothing
-          forM_ existing $ \_ -> do
-            actual <- contentName link
-            unless (actual == digest) $ Files.removeLink link
+          existing <- Plain.lookAt link
+          case existing of
+            Plain.NoNode -> pure ()
+            _ -> do
+              actual <- contentName link
+              unless (actual == digest) $ Files.removeLink link
 
 -- | The files that are deduplicated, and the name of one in .links.
-deduplicated :: Files.FileStatus -> Bool
-deduplicated status = Files.isRegularFile status && Files.fileSize status >= 8192
-  && Files.fileMode status .&. 0o200 == 0
+looksDeduplicated :: Plain.NodeLook -> Bool
+looksDeduplicated look = case look of
+  Plain.PlainNode status ->
+    Plain.isRegularFile look && Plain.plainSize status >= 8192
+    && Plain.plainMode status .&. 0o200 == 0
+  _ -> False
 
 contentName :: RawFilePath -> IO ByteString
 contentName path = encodeBase32 . hashDigest <$> hashNar path
@@ -807,10 +821,14 @@ deduplicateTree store path = do
     walk path
   where
     walk p = do
-      status <- Files.getSymbolicLinkStatus p
-      if Files.isDirectory status
+      look <- Plain.lookAt p
+      case look of
+        Plain.TranslatorNode _ ->
+          reject ("there is a translator on `" ++ C.unpack p ++ "'")
+        _ -> pure ()
+      if Plain.isDirectory look
         then directoryEntries p >>= mapM_ (\entry -> walk (p <> "/" <> entry))
-        else when (deduplicated status) $ do
+        else when (looksDeduplicated look) $ do
           digest <- contentName p
           let linkPath = store <> "/.links/" <> digest
               temporary = store <> "/.tmp-goonix-dedup"

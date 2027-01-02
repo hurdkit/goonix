@@ -15,5 +15,6 @@ trap 'rm -rf "$out"' EXIT
 gcrypt_libs=$(pkg-config --libs libgcrypt 2>/dev/null || echo "-lgcrypt")
 goonix_run_capped ghc --make -threaded -rtsopts -O1 -XGHC2024 -XStrictData -XOverloadedStrings \
   -outputdir "$out/obj" -o "$out/nar-read" \
-  -i"$root/daemon/src" "$here/nar-read.hs" $gcrypt_libs
+  -i"$root/daemon/src" "$here/nar-read.hs" \
+  "$root/daemon/cbits/files.c" $gcrypt_libs
 goonix_run_capped "$out/nar-read" "$out"

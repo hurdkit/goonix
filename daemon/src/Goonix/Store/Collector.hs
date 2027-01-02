@@ -31,6 +31,7 @@ import Goonix.Store.Hash (hashDigest)
 import Goonix.Store.Nar (hashNar, hashNarSize)
 import Goonix.Failure (failureText)
 import Goonix.Store.Open (pathExists)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.ReadOnly
 import Goonix.Store.Records (derivationsForPath, originalsForPath, chosenPaths, queryRecordsByResolved, BuildRecord (recordPath))
 import Goonix.Store.Settings (Settings, settingBool, deduplicateOnRegistration)
@@ -437,15 +438,14 @@ deleteRecursive settings roots maximumFreed totals store requester above path go
 -- limit.  Its contents count as freed when the trash is deleted.
 deleteGarbageEntry :: GCTotals -> Store -> Word64 -> ByteString -> IO ()
 deleteGarbageEntry totals store narSize path = do
-  status <- try (Files.getSymbolicLinkStatus path)
-  case status of
-    Left error' | isDoesNotExistError error' -> pure ()
-                | otherwise -> throwIO (error' :: IOException)
-    Right st -> do
+  look <- Plain.lookAt path
+  case look of
+    Plain.NoNode -> pure ()
+    _ -> do
       -- A registration without an item can be invalidated, but contributes
       -- no name to the list of files removed.
       modifyIORef' (totalsDeleted totals) (Set.insert path)
-      if Files.isDirectory st
+      if Plain.isDirectory look
         then do
           let trashDir = trashDirectory store
           -- Move only into a trash directory of the daemon's own.

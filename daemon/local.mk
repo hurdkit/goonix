@@ -112,6 +112,7 @@ EXTRA_DIST += \
   daemon/src/Goonix/Store/Config.hs daemon/src/Goonix/Store/Socket.hs \
   daemon/src/Goonix/Store/GuixProgram.hs \
   daemon/src/Goonix/Store/Open.hs \
+  daemon/src/Goonix/Store/Plain.hs \
   daemon/src/Goonix/Store/Substitute.hs daemon/src/Goonix/Store/Archive.hs daemon/src/Goonix/Build/Engine.hs daemon/src/Goonix/Build/Offload.hs daemon/src/Goonix/Build/Scheduler.hs daemon/src/Goonix/Build/Shared.hs daemon/src/Goonix/Build/Wait.hs daemon/cbits/sockets.c daemon/cbits/files.c daemon/cbits/hurd.c \
   daemon/test/hurd-build-processes.c daemon/test/hurd-build-processes.sh \
   daemon/src/Goonix/Store/Path.hs daemon/src/Goonix/Store/Derivation.hs \

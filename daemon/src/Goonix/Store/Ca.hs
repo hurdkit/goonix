@@ -42,6 +42,7 @@ import Data.Word (Word64)
 import Goonix.Store.Files (directoryEntries)
 import Goonix.Store.Hash (Hash (..), HashAlgorithm (..), sha256, hashDigest, newHashSink, updateHashSink, finishHashSink)
 import Goonix.Store.Open (withFileForReading)
+import qualified Goonix.Store.Plain as Plain
 import Goonix.Store.Path (makeStorePath, storePathToName)
 import System.Posix.ByteString (RawFilePath)
 import qualified System.Posix.Files.ByteString as Files
@@ -218,31 +219,31 @@ hashTree :: RawFilePath -> Int -> IO Hash
 hashTree path depth
   | depth > 1024 = ioError (userError "CA tree nesting exceeds 1024 directories")
   | otherwise = do
-      status <- Files.getSymbolicLinkStatus path
-      if Files.isRegularFile status
-        then do
+      look <- Plain.lookAt path
+      case look of
+        Plain.PlainNode status | Plain.plainRegularFile status -> do
           -- In pieces, as C++ reads it; the length framed is the file's.
-          let executable = if Files.fileMode status .&. 0o100 /= 0 then 1 else 0
+          let executable = if Plain.plainMode status .&. 0o100 /= 0 then 1 else 0
           sink <- newHashSink SHA256
           updateHashSink sink (treeDomain <> B.pack [1, executable]
-            <> put64 (fromIntegral (Files.fileSize status)))
+            <> put64 (fromIntegral (Plain.plainSize status)))
           withFileForReading path $ \handle ->
             let loop = do
                   chunk <- B.hGetSome handle (128 * 1024)
                   unless (B.null chunk) (updateHashSink sink chunk >> loop)
             in loop
           finishHashSink sink
-        else if Files.isSymbolicLink status
-          then do
-            target <- Files.readSymbolicLink path
-            pure (Hash SHA256 (sha256 (treeDomain <> B.pack [2] <> putBytes target)))
-          else if Files.isDirectory status
-            then do
-              entries <- listDirectorySorted path
-              let count = put64 (fromIntegral (length entries))
-              parts <- mapM (entryEncoding path) entries
-              pure (Hash SHA256 (sha256 (treeDomain <> B.pack [3] <> count <> B.concat parts)))
-            else ioError (userError ("unsupported file type in CA tree `" ++ C.unpack path ++ "'"))
+        Plain.PlainNode status | Plain.plainSymbolicLink status -> do
+          target <- Files.readSymbolicLink path
+          pure (Hash SHA256 (sha256 (treeDomain <> B.pack [2] <> putBytes target)))
+        Plain.PlainNode status | Plain.plainDirectory status -> do
+          entries <- listDirectorySorted path
+          let count = put64 (fromIntegral (length entries))
+          parts <- mapM (entryEncoding path) entries
+          pure (Hash SHA256 (sha256 (treeDomain <> B.pack [3] <> count <> B.concat parts)))
+        Plain.TranslatorNode _ -> ioError (userError
+          ("there is a translator on `" ++ C.unpack path ++ "' in a CA tree"))
+        _ -> ioError (userError ("unsupported file type in CA tree `" ++ C.unpack path ++ "'"))
   where
     entryEncoding dir name = do
       child <- hashTree (dir <> "/" <> name) (depth + 1)
