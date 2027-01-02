@@ -46,7 +46,11 @@ if [[ $OSTYPE == gnu* ]]; then
   # Some shells implement /dev/fd internally even without procfs.
   if test /dev/fd/255 -ef "$0"; then
     list=
-    for ((fd=0, end=$(ulimit -n); fd<end; fd++)); do
+    # Below a bound of the test, not below the limit on open files: the
+    # daemon's helpers keep the raised limit it gave itself, and a system
+    # which hands limits through exec starts each of them with it.  The
+    # daemon has far fewer than 1,024 descriptors open here.
+    for ((fd=0; fd<1024; fd++)); do
       if test -e /dev/fd/$fd && ! test /dev/fd/$fd -ef "$0"; then list="$list $fd"; fi
     done
   fi
