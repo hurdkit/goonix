@@ -8,7 +8,7 @@
    what was noted for a user that will not be ended again.
    goonix_hurd_end_group does the ending for a builder without a user of its
    own, by its process group.  goonix_hurd_plain_node tells a node without a
-   translator from one with.
+   translator from one with, and goonix_hurd_drop_translator takes one off.
 
    A call goes in rounds.  A round lists the system's pids, asks the proc
    server about each, ends those of UID, and ends tasks without an owner
@@ -73,6 +73,7 @@
 #include <unistd.h>
 
 #include <hurd.h>
+#include <hurd/fs.h>
 #include <hurd/process.h>
 #include <hurd/process_request.h>
 #include <mach.h>
@@ -1143,6 +1144,50 @@ goonix_hurd_plain_node (int dirfd, const char *name)
   else
     err = st.st_mode & (S_IPTRANS | S_IATRANS) ? EPERM : 0;
   close (fd);
+  if (err)
+    {
+      errno = err;
+      return -1;
+    }
+  return 0;
+}
+
+/* Take the translator off the node FD, which was opened with O_NOTRANS and
+   belongs to OWNER.  Its program is neither started nor asked.  A program that
+   serves a node of our own user stays, for only the administrator can have
+   set it, as for a file system mounted there: -1 with errno EBUSY.  */
+int
+goonix_hurd_drop_translator (int fd, uid_t owner)
+{
+  mach_port_t control = MACH_PORT_NULL;
+  error_t err;
+  file_t node = getdport (fd);
+
+  if (node == MACH_PORT_NULL)
+    return -1;
+  if (owner == geteuid ())
+    {
+      mach_port_type_t type;
+
+      err = file_get_translator_cntl (node, &control);
+      if (err == ENXIO)
+        err = 0;
+      else if (! err && MACH_PORT_VALID (control))
+        {
+          /* The right to a program that has ended is a dead name.  */
+          err = mach_port_type (mach_task_self (), control, &type);
+          if (! err && ! (type & MACH_PORT_TYPE_DEAD_NAME))
+            err = EBUSY;
+          mach_port_deallocate (mach_task_self (), control);
+        }
+    }
+  else
+    err = 0;
+  if (! err)
+    err = file_set_translator (node, FS_TRANS_SET,
+                               FS_TRANS_SET | FS_TRANS_ORPHAN, 0, "", 0,
+                               MACH_PORT_NULL, MACH_MSG_TYPE_COPY_SEND);
+  mach_port_deallocate (mach_task_self (), node);
   if (err)
     {
       errno = err;

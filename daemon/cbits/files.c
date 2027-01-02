@@ -302,11 +302,33 @@ static int plain_node(int at, const char *name) {
   if (goonix_hurd_plain_node(at, name) == 0 || errno == ENOENT) return 1;
   return errno == EPERM ? 0 : -1;
 }
+/* In hurd.c: take the translator off the node FD of OWNER.  */
+int goonix_hurd_drop_translator(int fd, uid_t owner);
+/* Removing, NAME has a translator: 1 when it is a directory and has none any
+   more, 0 when it was something else and is gone, -1 on an error, which is
+   EBUSY for a file system that is mounted there.  */
+static int clear_translator(int at, const char *name) {
+  struct stat st;
+  int fd;
+  do fd = openat(at, name, NODE_FLAGS);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) return errno == ENOENT ? 0 : -1;
+  int result = fstat(fd, &st);
+  if (result == 0 && S_ISDIR(st.st_mode))
+    result = goonix_hurd_drop_translator(fd, st.st_uid) < 0 ? -1 : 1;
+  else if (result == 0)
+    result = unlinkat(at, name, 0);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return result;
+}
 #else
 #define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
 #define NODE_FLAGS (O_PATH | O_NOFOLLOW | O_CLOEXEC)
 #define READ_FLAGS (O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
 #define plain_node(at, name) 1
+#define clear_translator(at, name) 0
 #endif
 
 /* plain_node for the last name of PATH.  */
@@ -679,13 +701,21 @@ static int walk_level(struct walk *walk, int fd, struct level *level) {
     if (plain < 0)
       result = -1;
     else if (plain == 0) {
-      /* A node with a translator is not looked at: removing, it goes, and it
-         is not copied.  */
+      /* A node with a translator is not copied.  Removing, it goes, and a
+         directory below one is emptied like any other.  */
       if (walk->copying)
         result = refuse(walk, 4, name);
-      else if (walk->removing && unlinkat(fd, name, 0) < 0
-               && unlinkat(fd, name, AT_REMOVEDIR) < 0)
-        result = -1;
+      else if (walk->removing) {
+        int cleared = clear_translator(fd, name);
+        if (cleared > 0) {
+          level->names[kept++] = name;
+          continue;
+        }
+        if (cleared < 0 && errno == EBUSY)
+          walk->mounted = 1;    /* another file system: left as it is */
+        else
+          result = cleared;
+      }
     } else if (result == 0) {
       if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
         result = errno == ENOENT ? 0 : -1;
@@ -852,8 +882,10 @@ int goonix_delete_tree(const char *path, uint64_t threshold, uint64_t *freed) {
   struct stat st;
   int plain = plain_path(path);
   if (plain < 0) return -1;
-  if (plain == 0)
-    return unlink(path) < 0 && rmdir(path) < 0 ? -1 : 0;
+  if (plain == 0) {
+    int cleared = clear_translator(AT_FDCWD, path);
+    if (cleared <= 0) return cleared;
+  }
   if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
   if (!S_ISDIR(st.st_mode))
     return visit_entry(&walk, AT_FDCWD, path, &st);
