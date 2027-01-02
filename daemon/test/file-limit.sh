@@ -37,11 +37,16 @@ export XDG_CACHE_HOME="$fixture/cache"
 printf '#!/bin/sh\ntest "$1" = perform-download && ulimit -S -n >"$3"\n' >"$fixture/guix-limit"
 chmod +x "$fixture/guix-limit"
 
-# The Hurd does not hand limits to a program which is executed: every one
-# starts with 1024, under C++ too.  Nor is there a sandbox.
-limit=768 expected=768 sandbox=
-if test "$(uname)" = GNU; then expected=1024 sandbox=--disable-chroot; fi
-export FILE_LIMIT="$expected"
+# The limit on open files the daemon is started with; a build and the program
+# of a builtin get it back.  What a program finds after it is executed with it
+# depends on its C library: one which hands limits through exec gives it that
+# limit, as on Linux, and one which does not gives it 1024, as the Hurd did
+# before its library changed.  The client probes both programs it looks at.
+limit=768
+# No sandbox on a system which cannot give one.
+sandbox=
+if goonix_no_sandbox; then sandbox=--disable-chroot; fi
+export FILE_LIMIT="$limit"
 
 # pre-inst-env sets GUIX itself, so it is set again behind it.
 goonix_start_capped "$root/pre-inst-env" env GUIX="$fixture/guix-limit" bash -c \
@@ -57,9 +62,9 @@ goonix_run_capped "$root/pre-inst-env" guile --no-auto-compile \
   "$root/daemon/test/file-limit.scm" >"$fixture/client.log" 2>&1 || status=1
 grep -E '^(PASS|FAIL) |^  ' "$fixture/client.log" || { status=1; tail -30 "$fixture/client.log"; }
 if grep -q '^FAIL ' "$fixture/client.log"; then status=1; fi
-# The daemon's own.
+# The daemon's own, where the system shows it.
 limits=/proc/$(cat "$fixture/daemon.pid")/limits
-if test -r "$limits" && test "$(uname)" != GNU; then
+if test -r "$limits"; then
   read -r soft hard <<<"$(awk '/^Max open files/ { print $4, $5 }' "$limits")"
   wanted=$hard
   if test "$hard" = unlimited || test "$hard" -gt 65536; then wanted=65536; fi
