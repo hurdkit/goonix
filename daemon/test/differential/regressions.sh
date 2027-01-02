@@ -133,6 +133,7 @@ if test -f "$root/daemon/src/Goonix/Config.hs"; then
   run derivation-read bash "$root/daemon/test/derivation-read.sh"
   run derivation-inputs bash "$root/daemon/test/derivation-inputs.sh"
   run links-directory bash "$root/daemon/test/links-directory.sh"
+  run translator-node bash "$root/daemon/test/translator-node.sh"
   run dangling-output bash "$root/daemon/test/dangling-output.sh"
   run check-outputs bash "$root/daemon/test/check-outputs.sh"
   run request-errors bash "$root/daemon/test/request-errors.sh"

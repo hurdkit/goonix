@@ -131,6 +131,7 @@ EXTRA_DIST += \
   daemon/test/temporary-roots-read.hs daemon/test/temporary-roots-read.sh \
   daemon/test/path-contents.hs daemon/test/path-contents.sh \
   daemon/test/file-limit.scm daemon/test/file-limit.sh \
+  daemon/test/translator-node.scm daemon/test/translator-node.sh \
   daemon/test/ca-names.scm daemon/test/ca-names.sh \
   daemon/test/memory-bound.scm daemon/test/memory-bound.sh \
   daemon/test/import-interrupted.scm daemon/test/import-interrupted.sh \
